@@ -42,6 +42,7 @@ for (let h = 0; h < 300; h++) {
   if (cands.length > 3) problems.push('more than three layouts');
   for (const c of cands) {
     seen[c.id] = (seen[c.id] || 0) + 1;
+    if (c.id.split(':')[1] !== 'keep') seen.wild = (seen.wild || 0) + 1;
     const cnt = {};
     for (const g of c.groups) for (const t of g.cards) cnt[t] = (cnt[t] || 0) + 1;
     for (const t of Object.keys(want)) if (cnt[t] !== want[t]) {
@@ -52,11 +53,38 @@ for (let h = 0; h < 300; h++) {
     if (JSON.stringify(again) !== JSON.stringify(c.groups)) problems.push(c.id + ': not the same twice');
     if (new Set(cands.map((x) => x.id)).size !== cands.length) problems.push('the same layout twice');
   }
-  // the classic layout ("牌型") is still exactly what it was
+  // the classic layout ("牌型", the wild card left alone) is still exactly what it was and is
+  // still reachable: the plan and the use of the wild card are named separately
   const classic = mod.arrangeHand(cards, level);
-  const g = cands.find((c) => c.id === 'groups');
-  if (g && JSON.stringify(g.groups) !== JSON.stringify(classic)) problems.push('the classic layout changed');
+  const keep = mod.arrangeWith('groups:keep', cards, level);
+  if (JSON.stringify(keep) !== JSON.stringify(classic)) problems.push('the classic layout is not reachable');
+  const g = cands.find((c) => c.id.split(':')[0] === 'groups');
   if (!g) problems.push('the classic layout is missing');
+  if (g && g.id === 'groups:keep' && JSON.stringify(g.groups) !== JSON.stringify(classic)) {
+    problems.push('the classic layout changed');
+  }
+  // picking a layout gives the same thing again
+  for (const c of cands) {
+    const again = mod.arrangeWith(c.id, cards, level);
+    if (JSON.stringify(again) !== JSON.stringify(c.groups)) problems.push(c.id + ': not the same twice');
+  }
+}
+
+// The wild card (the ♥ of the level rank) fills a gap: three of a kind plus it is a bomb,
+// four in a row of one suit plus it is a straight flush.
+const wildLevel = 0;
+const wildCard = wildLevel * 4 + 1;
+const CASES = [
+  { name: 'three of a kind plus the wild', cards: [28, 29, 30, wildCard, 12, 13, 20, 21, 40, 41], kind: '炸弹' },
+  { name: 'four in a row of one suit plus the wild', cards: [4, 8, 12, 16, wildCard, 24, 25, 32, 33], kind: '同花顺' },
+];
+for (const c of CASES) {
+  const cands = mod.arrangeCandidates(c.cards, wildLevel);
+  const hit = cands.some((x) => x.groups.some((g) => g.kind === c.kind && g.cards.includes(wildCard)));
+  if (!hit) {
+    problems.push('the wild card does not complete a ' + c.kind + ' (' + c.name + ')');
+    console.log('  ' + c.name + ':', JSON.stringify(cands.map((x) => x.groups.map((g) => g.kind))));
+  }
 }
 console.log(JSON.stringify({ problems: problems.slice(0, 8), n: problems.length, seen }));
 """
@@ -77,5 +105,7 @@ def test_arrange_keeps_every_card_and_keeps_the_classic_layout(tmp_path):
 
     assert res["n"] == 0, res["problems"]
     # the classic layout is always on offer, and the other ways show up as well
-    assert res["seen"].get("groups", 0) > 0
+    assert sum(v for k, v in res["seen"].items() if k.startswith("groups")) > 0
     assert len([k for k, v in res["seen"].items() if v > 0]) >= 2
+    # the wild card is used for a bomb or a straight flush in some hands
+    assert res["seen"].get("wild", 0) > 0

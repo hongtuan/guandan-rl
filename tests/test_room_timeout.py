@@ -110,6 +110,48 @@ def test_the_other_players_are_warned_before_the_clock_runs_out(model, monkeypat
     assert warns[0]["remain"] >= 1
 
 
+def make_stuck_follower(model, timeout=1, limit=400):
+    """A room whose current player cannot beat the last play, and who is the human.
+
+    The deal follows the seed, so the search finds the same table every time."""
+    for seed in range(1, limit):
+        seats = [{"kind": "ai", "model": model} for _ in range(4)]
+        room = Room("real", seats, hint_model=model, timeout=timeout, seed=seed)
+        g = room.game
+        leader = g.current
+        for mv in g.legal_moves():
+            if mv[0] not in (8, 9, 10):   # only a bomb can be unbeatable
+                continue
+            g2 = g.copy()
+            g2.apply(mv[0], mv[1], list(mv[2]))
+            legal = g2.legal_moves()
+            if len(legal) == 1 and legal[0][0] == 0:
+                seats[leader] = {"kind": "ai", "model": model}
+                seats[(leader + 1) % 4] = {"kind": "human"}
+                room = Room("real", seats, hint_model=model, timeout=timeout, seed=seed)
+                room.game = g2
+                return room, (leader + 1) % 4
+    return None, None
+
+
+# ------------------------------------------------------- nothing to beat: pass at once
+def test_the_table_passes_when_nothing_can_beat_the_last_play(model):
+    """Nothing of the player's cards beats the last play: passing is the only legal move, so
+    the table passes for them instead of making them sit through the clock."""
+    room, p = make_stuck_follower(model)
+    if room is None:
+        pytest.skip("no deal with an unbeatable play")
+    ws = FakeWS()
+    room.seats[p].connections.add(ws)
+    assert len(room.game.legal_moves()) == 1     # the pass is all there is
+
+    mv, how = asyncio.run(room.human_turn(p))
+
+    assert how == "noplay"
+    assert mv[0] == 0                             # a pass
+    assert room.deadline is None                  # and no clock was started
+
+
 # ------------------------------------------------------- the AI stays out of it
 def test_the_ai_is_never_asked_to_play_for_a_human(model, monkeypatch):
     """A player who left is waited for; when the clock runs out the system plays, not the AI."""

@@ -73,6 +73,7 @@ export default {
   '玩家都离开了，他们回来后从原处继续。': 'All players have left. The game picks up where it stopped when they return.',
   '没人观战时这桌会暂停。': 'This table pauses while nobody is watching.',
   '继续': 'Resume',
+  '你没有能管上的牌，已自动过牌': 'Nothing of yours could beat the last play, so it was passed for you',
   '{name} 超时，系统代过牌（未使用 AI 决策）': '{name} ran out of time; the system passed for them (no AI decision)',
   '{name} 超时，系统代出最小的一手牌（未使用 AI 决策）': '{name} ran out of time; the system played their smallest hand (no AI decision)',
   '{name} 超时，系统代还贡': '{name} ran out of time; the system returned a card for them',

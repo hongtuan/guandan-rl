@@ -811,6 +811,25 @@ fn sys_move(g: &Game) -> (Move, &'static str) {
 /// is waited for.
 async fn human_turn(room: &RoomRef, ctx: &Arc<Ctx>, p: usize, rx: &mut mpsc::UnboundedReceiver<(Value, ConnId)>) -> Option<(Move, &'static str)> {
     let _ = ctx;
+    // Nothing of theirs beats the last play: passing is the only legal move, so pass right away
+    // instead of making the player sit through the clock.
+    let forced = {
+        let r = lock(room);
+        if r.game.phase == Phase::Play {
+            let moves = r.game.legal_moves();
+            if moves.len() == 1 && moves[0].kind == Kind::Pass {
+                Some(moves[0].clone())
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    if let Some(mv) = forced {
+        sleep(0.3).await; // let the player see their turn for a moment
+        return Some((mv, "noplay"));
+    }
     let started = {
         let mut r = lock(room);
         if !r.can_run() {

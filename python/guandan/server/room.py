@@ -615,12 +615,20 @@ class Room:
 
     async def human_turn(self, p):
         """(move, how) for a human seat, or (None, None) when the table should pause first.
-        how: "normal" (the player played) or "sys_pass" / "sys_min" / "sys_return": the clock
+        how: "normal" (the player played), "noplay" (nothing of theirs can beat the last play,
+        so passing is the only legal move), or "sys_pass" / "sys_min" / "sys_return": the clock
         ran out and the system played for the player. The AI never plays for a human: a player
         who left is waited for."""
         g = self.game
         if not self.can_run():
             return None, None
+        # Nothing of theirs beats the last play: passing is the only legal move, so pass right
+        # away instead of making the player sit through the clock.
+        if g.phase == PHASE_PLAY:
+            moves = g.legal_moves()
+            if len(moves) == 1 and moves[0][0] == KIND_PASS:
+                await asyncio.sleep(0.3)  # let the player see their turn for a moment
+                return moves[0], "noplay"
         self.turn_started = time.time()
         self.deadline = self.turn_started + self.timeout if self.timeout > 0 else None
         while not self.inbox[p].empty():

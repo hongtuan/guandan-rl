@@ -42,6 +42,7 @@ const CORE = {
   '天王炸': 'Joker bomb', '还贡': 'Return tribute', '配': 'Wild',
   // the ways to arrange a hand (cards.js)
   '牌型': 'By kind', '连牌': 'Chains', '大牌': 'Big cards', '花色': 'By suit',
+  '·炸': '·bomb', '·顺': '·flush',
   '小王': 'Small joker', '大王': 'Big joker',
   // scoring options (scoring.py / android room.rs)
   '标准倍数': 'Standard multiplier',

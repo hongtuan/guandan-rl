@@ -549,7 +549,7 @@ export function mountTable(app, roomId, watch) {
       class: 'btn small' + (c.id === S.planId ? ' primary' : ''),
       title: T('换一种理牌方式'),
       onclick: () => { S.planId = c.id; pref.set('arrangePlan', c.id); renderHand(); renderActions(); },
-    }, c.label)))];
+    }, T(c.label) + T(c.wild))))];
   }
 
   function groupSelected() {
@@ -947,7 +947,8 @@ export function mountTable(app, roomId, watch) {
       }
     } else if (ev.type === 'pass') {
       sound.pass();
-      if (ev.how === 'sys_pass') toast(T('{name} 超时，系统代过牌（未使用 AI 决策）', { name: nameOf(ev.player) }), 'err');
+      if (ev.how === 'noplay') toast(T('你没有能管上的牌，已自动过牌'), '');
+      else if (ev.how === 'sys_pass') toast(T('{name} 超时，系统代过牌（未使用 AI 决策）', { name: nameOf(ev.player) }), 'err');
     } else if (ev.type === 'deal') {
       animateDeal();
     } else if (ev.type === 'tribute') {

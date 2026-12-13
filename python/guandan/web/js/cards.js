@@ -111,11 +111,16 @@ export function miniRow(cards, level, size = 'm', max = 30) {
 const WINDOWS = [[12, 0, 1, 2, 3], ...Array.from({ length: 9 }, (_, i) => [i, i + 1, i + 2, i + 3, i + 4])];
 
 // The cards of a hand, counted, with the helpers that take them out again.
-function handTools(cards, level) {
+// `as` is the card the wild card (the ♥ of the level rank) stands in for: the wild then counts
+// as that card, so the extraction below forms exactly the combination the engine would allow
+// (three of a kind plus the wild is a bomb, four in a row of one suit plus the wild is a
+// straight flush).
+function handTools(cards, level, as) {
   const wild = level * 4 + 1;
   const cnt = new Array(54).fill(0);
   let wilds = 0;
   for (const t of cards) { if (t === wild) wilds++; else cnt[t]++; }
+  if (as != null && wilds) cnt[as]++;
   const rankCount = (r) => cnt[r * 4] + cnt[r * 4 + 1] + cnt[r * 4 + 2] + cnt[r * 4 + 3];
   const take = (t) => { cnt[t]--; return t; };
   const takeRank = (r, n) => {  // n cards of rank r, preferring suits that are not needed elsewhere
@@ -127,7 +132,55 @@ function handTools(cards, level) {
     }
     return out;
   };
-  return { cnt, wilds, wild, rankCount, take, takeRank };
+  // the card the wild stood in for is the wild again in the finished group
+  const fix = (cs) => (as == null ? cs : cs.map((t) => (t === as ? wild : t)));
+  return { cnt, wilds, wild, as, fix, rankCount, take, takeRank };
+}
+
+// The ways the wild card can be used: keep it as a spare card, complete a bomb with it, or
+// complete a straight flush. There is only one wild card in a hand, so the choices are few.
+function wildUses(cards, level) {
+  const wild = level * 4 + 1;
+  const out = [{ id: 'keep', label: '', as: null }];
+  if (!cards.includes(wild)) return out;
+  const cnt = new Array(54).fill(0);
+  for (const t of cards) if (t !== wild) cnt[t]++;
+  const rankCount = (r) => cnt[r * 4] + cnt[r * 4 + 1] + cnt[r * 4 + 2] + cnt[r * 4 + 3];
+  // a bomb: three of a kind plus the wild is a four-card bomb (the wild stands in for the
+  // fourth suit, the one the rank does not have)
+  let bombs = 0;
+  for (let r = 0; r < 13 && bombs < 2; r++) {
+    if (rankCount(r) !== 3) continue;
+    for (let s = 0; s < 4; s++) {
+      if (cnt[r * 4 + s] === 0) { out.push({ id: 'bomb' + bombs, label: '·炸', as: r * 4 + s }); bombs++; break; }
+    }
+  }
+  // a straight flush: four in a row of one suit plus the wild fills the gap
+  let flushes = 0;
+  for (let s = 0; s < 4 && flushes < 3; s++) {
+    for (const w of WINDOWS) {
+      const missing = w.filter((r) => cnt[r * 4 + s] === 0);
+      if (missing.length !== 1) continue;
+      out.push({ id: 'flush' + flushes, label: '·顺', as: missing[0] * 4 + s, window: w });
+      flushes++;
+      break;
+    }
+  }
+  return out;
+}
+
+// The group the wild card was asked to complete. It comes out before everything else, so the
+// wild really is used for that and not for something else.
+function takeWildGroup(H, level, use, add) {
+  if (!use || use.as == null) return;
+  const { take, takeRank, rankCount } = H;
+  if (use.id.startsWith('bomb')) {
+    const r = use.as >> 2;
+    if (rankCount(r) >= 4) add('炸弹', takeRank(r, rankCount(r)), 2);
+  } else if (use.id.startsWith('flush') && use.window) {
+    const s = use.as & 3;
+    add('同花顺', use.window.map((r) => take(r * 4 + s)), 3);
+  }
 }
 
 // The straight flushes of a hand: cheapest first (the fewest pairs / triples / bombs broken;
@@ -187,14 +240,16 @@ function takeRest(H, level, groups, add, orders) {
 // Group a hand into playable combinations, one column each: wild cards, 天王炸, bombs, 同花顺,
 // 钢板, 三连对, 顺子, 三带二, 三张, 对子, 单张. Greedy and deterministic; it only rearranges
 // the display, the player still chooses what to play.
-export function arrangeHand(cards, level) {
-  const H = handTools(cards, level);
+export function arrangeHand(cards, level, use) {
+  const H = handTools(cards, level, use && use.as != null ? use.as : null);
   const { cnt, wilds, rankCount, take, takeRank } = H;
   const str = (r) => strength(r, level);
   const groups = [];
-  const add = (kind, cs, order) => groups.push({ kind, cards: cs, order });
-  if (wilds) add('配', Array(wilds).fill(H.wild), 0);
+  const add = (kind, cs, order) => groups.push({ kind, cards: H.fix(cs), order });
+  // the wild card is used for its own group (a bomb or a straight flush), so it is not a spare
+  if (wilds && H.as == null) add('配', Array(wilds).fill(H.wild), 0);
   if (cnt[52] === 2 && cnt[53] === 2) add('天王炸', [take(53), take(53), take(52), take(52)], 1);
+  takeWildGroup(H, level, use, add);
   // bombs of 6+ outrank a straight flush: keep them whole
   for (let r = 0; r < 13; r++) if (rankCount(r) >= 6) add('炸弹', takeRank(r, rankCount(r)), 2);
   takeStraightFlushes(H, level, groups, add, 3);
@@ -224,14 +279,15 @@ export function arrangeHand(cards, level) {
 
 // The same combinations, but the runs (同花顺, 顺子, 三连对, 钢板) come out first: a pair may be
 // broken for them, so that a long run of cards can be played in one go.
-function arrangeChains(cards, level) {
-  const H = handTools(cards, level);
+function arrangeChains(cards, level, use) {
+  const H = handTools(cards, level, use && use.as != null ? use.as : null);
   const { cnt, wilds, rankCount, take, takeRank } = H;
   const str = (r) => strength(r, level);
   const groups = [];
-  const add = (kind, cs, order) => groups.push({ kind, cards: cs, order });
-  if (wilds) add('配', Array(wilds).fill(H.wild), 0);
+  const add = (kind, cs, order) => groups.push({ kind, cards: H.fix(cs), order });
+  if (wilds && H.as == null) add('配', Array(wilds).fill(H.wild), 0);
   if (cnt[52] === 2 && cnt[53] === 2) add('天王炸', [take(53), take(53), take(52), take(52)], 1);
+  takeWildGroup(H, level, use, add);
   takeStraightFlushes(H, level, groups, add, 3);
   takeStraights(H, level, groups, add, 4, 2);
   const ranksWith = (n) => Array.from({ length: 13 }, (_, r) => r).filter((r) => rankCount(r) === n);
@@ -256,8 +312,8 @@ function arrangeChains(cards, level) {
 
 // The combinations of "牌型分组", but the big cards (K and up, the level card and the jokers)
 // are gathered in front, so that the player's weapons are together.
-function arrangeBig(cards, level) {
-  const groups = arrangeHand(cards, level);
+function arrangeBig(cards, level, use) {
+  const groups = arrangeHand(cards, level, use);
   const isBig = (t) => strength(rankOf(t), level) >= 11;
   const singles = [];
   const out = [];
@@ -272,15 +328,23 @@ function arrangeBig(cards, level) {
 }
 
 // One column per suit: the straight flushes of that suit are what the player looks for here.
-function arrangeSuit(cards, level) {
+function arrangeSuit(cards, level, use) {
+  const H = handTools(cards, level, use && use.as != null ? use.as : null);
+  const { cnt, wilds, wild } = H;
   const groups = [];
+  const add = (kind, cs, order) => groups.push({ kind, cards: H.fix(cs), order });
+  takeWildGroup(H, level, use, add);
   for (let s = 0; s < 4; s++) {
-    const col = cards.filter((t) => t < 52 && suitOf(t) === s);
+    const col = [];
+    for (let r = 0; r < 13; r++) for (let k = 0; k < cnt[r * 4 + s]; k++) col.push(r * 4 + s);
+    // the wild card is a heart, and it is only here when it is not used for its own group
+    if (wilds && H.as == null && s === 1) col.push(wild);
     if (!col.length) continue;
     const flushes = straightFlushes(col, level, s).length;
     groups.push({ kind: '花色', cards: sortCards(col, level, true), order: 9, bonus: 1 + 2 * flushes });
   }
-  const jokers = cards.filter((t) => t >= 52);
+  const jokers = [];
+  for (let t = 52; t < 54; t++) for (let k = 0; k < cnt[t]; k++) jokers.push(t);
   if (jokers.length) {
     groups.push({
       kind: jokers.length >= 4 ? '天王炸' : jokers.length === 2 ? '对子' : '单张',
@@ -343,24 +407,44 @@ const ARRANGE_PLANS = [
 ];
 
 // The best layouts for this hand: the three that show the most complete combinations.
+// Every way of using the wild card is tried for every plan, and the best one for each plan
+// wins; the score decides, so whether the wild completes a bomb or a straight flush depends
+// on the hand.
 export function arrangeCandidates(cards, level) {
+  const uses = wildUses(cards, level);
+  const byPlan = new Map();
+  for (const plan of ARRANGE_PLANS) {
+    for (const use of uses) {
+      const groups = plan.run(cards, level, use);
+      const cand = {
+        id: plan.id + ':' + use.id,
+        label: plan.label,
+        wild: use.label,
+        groups,
+        score: scoreLayout(groups, level),
+        sig: groups.map((g) => g.kind + ':' + [...g.cards].sort((a, b) => a - b).join(',')).join('|'),
+      };
+      const prev = byPlan.get(plan.id);
+      if (!prev || cand.score > prev.score) byPlan.set(plan.id, cand);
+    }
+  }
   const out = [];
   const seen = new Set();
-  for (const plan of ARRANGE_PLANS) {
-    const groups = plan.run(cards, level);
-    const sig = groups.map((g) => g.kind + ':' + [...g.cards].sort((a, b) => a - b).join(',')).join('|');
-    if (seen.has(sig)) continue;  // the same layout twice is no use
-    seen.add(sig);
-    out.push({ id: plan.id, label: plan.label, groups, score: scoreLayout(groups, level) });
+  for (const c of [...byPlan.values()].sort((a, b) => b.score - a.score)) {
+    if (seen.has(c.sig)) continue;  // the same layout twice is no use
+    seen.add(c.sig);
+    out.push(c);
   }
-  out.sort((a, b) => b.score - a.score);
   return out.slice(0, 3);
 }
 
-// One layout in a given way (the plan the player picked).
+// One layout in a given way (the plan and the use of the wild card the player picked).
 export function arrangeWith(planId, cards, level) {
-  const plan = ARRANGE_PLANS.find((p) => p.id === planId) || ARRANGE_PLANS[0];
-  return plan.run(cards, level);
+  const [pid, uid] = String(planId || '').split(':');
+  const plan = ARRANGE_PLANS.find((p) => p.id === pid) || ARRANGE_PLANS[0];
+  const uses = wildUses(cards, level);
+  const use = uses.find((u) => u.id === (uid || 'keep')) || uses[0];
+  return plan.run(cards, level, use);
 }
 
 // Cards of every rank not yet seen by this player (not in their hand and not played this round).

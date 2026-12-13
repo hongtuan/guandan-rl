@@ -127,6 +127,9 @@ async def main():
         # the AI played on its own: nobody played for the human
         plays = [s["event"] for s in states if s.get("event", {}).get("type") in ("play", "pass")]
         check(all(e.get("how") != "auto" for e in plays), "the AI never played for the human")
+        # an automatic pass (nothing could beat the last play) is a pass
+        noplay = [e for e in plays if e.get("how") == "noplay"]
+        check(all(e.get("kind") == 0 for e in noplay), "an automatic pass is a pass")
 
     # ---- the host changes the clock
     r2 = post(base + "/api/room/create", {
