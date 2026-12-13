@@ -1,0 +1,130 @@
+# CLAUDE.md —— 掼蛋 AI（guandan-rl）项目指引
+
+> 工作区层的通用规矩（测试策略、任务总结格式、同步脚本…）见
+> [`/home/cdev/workspace/CLAUDE.md`](/home/cdev/workspace/CLAUDE.md)（自动加载）。
+> 本文件只讲**这个项目**特有的东西。
+
+## 这是什么
+
+掼蛋 AI：**纯强化学习（DMC 自对弈）** 训练出来的 AI，附带一个能在浏览器里用的
+训练中心和局域网对战平台（发牌 / 出牌 / 训练 / 观战 / 安卓 App）。
+上游作者仓库是 [`wlx7/guandan-rl`](https://github.com/wlx7/guandan-rl)，本仓是
+`github.com/hongtuan/guandan-rl` 的独立副本（**只有 GitHub 一个远程**）。
+
+## ⚠️ 双栈：改代码前先认清自己在哪一侧
+
+| 侧            | 位置                             | 干什么                                             | 怎么测                             |
+| ------------- | -------------------------------- | -------------------------------------------------- | ---------------------------------- |
+| **Rust 引擎** | `src/*.rs`（crate `guandan_core`，lib 名 `_core`） | 规则引擎、合法出牌生成、牌型识别、特征编码、VecEnv 多局并行 | `cargo test --release --no-default-features` |
+| **Python**    | `python/guandan/*.py`           | 网络（PyTorch）、训练循环、FastAPI 对战服务、网页  | `.venv/bin/python -m pytest tests/test_<x>.py -q` |
+| **桥**        | PyO3（`src/py.rs`）             | Rust 编成 `guandan._core` 给 Python 调              | 改完 Rust **必须重编**（见下）      |
+| **Android**   | `android/`（Kotlin App + `android/server` Rust 服务端） | 手机端打包 / 联机                       | CI 跑（gradle + cargo-ndk）        |
+
+⚠️ **Python 侧 import 的是编译产物**，不是 Rust 源码：
+改了 `src/*.rs` 却没重编 ⇒ Python 侧行为**不变**（很容易误判成"改了没用"）。
+
+```bash
+export PATH="$HOME/.cargo/bin:$PATH"     # cargo 不在默认 PATH 里！
+cd /home/cdev/workspace/guandan2026
+.venv/bin/python -m maturin develop --release   # 重编 Rust 扩展并装进 .venv
+```
+
+## 环境（本机现状）
+
+- **Rust**：`~/.cargo/bin/cargo`（1.100.x）—— rustup 装的，**不在默认 PATH**，用前先 export。
+- **Python**：`/home/cdev/workspace/guandan2026/.venv`（uv 建，Python 3.13），
+  已 `uv pip install -e ".[dev]"`（含 pytest / maturin / numpy / fastapi / uvicorn / qrcode）。
+- ⚠️ **torch 没装**（几 GB，训练必需）：
+  - 跑不了训练（`python -m guandan.train`）；
+  - `tests/` 里 `test_server.py` / `test_npnet.py` / `test_widen.py` 依赖 torch ⇒ 装 torch 前跑它们必失败；
+  - `test_engine.py` 里也有几段 torch 用例（`import torch` 写在函数内 ⇒ 只影响那几个用例）；
+  - 纯规则引擎 / numpy 推理 / 牌桌服务不受影响。
+
+## 常用命令
+
+```bash
+export PATH="$HOME/.cargo/bin:$PATH"
+cd /home/cdev/workspace/guandan2026
+source .venv/bin/activate
+
+# Rust 侧测试（CI 用的就是这条；--no-default-features 关掉 pyo3，省编译时间）
+cargo test --release --no-default-features
+
+# Python 侧测试（★ 只点名要跑的文件 —— 工作区钩子会拦全量）
+python -m pytest tests/test_engine.py -q
+
+# 起服务（默认端口 8000，监听 0.0.0.0 ⇒ 局域网手机可加入）
+guandan serve --port 8000 --no-browser
+
+# 训练 / 评估 / 环境信息（要 torch）
+python -m guandan.train --name main --preset medium
+python -m guandan.evaluate --model models/xxx.pt --opponent rule
+guandan info
+
+# 构建 wheel（发布用）
+python -m maturin build --release --out dist
+```
+
+⚠️ **端口 8000** 与工作区其它项目不冲突（前端 8848 / 后端开发 8001 / 后端生产 9080）。
+局域网联机时主机要放行防火墙。
+
+## 数据与模型
+
+- 数据目录：默认 `~/guandan_data`（可用环境变量 `GUANDAN_HOME` 改）——
+  `runs/<训练名>/`（`model.pt` 最新 + `model_<样本数>k.pt` 每小时快照）、
+  `models/`（模型库）、`model_list.json`（显示名 / 隐藏项）。
+  ⚠️ **在 `.gitignore` 里，别提交**；训练几个 run 就能到几十 GB。
+- 内置模型：`python/guandan/models/guandan-medium.pt`（约 13 MB，**入库**）。
+- 引擎转换给安卓端用：`python packaging/export_gdm.py <model.pt> <out.gdm>`。
+
+## ⚠️ 测试执行策略（继承工作区规矩）
+
+只跑**定向子集**（点名具体测试文件），别跑全量套件 —— 工作区的 PreToolUse 钩子
+`.claude/hooks/guard-full-tests.sh` 会**直接拦截** `pytest tests/` 这类命令。
+
+```bash
+python -m pytest tests/test_engine.py -q        # ✅ 定向子集，放行
+ALLOW_FULL_TESTS=1 python -m pytest tests/ -q   # ⚠️ 全量：必须显式加标记（会留在审计记录里）
+```
+
+Rust 侧 `cargo test` **不受该钩子约束**，但仍建议按改动范围跑（`cargo test moves` 之类）。
+
+## Git 与远程
+
+- **唯一远程 = GitHub**：`origin = git@github.com:hongtuan/guandan-rl.git`。
+  ⚠️ **Gitee 上没有对应仓库**（`hongtuan/guandan-rl` / `hongtuan/guandan2026` 都探过，404）
+  ⇒ 本仓用的是工作区的 **GitHub-only 单远程版**脚本（模板 `scripts/templates/github/`），
+  不推 Gitee、也没有镜像。
+- 日常开发分支：**`claudeDev`**（默认分支 `main`）。
+- `push_src.sh` / `pull_src.sh` 是**工作区层生成器产出的副本**
+  （`/home/cdev/workspace/scripts/sync_git_scripts.sh`），**不要手改副本** ——
+  要改行为就改 `scripts/templates/github/*.tmpl` 再跑生成器。
+  ```bash
+  ./push_src.sh -m "feat: xxx"     # 先 commit 再 push（唯一远程 origin）
+  ./pull_src.sh                    # 快进拉取，分叉时拒绝自动 merge
+  ```
+
+## 目录速查
+
+```
+src/               Rust 引擎（cards/moves/game/search/endgame/features/bot/fastnet/py）
+python/guandan/    Python 包（train/evaluate/model/npnet/server/web/…）
+android/           Kotlin App + android/server（Rust 牌桌服务端）
+packaging/         打包脚本（portable.py / export_gdm.py / ci_smoke.py / arena/）
+scripts/           安装、训练、画图脚本（install.sh / cloud_train.sh / plot_metrics.py …）
+tests/             pytest 用例（Rust 引擎 + numpy 推理 + 服务端）
+docs/              架构 / 训练 / 模型 / 规则 / 对战测评 / 安卓说明
+```
+
+## 更细的文档在仓库里
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) —— 引擎 / 训练 / 服务端的结构与数据流
+- [`docs/TRAINING.md`](docs/TRAINING.md) —— DMC、TD(λ)、搜索、各项实验记录
+- [`docs/MODEL.md`](docs/MODEL.md) —— 模型结构、参数量、版本间的成绩对比
+- [`docs/RULES.md`](docs/RULES.md) —— 掼蛋规则（含进贡 / 同花顺 / 天王炸等边角）
+- [`README.md`](README.md) —— 安装 / 使用 / 命令行一览（Windows 免安装版、安卓 App）
+
+## 任务总结
+
+> 📌 **任务总结的格式与口径只在一处**：工作区层 [`/home/cdev/workspace/CLAUDE.md`](/home/cdev/workspace/CLAUDE.md)（Claude Code 自动加载 cwd 往上的 `CLAUDE.md`）—— 子项目不复制正文。
+
