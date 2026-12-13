@@ -1,4 +1,4 @@
-import { cardEl, columns, withIds, sortCards, miniRow, cardName, RANKS, SUITS, rankOf, arrangeCandidates, arrangeWith, cardCounter, straightFlushes, suitSvg } from './cards.js';
+import { cardEl, columns, withIds, sortCards, miniRow, cardName, RANKS, SUITS, rankOf, arrangeCandidates, arrangeWith, arrangedCards, cardCounter, straightFlushes, suitSvg } from './cards.js';
 import { sound } from './sound.js';
 import { api, toast, h, seatStore, modal, wsAuth } from './util.js';
 import { T, tr, isEn } from './i18n.js';
@@ -41,6 +41,8 @@ export function mountTable(app, roomId, watch) {
   const timeoutBtn = h('button', { class: 'btn small icon', title: T('出牌时限'), 'aria-label': T('出牌时限'), onclick: showTimeoutDialog }, '⏱');
   // the host deals again at the same level
   const redealBtn = h('button', { class: 'btn small icon', title: T('重新发牌'), 'aria-label': T('重新发牌'), onclick: redealTable }, '↻');
+  // the host plays the running round again, to see whether the AI thinks the same way
+  const replayBtn = h('button', { class: 'btn small icon', title: T('复盘重玩'), 'aria-label': T('复盘重玩'), onclick: () => replayRound(false) }, '⟲');
   // full screen hides the phone browser's address bar (more room for the table)
   // the Android app is fullscreen already (its WebView has no fullscreen API)
   const canFull = !/GuandanApp/.test(navigator.userAgent) && !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
@@ -58,7 +60,7 @@ export function mountTable(app, roomId, watch) {
     }).catch(() => {});
   }
   const counterEl = h('div', { class: 'counter', title: T('记牌器：其他三家手里还剩的牌（不含已出的牌和你的手牌）') });
-  const topbar = h('div', { class: 'topbar' }, backBtn, h('div', { class: 'grow' }, lvBox), meta, timeoutBtn, redealBtn, pauseBtn, fullBtn, helpBtn, soundBtn, counterEl);
+  const topbar = h('div', { class: 'topbar' }, backBtn, h('div', { class: 'grow' }, lvBox), meta, timeoutBtn, redealBtn, replayBtn, pauseBtn, fullBtn, helpBtn, soundBtn, counterEl);
   const board = h('div', { class: 'board' });
   const seatEls = DIR.map((d) => h('div', { class: `seat ${d}` }));
   const zoneEls = DIR.map((d) => h('div', { class: `zone ${d}` }));
@@ -139,6 +141,14 @@ export function mountTable(app, roomId, watch) {
     }
     if (m.type === 'redeal') {
       toast(T('重新发牌中…'), '');
+      return;
+    }
+    if (m.type === 'replay') {
+      toast(T('复盘重玩中…'), '');
+      return;
+    }
+    if (m.type === 'ai_log') {
+      showAiLog(m.seat, m.log);
       return;
     }
     if (m.type === 'ai_timeout') {
@@ -284,6 +294,7 @@ export function mountTable(app, roomId, watch) {
     // only the host may change the clock or deal again
     timeoutBtn.style.display = (s.status === 'playing' && S.canManage) ? '' : 'none';
     redealBtn.style.display = (s.status === 'playing' && S.canManage) ? '' : 'none';
+    replayBtn.style.display = (s.status === 'playing' && S.canManage) ? '' : 'none';
     timeoutBtn.title = T('出牌时限：{x}', { x: limitText(s) });
   }
 
@@ -367,11 +378,20 @@ export function mountTable(app, roomId, watch) {
         h('div', { class: 'nm', title: tr(st.name) }, tr(st.name) + (r === 0 && you() >= 0 && st.name !== '我' ? T('（你）') : '')),
         r === 0 ? null : inlineBadge ? badge : h('div', { class: 'count' + (cnt > 0 && cnt <= 6 ? ' low' : '') }, h('i', { class: 'cb' }), String(cnt)),
         st.kind === 'human' && !st.connected ? h('div', { class: 'off' }, s.paused || s.status !== 'playing' ? T('离线') : T('离线 · 等待中')) : null);
-      const kids = [av, info];
+      const kids = [av];
+      // what the AI decided and why: a button next to its avatar
+      if (st.kind === 'ai') {
+        kids.push(h('button', {
+          class: 'ailog', title: T('AI 决策记录'), 'aria-label': T('AI 决策记录'),
+          onclick: (e) => { e.stopPropagation(); send({ action: 'ai_log', seat: p }); },
+        }, '？'));
+      }
+      kids.push(info);
       const vis = s.hands[String(p)];
       const showHand = vis && r !== 0 && p !== mate && (s.mode !== 'teach' || S.reveal || you() < 0);
       if (showHand && vis.length) {
-        const row = miniRow(vis, s.level, 'm');
+        // the open hands are shown in the order their owner would arrange them
+        const row = miniRow(arrangedCards(vis, s.level), s.level, 'm');
         if (band) openSlots[3 - r].appendChild(row); else kids.push(row);
       }
       el.replaceChildren(...kids);
@@ -905,6 +925,7 @@ export function mountTable(app, roomId, watch) {
         h('div', { class: 'actions' },
           you() >= 0 ? h('button', { class: 'btn primary', disabled: meReady, onclick: () => send({ action: 'ready' }) }, meReady ? T('已准备') : btnText) : null,
           canEnd() ? h('button', { class: 'btn danger', onclick: endTable }, T('结束牌局')) : null,
+          canReplay() ? h('button', { class: 'btn', onclick: () => replayRound(true) }, T('复盘重玩')) : null,
           h('button', { class: 'btn', onclick: leave }, T('离开'))),
         waiting.length && (meReady || you() < 0) ? h('div', { class: 'sub', style: { marginTop: '10px' } }, T('等待：{names}', { names: waiting.join(T('、')) })) : null,
       ].filter(Boolean));
@@ -1057,6 +1078,70 @@ export function mountTable(app, roomId, watch) {
       h('button', { class: 'btn primary', onclick: () => { m.close(); send({ action: 'redeal' }); } }, T('重新发牌'))));
   }
 
+  // Play a round again: `ended` is the round that just ended (the button in the result
+  // dialog), otherwise the round that is being played.
+  function replayRound(ended) {
+    const box = h('div', {}, h('h2', {}, T('复盘重玩？')), h('div', { class: 'sub' }, T('回到本局发牌时的手牌，重新打一遍，看看 AI 的想法是否一致。')));
+    const m = modal(box, { onClose: () => {} });
+    box.appendChild(h('div', { class: 'actions' },
+      h('button', { class: 'btn', onclick: () => m.close() }, T('取消')),
+      h('button', { class: 'btn primary', onclick: () => {
+        m.close();
+        if (S.modal) { S.modal.close(); S.modal = null; }  // the result dialog makes way for the replay
+        send({ action: 'replay', ended: !!ended });
+      } }, T('复盘重玩'))));
+  }
+
+  // What an AI played and why: the button next to its avatar opens this.
+  function showAiLog(seat, log) {
+    const s = S.s;
+    const name = nameOf(seat);
+    const box = h('div');
+    box.appendChild(h('h2', {}, T('{name} 的出牌记录', { name })));
+    box.appendChild(h('div', { class: 'sub' }, T('每一手牌和 AI 这么出的原因。')));
+    const list = h('div', { class: 'result-list' });
+    const entries = (log || []).slice().reverse();
+    if (!entries.length) {
+      list.appendChild(h('div', { class: 'muted' }, T('还没有出牌记录。')));
+    }
+    for (const e of entries) {
+      const row = h('div', { class: 'result-row' });
+      const cards = h('div', { class: 'cards' });
+      for (const c of sortCards(e.move.cards || [], s ? s.level : 0)) cards.appendChild(cardEl(c, { level: s ? s.level : 0, size: 'm' }));
+      row.appendChild(cards);
+      const why = h('div', { class: 'sub' }, reasonText(e.reason));
+      row.appendChild(why);
+      const alts = (e.alts || []).filter((a) => a.veto).slice(0, 2);
+      for (const a of alts) {
+        row.appendChild(h('div', { class: 'muted' }, T('没选：{desc}（{why}）', { desc: tr(a.desc || ''), why: reasonText(a.veto) })));
+      }
+      list.appendChild(row);
+    }
+    box.appendChild(list);
+    box.appendChild(h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => m.close() }, T('关闭'))));
+    const m = modal(box, { onClose: () => {} });
+  }
+
+  // The reason of a decision, in words.
+  function reasonText(r) {
+    if (!r || !r.code || r.code === 'ok') return T('按网络首选出牌');
+    const code = r.code;
+    if (code === 'net') return T('网络首选出牌');
+    if (code === 'search') return T('搜索推演后选定');
+    if (code === 'alt') {
+      const v = r.veto;
+      return v && v.code ? T('策略改选：{why}', { why: reasonText(v) }) : T('策略改选（首选被否决）');
+    }
+    if (code === 'avoid_feed') return T('对手还剩 {n} 张，这个牌型正好 {n} 张，不送牌', { n: r.count });
+    if (code === 'safe_type') return T('对手大概率要不起这个牌型（把握 {p}%）', { p: r.percent == null ? 0 : r.percent });
+    if (code === 'partner') return T('队友出的牌，不抢（谁打谁收）');
+    if (code === 'partner_go') return T('接了就能走完，拿最好的名次');
+    if (code === 'partner_clean') return T('接了正好把难出的牌走掉');
+    if (code === 'forced') return T('只有这一手可出');
+    if (code === 'timeout') return T('思考超时，按网络快招出牌');
+    return T('按网络首选出牌');
+  }
+
   function showTimeoutDialog() {
     const s = S.s;
     const box = h('div', {},
@@ -1118,6 +1203,8 @@ export function mountTable(app, roomId, watch) {
 
   // the host, or the device that opened this table, can end it for good
   function canEnd() { return !!S.canManage; }
+  // ... and it can also play the round that just ended again (to compare the AI's thinking)
+  function canReplay() { return !!S.canManage && !!S.s && S.s.status === 'playing'; }
   function loadPerm() {
     api.get('/api/room' + (roomId ? '?id=' + encodeURIComponent(roomId) : '')).then((r) => {
       S.canManage = !!r.can_manage;

@@ -1,12 +1,13 @@
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyBytes, PyDict, PyList};
 
 use crate::cards::*;
 use crate::features::*;
 use crate::game::*;
 use crate::moves::*;
 use crate::search::Rollouts;
+use crate::strategy::{self, StrategyCfg, Verdict};
 use crate::venv::VecEnv;
 
 type PyMove = (u8, u8, Vec<u8>);
@@ -661,6 +662,65 @@ fn kind_name(k: u8) -> String {
     Kind::from_u8(k).map(|k| k.name().to_string()).unwrap_or_default()
 }
 
+/// The playing-strategy rules on top of the network's (or the search's) choice.
+///
+/// `moves` is a list of (kind, key, cards) and `values` the network's value of each of them
+/// (same order). `preferred` is the index the network / the search would play. `belief` are
+/// the network's belief logits about the hidden hands (or None, then the "the opponent cannot
+/// beat this type" exception cannot be judged).
+///
+/// Returns `{"chosen": index, "verdicts": [{"code", "seat", "count", "kind", "percent",
+/// "veto"} ...]}`: the move to play and what the strategy thought of every candidate.
+#[pyfunction]
+#[pyo3(signature = (game, me, moves, values, preferred, belief = None, seed = 0,
+                    avoid_feed = true, partner_rule = true, worlds = 6, beat_frac_max = 0.25))]
+#[allow(clippy::too_many_arguments)]
+fn apply_strategy<'py>(
+    py: Python<'py>,
+    game: &PyGame,
+    me: u8,
+    moves: Vec<PyMove>,
+    values: Vec<f32>,
+    preferred: usize,
+    belief: Option<Vec<f32>>,
+    seed: u64,
+    avoid_feed: bool,
+    partner_rule: bool,
+    worlds: usize,
+    beat_frac_max: f32,
+) -> PyResult<Bound<'py, PyDict>> {
+    if moves.len() != values.len() {
+        return Err(PyValueError::new_err("moves and values must have the same length"));
+    }
+    let mut mvs = Vec::with_capacity(moves.len());
+    for (kind, key, cards) in moves {
+        mvs.push(from_py(kind, key, cards)?);
+    }
+    let cfg = StrategyCfg { avoid_feed, partner_rule, worlds, beat_frac_max, ..StrategyCfg::default() };
+    let mut rng = Rng::new(seed);
+    let res = strategy::apply_strategy(&game.g, me, &mvs, &values, preferred, belief.as_deref(), &cfg, &mut rng);
+    let out = PyDict::new(py);
+    out.set_item("chosen", res.chosen)?;
+    let mut verdicts: Vec<Bound<'py, PyDict>> = Vec::with_capacity(res.verdicts.len());
+    for v in res.verdicts.iter() {
+        let d = PyDict::new(py);
+        let (code, seat, count, kind, percent, veto) = match v {
+            Verdict::Ok => ("ok", None, None, None, None, false),
+            Verdict::Allowed(r) => (r.code, r.seat, r.count, r.kind, r.percent, false),
+            Verdict::Veto(r) => (r.code, r.seat, r.count, r.kind, r.percent, true),
+        };
+        d.set_item("code", code)?;
+        d.set_item("seat", seat)?;
+        d.set_item("count", count)?;
+        d.set_item("kind", kind)?;
+        d.set_item("percent", percent)?;
+        d.set_item("veto", veto)?;
+        verdicts.push(d);
+    }
+    out.set_item("verdicts", PyList::new(py, verdicts)?)?;
+    Ok(out)
+}
+
 #[pyclass(name = "FastNet", module = "guandan._core")]
 #[derive(Clone)]
 pub struct PyFastNet {
@@ -905,6 +965,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(classify_cards, m)?)?;
     m.add_function(wrap_pyfunction!(card_label, m)?)?;
     m.add_function(wrap_pyfunction!(kind_name, m)?)?;
+    m.add_function(wrap_pyfunction!(apply_strategy, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

@@ -1,12 +1,13 @@
 //! The AI player: scores every legal move with the network and switches to the exact endgame
 //! search near the end of a round (python/guandan/agents.py, GameAgent).
 
-use guandan_core::cards::hand_count;
+use guandan_core::cards::{hand_count, Rng};
 use guandan_core::endgame::{endgame_choose_full, EndgameCfg};
 use guandan_core::fastnet::RolloutCfg;
 use guandan_core::features::{encode_action, encode_history, encode_state, ACTION_DIM, HIST_DIM, HIST_LEN, STATE_DIM};
 use guandan_core::game::{Game, Phase};
 use guandan_core::moves::Move;
+use guandan_core::strategy::{self, Reason, StrategyCfg, Verdict, R_ALT, R_FORCED, R_NET, R_SEARCH};
 
 use crate::net::Net;
 
@@ -45,30 +46,66 @@ fn endgame_cfg(deep: bool) -> EndgameCfg {
     }
 }
 
-/// The network's move alone (no search).
+/// The network's move alone (no search), with the playing strategy on top.
 pub fn choose_net(net: &Net, g: &Game) -> Move {
-    evaluate(net, g).into_iter().next().map(|x| x.0).unwrap_or_else(Move::pass)
+    let (moves, q, z) = scores(net, g);
+    if moves.is_empty() {
+        return Move::pass();
+    }
+    let best = (0..q.len()).max_by(|&a, &b| q[a].partial_cmp(&q[b]).unwrap_or(std::cmp::Ordering::Equal)).unwrap();
+    let logits = net.belief_logits(&z);
+    let strat = StrategyCfg::default();
+    let mut rng = Rng::new(rand::random::<u64>());
+    let res = strategy::apply_strategy(g, g.current, &moves, &q, best, logits.as_deref(), &strat, &mut rng);
+    moves[res.chosen.min(moves.len() - 1)].clone()
+}
+
+/// What the AI decided and why (the table shows it in the teaching view).
+#[derive(Clone, Debug)]
+pub struct AgentInfo {
+    /// "net" (the network's move) or "search" (the search improved on it).
+    pub source: &'static str,
+    /// Why the move was played.
+    pub reason: Reason,
+    /// Why the move the strategy preferred was turned down (when another move was played).
+    pub veto: Option<Reason>,
+    /// The other moves the strategy looked at: the move, its value and the reason it was
+    /// turned down (if it was).
+    pub alts: Vec<(Move, f32, Option<Reason>)>,
 }
 
 /// The network's move, upgraded by:
 /// 1. Exact endgame search (`<= 26` / `30` cards) over calibrated + bomb-clustered + SMC worlds.
 /// 2. Pure-Rust incremental-LSTM rollout search (+ 18-card exact leaf solver) on close mid-game
 ///    and tribute-return decisions.
+/// 3. The playing strategy (guandan_core::strategy): do not feed an opponent and do not steal
+///    the partner's lead.
 pub fn choose(net: &Net, g: &Game, deep: bool) -> Move {
+    choose_with_info(net, g, deep).0
+}
+
+/// The move the AI plays and the reason why.
+pub fn choose_with_info(net: &Net, g: &Game, deep: bool) -> (Move, AgentInfo) {
     let (moves, q, z) = scores(net, g);
     if moves.is_empty() {
-        return Move::pass();
+        return (
+            Move::pass(),
+            AgentInfo { source: R_NET, reason: Reason::new(R_FORCED), veto: None, alts: Vec::new() },
+        );
     }
     let best = (0..q.len()).max_by(|&a, &b| q[a].partial_cmp(&q[b]).unwrap_or(std::cmp::Ordering::Equal)).unwrap();
     let cfg = endgame_cfg(deep);
+    let logits = net.belief_logits(&z);
+    let mut chosen = best;
+    let mut source = R_NET;
     if moves.len() > 1 {
-        let logits = net.belief_logits(&z);
         let q_levels: Vec<f32> = q.iter().map(|&v| v * 3.0).collect();
         let cl: u32 = g.hands.iter().map(hand_count).sum();
         if g.phase == Phase::Play && cl <= cfg.cards {
             let smc = Some((&net.fast, 2usize, 6usize));
             if let Some(i) = endgame_choose_full(g, best, &cfg, None, logits.as_deref(), Some(&q_levels), 0.25, smc, rand::random::<u64>()) {
-                return moves[i].clone();
+                chosen = i;
+                source = R_SEARCH;
             }
         } else {
             let has_ora = net.fast.has_oracle();
@@ -98,11 +135,43 @@ pub fn choose(net: &Net, g: &Game, deep: bool) -> Move {
                 ..RolloutCfg::default()
             };
             if let Some(i) = net.fast.rollout_choose(g, best, &q_levels, logits.as_deref(), &ro_cfg, rand::random::<u64>()) {
-                return moves[i].clone();
+                chosen = i;
+                source = R_SEARCH;
             }
         }
     }
-    moves[best].clone()
+    // the playing strategy on top of the network / the search
+    let strat = StrategyCfg::default();
+    let mut rng = Rng::new(rand::random::<u64>());
+    let res = strategy::apply_strategy(g, g.current, &moves, &q, chosen, logits.as_deref(), &strat, &mut rng);
+    let picked = res.chosen.min(moves.len() - 1);
+    let mut reason = match res.verdicts.get(picked) {
+        Some(Verdict::Allowed(r)) => r.clone(),
+        Some(Verdict::Veto(r)) => r.clone(),
+        _ => Reason::new(source),
+    };
+    let mut veto = None;
+    if picked != chosen {
+        reason = Reason::new(R_ALT);
+        if let Some(Verdict::Veto(r)) = res.verdicts.get(chosen) {
+            veto = Some(r.clone());
+        }
+    }
+    // the moves the strategy looked at, best first
+    let mut order: Vec<usize> = (0..moves.len()).collect();
+    order.sort_by(|&a, &b| q[b].partial_cmp(&q[a]).unwrap_or(std::cmp::Ordering::Equal));
+    let mut alts = Vec::new();
+    for i in order.into_iter().take(6) {
+        if i == picked {
+            continue;
+        }
+        let alt_veto = match res.verdicts.get(i) {
+            Some(Verdict::Veto(r)) => Some(r.clone()),
+            _ => None,
+        };
+        alts.push((moves[i].clone(), q[i] * 3.0, alt_veto));
+    }
+    (moves[picked].clone(), AgentInfo { source, reason, veto, alts })
 }
 
 /// The simple rule bot (used if something goes wrong with the network).

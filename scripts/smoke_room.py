@@ -3,6 +3,7 @@
 Run:  .venv/bin/python scripts/smoke_room.py
 """
 import asyncio
+import atexit
 import json
 import os
 import socket
@@ -62,6 +63,17 @@ async def main():
 
     ok = True
     seen = set()
+    opened = []   # the tables of this run, closed again at the end
+
+    def cleanup():
+        # the tables are closed again, also when the run breaks off, so that the next run does
+        # not run into the limit of open tables
+        for rid in opened:
+            try:
+                post(base + "/api/room/close", {"room": rid})
+            except Exception:
+                pass
+    atexit.register(cleanup)
 
     def check(cond, what):
         nonlocal ok
@@ -79,6 +91,7 @@ async def main():
         "name": "smoke", "host_plays": True,
     })
     room, token = r["room"], r["token"]
+    opened.append(room)
     print(f"table {room}")
 
     async with connect(f"{base.replace('http', 'ws')}/ws?room={room}&token={token}") as ws:
@@ -87,7 +100,7 @@ async def main():
         deadline_seen = None
         t0 = time.time()
         played = False
-        while time.time() - t0 < 60:
+        while time.time() - t0 < 150:
             try:
                 raw = await asyncio.wait_for(ws.recv(), timeout=20)
             except asyncio.TimeoutError:
@@ -130,6 +143,22 @@ async def main():
         # an automatic pass (nothing could beat the last play) is a pass
         noplay = [e for e in plays if e.get("how") == "noplay"]
         check(all(e.get("kind") == 0 for e in noplay), "an automatic pass is a pass")
+        # the round is over: the host can play it again (the button in the result dialog)
+        if states and states[-1].get("phase", 0) >= 2:
+            first_hand = states[0].get("hand")
+            await ws.send(json.dumps({"action": "replay", "ended": True}))
+            replayed = None
+            t0 = time.time()
+            while time.time() - t0 < 40 and replayed is None:
+                try:
+                    m = json.loads(await asyncio.wait_for(ws.recv(), timeout=30))
+                except asyncio.TimeoutError:
+                    break
+                if m.get("type") == "state" and (m.get("event") or {}).get("replay"):
+                    replayed = m
+            check(replayed is not None, "the finished round was played again")
+            if replayed and first_hand is not None:
+                check(replayed.get("hand") == first_hand, "the replay starts with the same cards")
 
     # ---- the host changes the clock
     r2 = post(base + "/api/room/create", {
@@ -138,6 +167,7 @@ async def main():
         "name": "smoke2", "host_plays": True,
     })
     room2, token2 = r2["room"], r2["token"]
+    opened.append(room2)
     info = get(base + "/api/room?id=" + room2)
     check(info.get("timeout") == 15, "the clock comes from the room creation")
     check(info.get("unlimited") is False, "the table is not unlimited")
@@ -160,6 +190,7 @@ async def main():
         "name": "smoke4", "host_plays": True,
     })
     room4, token4 = r4["room"], r4["token"]
+    opened.append(room4)
     async with connect(f"{base.replace('http', 'ws')}/ws?room={room4}&token={token4}") as ws:
         await asyncio.sleep(0.5)
         await ws.send(json.dumps({"action": "reveal", "on": True}))
@@ -193,6 +224,7 @@ async def main():
         "name": "smoke5", "host_plays": True,
     })
     room5, token5 = r5["room"], r5["token"]
+    opened.append(room5)
     async with connect(f"{base.replace('http', 'ws')}/ws?room={room5}&token={token5}") as ws:
         before = None
         t0 = time.time()
@@ -213,6 +245,78 @@ async def main():
             check(after["level"] == before["level"], "the level card is the same")
             check(after["hand"] != before["hand"], "the cards are new")
             check(len(after["hand"]) == len(before["hand"]), "the hand has the same size")
+            # the replay gives the cards of the round that is being played (the re-dealt ones)
+            await ws.send(json.dumps({"action": "replay"}))
+            replayed = None
+            t0 = time.time()
+            while time.time() - t0 < 40 and replayed is None:
+                m = json.loads(await asyncio.wait_for(ws.recv(), timeout=30))
+                if m.get("type") == "state" and (m.get("event") or {}).get("replay"):
+                    replayed = m
+            check(replayed is not None, "the re-dealt round was played again")
+            if replayed:
+                check(replayed.get("hand") == after["hand"], "the replay gives the re-dealt cards")
+
+    # ---- the AI's decisions and the replay of the round
+    r6 = post(base + "/api/room/create", {
+        "mode": "real", "length": "quick", "model": "", "ai_speed": 3, "timeout": 0,
+        "seats": [{"kind": "human"}, {"kind": "ai"}, {"kind": "ai"}, {"kind": "ai"}],
+        "name": "smoke6", "host_plays": True,
+    })
+    room6, token6 = r6["room"], r6["token"]
+    opened.append(room6)
+    async with connect(f"{base.replace('http', 'ws')}/ws?room={room6}&token={token6}") as ws:
+        first_hand = None
+        turns = 0
+        t0 = time.time()
+        while time.time() - t0 < 90 and turns < 3:
+            try:
+                m = json.loads(await asyncio.wait_for(ws.recv(), timeout=20))
+            except asyncio.TimeoutError:
+                break
+            if m["type"] == "state":
+                if m.get("status") == "playing" and m.get("current") == m.get("you") and m.get("phase") == 1:
+                    if first_hand is None:
+                        first_hand = m.get("hand")
+                    await ws.send(json.dumps({"action": "hint"}))
+            elif m["type"] == "hints":
+                best = m["hints"][0]
+                if best["kind"] == 0:
+                    await ws.send(json.dumps({"action": "pass"}))
+                else:
+                    await ws.send(json.dumps({"action": "play", "cards": best["cards"],
+                                              "kind": best["kind"], "key": best["key"]}))
+                turns += 1
+        # what the AI decided and why (the AI may still be thinking: keep asking)
+        ai_log = None
+        t0 = time.time()
+        while time.time() - t0 < 40:
+            await ws.send(json.dumps({"action": "ai_log", "seat": 1}))
+            try:
+                m = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+            except asyncio.TimeoutError:
+                continue
+            if m.get("type") == "ai_log":
+                ai_log = m
+                if m.get("log"):
+                    break
+            await asyncio.sleep(0.5)
+        check(ai_log is not None, "the table answered the request for the AI's decisions")
+        if ai_log:
+            check(bool(ai_log.get("log")), "the AI kept a record of its decisions")
+            check(all(e.get("reason", {}).get("code") for e in ai_log["log"]),
+                  "every decision has a reason")
+        # the host plays the round again
+        await ws.send(json.dumps({"action": "replay"}))
+        replayed = None
+        t0 = time.time()
+        while time.time() - t0 < 20 and replayed is None:
+            m = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+            if m.get("type") == "state" and (m.get("event") or {}).get("replay"):
+                replayed = m
+        check(replayed is not None, "the round was played again")
+        if replayed and first_hand is not None:
+            check(replayed.get("hand") == first_hand, "the replay starts with the same cards")
 
     # ---- two humans and a clock: the slow one is warned, the system plays for them
     r3 = post(base + "/api/room/create", {
@@ -221,6 +325,7 @@ async def main():
         "name": "smoke3", "host_plays": True,
     })
     room3, token3 = r3["room"], r3["token"]
+    opened.append(room3)
     j = post(base + "/api/room/join", {"room": room3, "seat": 1, "name": "guest"})
     token3b = j["token"]
     warned, sys_play = [], []
@@ -245,6 +350,8 @@ async def main():
     if sys_play:
         check(sys_play[0]["how"] in ("sys_pass", "sys_min", "sys_return"),
               f"the system move is a system move ({sys_play[0]['how']})")
+
+    cleanup()
 
     if server is not None:
         server.should_exit = True

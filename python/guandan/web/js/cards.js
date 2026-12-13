@@ -575,6 +575,19 @@ export function arrangeWith(planId, cards, level) {
   return plan.run(cards, level, use);
 }
 
+// The cards of a hand in the order the player would arrange them (the best layout). The open
+// hands (明牌) are shown this way, so that the hand of every player can be read at a glance.
+export function arrangedCards(cards, level) {
+  if (!cards || !cards.length) return [];
+  const cands = arrangeCandidates(cards, level);
+  if (!cands.length) return [...cards];
+  const out = [];
+  const seen = new Set();
+  for (const g of cands[0].groups) for (const t of g.cards) { out.push(t); seen.add(t); }
+  for (const t of cards) if (!seen.has(t)) out.push(t);
+  return out;
+}
+
 // Cards of every rank not yet seen by this player (not in their hand and not played this round).
 // Returns [{label, left, total, level}] from 大王 down to 2, the level rank right after the jokers.
 export function cardCounter(hand, played, level) {

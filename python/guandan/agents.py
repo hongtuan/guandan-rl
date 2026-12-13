@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import random
 import re
+import traceback
 import warnings
 
 import numpy as np
@@ -362,10 +363,8 @@ class GameAgent:
     def quick_move(self, game: "_core.Game"):
         """The network's move without any search: one forward pass, milliseconds. It is the
         fallback when the search does not finish in time (see room.AI_THINK_LIMIT)."""
-        moves, q, _ = self._forward(game, want_belief=False)
-        if not len(moves):
-            return (0, 0, [])
-        return moves[int(np.argmax(q))]
+        mv, _ = self.choose_with_info(game, quick=True)
+        return mv
 
     def evaluate(self, game: "_core.Game"):
         """Returns [(move, q)] sorted by q descending, where move = (kind, key, cards).
@@ -377,8 +376,24 @@ class GameAgent:
         return [(moves[i], float(q[i])) for i in order]
 
     def choose(self, game):
+        return self.choose_with_info(game)[0]
+
+    def choose_with_info(self, game, quick: bool = False):
+        """The move the AI plays and why (the battle server shows the reason in the teaching
+        view).
+
+        The network proposes a move, the search improves on it when the round is nearly over,
+        and the playing strategy (guandan_core.strategy, see src/strategy.rs) vetoes the moves
+        that would feed an opponent or steal the partner's lead.
+
+        `quick` skips the search: the network's move plus the strategy, in milliseconds.
+        The torch search agent (only used by the offline evaluation scripts) plays the plain
+        network move, without the strategy.
+        """
         if self.searcher is not None:
-            return self.evaluate(game)[0][0]
+            ranked = self.evaluate(game)
+            mv = ranked[0][0]
+            return mv, {"source": "search", "reason": {"code": "search"}, "alts": []}
         eg = self.endgame
         ph = game.phase
         cl = game.cards_left()
@@ -387,11 +402,15 @@ class GameAgent:
         max_mid_c = (eg.get("mid_max_cards", 56) if (self.fastnet is not None and self.fastnet.has_oracle()) else early_c) if eg else 56
         in_mid = bool(eg and not in_eg and self.fastnet is not None and eg.get("mid_rollout", False)
                       and (ph == 0 or (ph == 1 and cl <= max_mid_c)))
-        moves, q, lg = self._forward(game, want_belief=(in_eg or in_mid))
+        # the belief about the hidden hands is needed by the strategy (to judge whether an
+        # opponent can beat a type), so it is always asked for
+        moves, q, lg = self._forward(game, want_belief=True)
         if not len(moves):
-            return (0, 0, [])
+            return (0, 0, []), {"source": "net", "reason": {"code": "forced"}, "alts": []}
         net = int(np.argmax(q))
-        if len(moves) > 1 and eg:
+        chosen = net
+        source = "net"
+        if len(moves) > 1 and eg and not quick:
             ql = (q * 3.0).tolist()
             th = eg.get("threads", self.threads)
             try:
@@ -436,7 +455,8 @@ class GameAgent:
                             bomb_gamma=eg.get("bomb_gamma", 0.25),
                         )
                     if i is not None:
-                        return moves[i]
+                        chosen = i
+                        source = "search"
                 elif in_mid:
                     is_open = (ph == 1 and cl > early_c)
                     sec_q = float(np.partition(q, -2)[-2]) * 3.0
@@ -473,10 +493,49 @@ class GameAgent:
                             early_oracle_blend=eg.get("early_oracle_blend", 1.0),
                         )
                         if i is not None:
-                            return moves[i]
+                            chosen = i
+                            source = "search"
             except Exception:
                 pass  # the network's move is always a safe fallback
-        return moves[net]
+        return self.apply_strategy(game, moves, q, chosen, source, lg)
+
+    def apply_strategy(self, game, moves, q, preferred, source, lg):
+        """The playing strategy on top of the network / the search (see src/strategy.rs).
+
+        Returns (move, info). `info` describes why the move was played and what the strategy
+        thought of the other moves: the battle server shows it in the teaching view."""
+        if len(moves) <= 1:
+            return moves[preferred], {"source": source, "reason": {"code": "forced"}, "alts": []}
+        try:
+            res = _core.apply_strategy(
+                game, game.current, [tuple(m) for m in moves], [float(x) for x in q],
+                preferred, list(lg) if lg is not None else None, seed=random.getrandbits(63))
+        except Exception:
+            traceback.print_exc()
+            return moves[preferred], {"source": source, "reason": {"code": source}, "alts": []}
+        chosen = int(res["chosen"])
+        verdicts = res["verdicts"]
+        reason = {"code": source}
+        v = verdicts[chosen]
+        if v.get("code") and v["code"] != "ok":
+            reason = dict(v)
+        if chosen != preferred:
+            pv = verdicts[preferred]
+            reason = dict(reason)
+            reason["code"] = "alt"
+            reason["veto"] = dict(pv) if pv.get("code") and pv["code"] != "ok" else None
+        alts = []
+        for i in np.argsort(-np.asarray(q))[:5]:
+            i = int(i)
+            if i == chosen:
+                continue
+            vi = verdicts[i]
+            alts.append({
+                "kind": int(moves[i][0]), "key": int(moves[i][1]), "cards": list(moves[i][2]),
+                "q": round(float(q[i]) * 3, 3),
+                "veto": dict(vi) if vi.get("code") and vi["code"] != "ok" else None,
+            })
+        return moves[chosen], {"source": source, "reason": reason, "alts": alts}
 
 
 def rule_move(game):

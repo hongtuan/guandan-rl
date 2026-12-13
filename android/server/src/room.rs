@@ -15,6 +15,7 @@ use guandan_core::cards::hand_to_vec;
 use guandan_core::cards::{hand_count, wild_type};
 use guandan_core::game::{Game, Phase, Rules, ScoreRules};
 use guandan_core::moves::{classify, Kind, Move};
+use guandan_core::strategy::Reason;
 
 use crate::agent;
 use crate::util::{now, random_hex, random_urlsafe};
@@ -22,6 +23,11 @@ use crate::Ctx;
 
 pub type ConnId = u64;
 pub type RoomRef = Arc<Mutex<Room>>;
+
+/// A reason of the playing strategy as JSON (the table turns it into words).
+fn reason_json(r: &Reason) -> Value {
+    json!({"code": r.code, "seat": r.seat, "count": r.count, "kind": r.kind, "percent": r.percent})
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Ident {
@@ -119,9 +125,21 @@ pub struct Room {
     pub reveal: HashSet<ConnId>,
     // the host asked for a new deal at the same level
     pub pending_redeal: bool,
+    // the host asked to play a round again
+    pub pending_replay: bool,
+    // ... the round that just ended (not the running one)
+    pub replay_ended: bool,
     // the score before the running round (a re-deal throws the round away)
     base_totals: [i64; 2],
     base_points: [i64; 2],
+    // what the AI decided and why, per seat (the table shows it when asked)
+    ai_log: Vec<Vec<Value>>,
+    // the state of the running round, so that it can be played again (复盘)
+    round_start: Option<Game>,
+    round_base: ([i64; 2], [i64; 2], [u32; 2]),
+    // ... and the state of the round that just ended (the result dialog replays that one)
+    ended_start: Option<Game>,
+    ended_base: ([i64; 2], [i64; 2], [u32; 2]),
     pub conns: HashMap<ConnId, Conn>,
     rng: StdRng,
     points: [i64; 2],
@@ -171,7 +189,7 @@ impl Room {
         }
         let mut rng = StdRng::from_entropy();
         let game = Self::make_game(&length, &mut rng);
-        Room {
+        let mut r = Room {
             id: random_hex(3),
             mode: if o.mode == "teach" { "teach" } else { "real" }.to_string(),
             length,
@@ -185,8 +203,15 @@ impl Room {
             spectators: HashSet::new(),
             reveal: HashSet::new(),
             pending_redeal: false,
+            pending_replay: false,
+            replay_ended: false,
             base_totals: [0, 0],
             base_points: [0, 0],
+            ai_log: vec![vec![]; 4],
+            round_start: None,
+            round_base: ([0, 0], [0, 0], [0, 0]),
+            ended_start: None,
+            ended_base: ([0, 0], [0, 0], [0, 0]),
             conns: HashMap::new(),
             rng,
             points: [0, 0],
@@ -212,7 +237,9 @@ impl Room {
             inbox,
             inbox_rx: Some(inbox_rx),
             task: None,
-        }
+        };
+        r.snapshot_round();
+        r
     }
 
     fn make_game(length: &str, rng: &mut StdRng) -> Game {
@@ -276,8 +303,81 @@ impl Room {
         self.review = None;
         self.deadline = None;
         self.turn_started = None;
+        self.ai_log = vec![vec![]; 4];
+        self.snapshot_round();   // the re-dealt cards are the ones a replay must give
+        self.ended_start = None; // the round that was thrown away is not replayable any more
         self.new_event(json!({"type": "deal", "redeal": true}));
         self.broadcast();
+    }
+
+    /// Remember the state of the running round, so that it can be played again later.
+    pub fn snapshot_round(&mut self) {
+        self.round_start = Some(self.game.clone());
+        self.round_base = (self.totals, self.points, self.score);
+    }
+
+    /// Remember the round that just ended, so that it can be played again later (the button
+    /// in the result dialog).
+    pub fn remember_ended_round(&mut self) {
+        self.ended_start = self.round_start.clone();
+        self.ended_base = self.round_base;
+    }
+
+    /// Put the table back to the start of a round and play it again: the same cards, the
+    /// same level, but the AI thinks again, so that its decisions can be compared.
+    ///
+    /// `ended` replays the round that just ended (the button in the result dialog); without
+    /// it the round that is being played is replayed.
+    pub fn do_replay(&mut self, ended: bool) {
+        self.pending_replay = false;
+        let (mut start, mut base) = if ended { (self.ended_start.clone(), self.ended_base) } else { (self.round_start.clone(), self.round_base) };
+        if start.is_none() {
+            // no round has ended yet: replay the one that is being played
+            start = self.round_start.clone();
+            base = self.round_base;
+        }
+        let Some(start) = start else { return };
+        self.game = start;
+        self.totals = base.0;   // the round counts once, not twice
+        self.points = base.1;
+        self.score = base.2;
+        self.trick.clear();
+        self.review = None;
+        self.deadline = None;
+        self.turn_started = None;
+        self.ai_log = vec![vec![]; 4];
+        self.new_event(json!({"type": "deal", "replay": true}));
+        self.broadcast();
+    }
+
+    /// Keep what the AI decided and why, so that the table can show it when asked.
+    pub fn record_decision(&mut self, p: usize, mv: &Move, info: &agent::AgentInfo) {
+        let mut alts: Vec<Value> = Vec::new();
+        for (m, q, veto) in &info.alts {
+            let mut a = self.move_info(m);
+            a["q"] = json!(round3(q * 3.0));
+            a["veto"] = match veto {
+                Some(r) => reason_json(r),
+                None => Value::Null,
+            };
+            alts.push(a);
+        }
+        let mut entry = self.move_info(mv);
+        entry["seat"] = json!(p);
+        let mut reason = reason_json(&info.reason);
+        if let Some(v) = &info.veto {
+            reason["veto"] = reason_json(v);
+        }
+        entry["reason"] = reason;
+        entry["source"] = json!(info.source);
+        entry["alts"] = json!(alts);
+        entry["round"] = json!(self.game.round_no);
+        let log = &mut self.ai_log[p];
+        log.push(entry);
+        if log.len() > 40 {
+            let drop = log.len() - 40;
+            log.drain(0..drop);
+        }
     }
 
     pub fn set_pause(&mut self, on: bool, by: &str) {
@@ -730,7 +830,7 @@ async fn think<T: Send + 'static>(ctx: &Arc<Ctx>, f: impl FnOnce() -> T + Send +
     tokio::task::spawn_blocking(f).await.ok()
 }
 
-async fn ai_move(room: &RoomRef, ctx: &Arc<Ctx>, p: usize) -> Move {
+async fn ai_move(room: &RoomRef, ctx: &Arc<Ctx>, p: usize) -> (Move, agent::AgentInfo) {
     let (g, deep) = {
         let r = lock(room);
         (r.game.clone(), r.think == "deep")
@@ -741,14 +841,18 @@ async fn ai_move(room: &RoomRef, ctx: &Arc<Ctx>, p: usize) -> Move {
     let g3 = g2.clone();
     let net2 = net.clone();
     let quick = think(ctx, move || agent::choose_net(&net2, &g3)).await;
-    let search = think(ctx, move || agent::choose(&net, &g2, deep));
+    let search = think(ctx, move || agent::choose_with_info(&net, &g2, deep));
     match tokio::time::timeout(Duration::from_secs_f64(AI_THINK_LIMIT), search).await {
-        Ok(Some(m)) => m,
-        Ok(None) => quick.unwrap_or_else(|| agent::rule_move(&g)),
+        Ok(Some((m, info))) => (m, info),
+        Ok(None) => {
+            let m = quick.unwrap_or_else(|| agent::rule_move(&g));
+            (m, agent::AgentInfo { source: "net", reason: Reason::new("forced"), veto: None, alts: Vec::new() })
+        }
         Err(_) => {
             // out of time: the quick move is played and the table is told
             lock(room).notify(&json!({"type": "ai_timeout", "player": p, "limit": AI_THINK_LIMIT as u64}));
-            quick.unwrap_or_else(|| agent::rule_move(&g))
+            let m = quick.unwrap_or_else(|| agent::rule_move(&g));
+            (m, agent::AgentInfo { source: "net", reason: Reason::new("timeout"), veto: None, alts: Vec::new() })
         }
     }
 }
@@ -791,7 +895,11 @@ async fn wait_continue(room: &RoomRef) {
         r.has_humans()
     };
     if !humans {
-        sleep(5.0).await;
+        // nobody has to press "ready": wait a moment, but a re-deal or a replay cuts it short
+        let end = now() + 5.0;
+        while now() < end && !(lock(room).pending_redeal || lock(room).pending_replay) {
+            sleep(0.2).await;
+        }
         hold(room).await;
         return;
     }
@@ -806,7 +914,7 @@ async fn wait_continue(room: &RoomRef) {
     };
     let mut t_end = now() + wait;
     loop {
-        if lock(room).pending_redeal {
+        if lock(room).pending_redeal || lock(room).pending_replay {
             return;
         }
         let run = {
@@ -917,6 +1025,11 @@ async fn human_turn(room: &RoomRef, ctx: &Arc<Ctx>, p: usize, rx: &mut mpsc::Unb
             r.turn_started = None;
             return None;
         }
+        if r.pending_replay {
+            r.deadline = None;
+            r.turn_started = None;
+            return None;
+        }
         if r.manual_pause.is_some() || !r.can_run() {
             r.deadline = None;
             r.turn_started = None;
@@ -986,6 +1099,11 @@ async fn run(room: RoomRef, ctx: Arc<Ctx>, mut inbox: Vec<mpsc::UnboundedReceive
         sleep(1.0).await;
     }
     loop {
+        if lock(&room).pending_replay {
+            let ended = lock(&room).replay_ended;
+            lock(&room).do_replay(ended);
+            continue;
+        }
         if lock(&room).pending_redeal {
             lock(&room).do_redeal();
             continue;
@@ -999,7 +1117,14 @@ async fn run(room: RoomRef, ctx: Arc<Ctx>, mut inbox: Vec<mpsc::UnboundedReceive
         };
         if over {
             lock(&room).deadline = None;
+            lock(&room).remember_ended_round();   // this round can be played again
             wait_continue(&room).await;
+            if lock(&room).pending_replay {
+                // the round is played again instead of the next one
+                let ended = lock(&room).replay_ended;
+                lock(&room).do_replay(ended);
+                continue;
+            }
             {
                 let mut r = lock(&room);
                 if r.closed {
@@ -1019,6 +1144,7 @@ async fn run(room: RoomRef, ctx: Arc<Ctx>, mut inbox: Vec<mpsc::UnboundedReceive
                 r.review = None;
                 r.base_totals = r.totals;
                 r.base_points = r.points;
+                r.snapshot_round();
                 r.new_event(json!({"type": "deal"}));
                 r.broadcast();
             }
@@ -1062,7 +1188,11 @@ async fn run(room: RoomRef, ctx: Arc<Ctx>, mut inbox: Vec<mpsc::UnboundedReceive
             if r.pending_redeal {
                 continue; // the table was dealt again: the move is dropped
             }
-            r.apply(p as u8, &mv, "normal");
+            if r.pending_replay {
+                continue; // the round is played again: the move is dropped
+            }
+            r.record_decision(p, &mv.0, &mv.1);
+            r.apply(p as u8, &mv.0, "normal");
         } else {
             let Some((mv, how)) = human_turn(&room, &ctx, p, &mut inbox[p]).await else {
                 continue; // paused or closed: decide again from the top
@@ -1117,6 +1247,35 @@ pub async fn handle(room: &RoomRef, ctx: &Arc<Ctx>, seat: i32, cid: ConnId, msg:
                     }
                 }
             }
+        }
+        "replay" => {
+            // the host, or the device that opened this table, plays the round again
+            let mut r = lock(room);
+            if !r.can_manage_conn(cid) {
+                r.send(cid, &json!({"type": "error", "message": "只有房主或开这张桌的人可以复盘重玩"}));
+                return;
+            }
+            r.pending_replay = true;
+            r.replay_ended = msg["ended"].as_bool().unwrap_or(false);
+            let msg = json!({"type": "replay"});
+            for s in &r.seats {
+                for c in &s.conns {
+                    if let Some(conn) = r.conns.get(c) {
+                        let _ = conn.tx.send(msg.to_string());
+                    }
+                }
+            }
+        }
+        "ai_log" => {
+            // what an AI decided and why (the button next to its avatar)
+            let p = msg["seat"].as_i64().unwrap_or(-1);
+            if !(0..4).contains(&p) {
+                return;
+            }
+            let r = lock(room);
+            let log = r.ai_log[p as usize].clone();
+            let reply = json!({"type": "ai_log", "seat": p, "log": log, "seq": r.seq});
+            r.send(cid, &reply);
         }
         "reveal" => {
             // open cards: this viewer sees every hand. The AI is not affected in any way.

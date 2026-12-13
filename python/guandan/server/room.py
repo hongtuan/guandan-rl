@@ -113,8 +113,19 @@ class Room:
         self.idents: dict = {}  # websocket -> who it is (see app.ident)
         self.last_active = time.time()
         self.pending_redeal = False  # the host asked for a new deal at the same level
+        self.pending_replay = False  # the host asked to play a round again
+        self.replay_ended = False  # ... the round that just ended (not the running one)
         self.base_totals = [0, 0]   # the score before the running round (a re-deal undoes it)
         self.base_points = [0, 0]
+        # what the AI decided and why, per seat (the table shows it when asked)
+        self.ai_log: dict[int, list[dict]] = {}
+        # the state of the running round, so that it can be played again (复盘)
+        self.round_start = None
+        self.round_base = ([0, 0], [0, 0], [0, 0])
+        # ... and the state of the round that just ended (the result dialog replays that one)
+        self.ended_start = None
+        self.ended_base = ([0, 0], [0, 0], [0, 0])
+        self.snapshot_round()
 
     def new_event(self, ev: dict):
         self.event_no += 1
@@ -176,7 +187,46 @@ class Room:
         self.review = None
         self.deadline = None
         self.turn_started = None
+        self.ai_log = {}
+        self.snapshot_round()   # the re-dealt cards are the ones a replay must give
+        self.ended_start = None  # the round that was thrown away is not replayable any more
         self.new_event({"type": "deal", "redeal": True})
+        await self.broadcast()
+
+    def snapshot_round(self):
+        """Remember the state of the running round, so that it can be played again later."""
+        self.round_start = self.game.copy()
+        self.round_base = (list(self.totals), list(self.points), list(self.score))
+
+    def remember_ended_round(self):
+        """Remember the round that just ended, so that it can be played again later (the
+        button in the result dialog)."""
+        self.ended_start = self.round_start
+        self.ended_base = self.round_base
+
+    async def do_replay(self, ended: bool = False):
+        """Put the table back to the start of a round and play it again: the same cards, the
+        same level, but the AI thinks again, so that its decisions can be compared.
+
+        `ended` replays the round that just ended (the button in the result dialog); without
+        it the round that is being played is replayed."""
+        self.pending_replay = False
+        start, base = (self.ended_start, self.ended_base) if ended else (self.round_start, self.round_base)
+        if start is None:
+            # no round has ended yet: replay the one that is being played
+            start, base = self.round_start, self.round_base
+        if start is None:
+            return
+        self.game = start.copy()
+        self.totals = list(base[0])   # the round counts once, not twice
+        self.points = list(base[1])
+        self.score = list(base[2])
+        self.trick = {}
+        self.review = None
+        self.deadline = None
+        self.turn_started = None
+        self.ai_log = {}
+        self.new_event({"type": "deal", "replay": True})
         await self.broadcast()
 
     def set_pause(self, on: bool, by: str = ""):
@@ -442,15 +492,37 @@ class Room:
             self.trick = {}
 
     def ai_move(self, p):
+        """The AI's move and the reason for it. Runs in a worker thread, so it must not touch
+        the room: the reason is recorded by the caller."""
         seat = self.seats[p]
         g = self.game.copy()
         try:
             agent = get_agent(seat.model, self.think)
-            return agent.choose(g)
+            return agent.choose_with_info(g)
         except Exception:
             traceback.print_exc()
             moves = g.legal_moves()
-            return moves[g.rule_choice()]
+            return moves[g.rule_choice()], {"source": "net", "reason": {"code": "forced"}, "alts": []}
+
+    def record_decision(self, p, mv, info):
+        """Keep what the AI decided and why, so that the table can show it when asked."""
+        kind, key, cards = mv[0], mv[1], list(mv[2])
+        alts = []
+        for a in ((info or {}).get("alts") or []):
+            alt = dict(a)
+            alt["desc"] = self.move_info(a.get("kind", 0), a.get("key", 0), a.get("cards") or [])["desc"]
+            alts.append(alt)
+        entry = {
+            "seat": p,
+            "move": dict(self.move_info(kind, key, cards)),
+            "reason": (info or {}).get("reason") or {"code": (info or {}).get("source", "net")},
+            "source": (info or {}).get("source", "net"),
+            "alts": alts,
+            "round": self.game.round_no,
+        }
+        log = self.ai_log.setdefault(p, [])
+        log.append(entry)
+        del log[:-40]  # only the last decisions of a seat are kept
 
     def sys_move(self, g):
         """The system's own move when a human's clock ran out: pass, or the smallest legal play
@@ -542,12 +614,15 @@ class Room:
         await self.broadcast()
         humans = self.human_seats()
         if not humans:
-            await asyncio.sleep(5)
+            # nobody has to press "ready": wait a moment, but a re-deal or a replay cuts it short
+            end = time.time() + 5
+            while time.time() < end and not (self.pending_redeal or self.pending_replay):
+                await asyncio.sleep(0.2)
             await self.hold()
             return
         t_end = time.time() + self.ready_limit()
         while not self.closed:
-            if self.pending_redeal:
+            if self.pending_redeal or self.pending_replay:
                 return
             if not self.can_run():
                 await self.hold()
@@ -569,20 +644,25 @@ class Room:
         seat = self.seats[p]
         g = self.game.copy()
         try:
-            fallback = get_agent(seat.model, self.think).quick_move(g)
+            fallback, finfo = get_agent(seat.model, self.think).choose_with_info(g, quick=True)
         except Exception:
             traceback.print_exc()
             moves = g.legal_moves()
             fallback = moves[0] if moves else None
+            finfo = {"source": "net", "reason": {"code": "forced"}, "alts": []}
         loop = asyncio.get_running_loop()
         fut = loop.run_in_executor(_ai_executor, self.ai_move, p)
         done, _ = await asyncio.wait({fut}, timeout=AI_THINK_LIMIT)
         if done:
-            return fut.result()
+            mv, info = fut.result()
+            self.record_decision(p, mv, info)
+            return mv
         # the Rust search cannot be interrupted: the thread runs to the end on its own, but the
         # table does not wait for it
         fut.cancel()
         await self.notify({"type": "ai_timeout", "player": p, "limit": int(AI_THINK_LIMIT)})
+        if fallback is not None:
+            self.record_decision(p, fallback, dict(finfo, reason={"code": "timeout"}))
         return fallback
 
     async def loop(self):
@@ -596,14 +676,24 @@ class Room:
                 await self.broadcast()
                 await asyncio.sleep(1.0)
             while not self.closed:
+                if self.pending_replay:
+                    await self.do_replay(self.replay_ended)
+                    g = self.game
+                    continue
                 if self.pending_redeal:
                     await self.do_redeal()
                     continue
                 if g.phase in (PHASE_ROUND_OVER, PHASE_MATCH_OVER):
                     self.deadline = None
+                    self.remember_ended_round()   # this round can be played again
                     await self.wait_continue()
                     if self.closed:
                         break
+                    if self.pending_replay:
+                        # the round is played again instead of the next one
+                        await self.do_replay(self.replay_ended)
+                        g = self.game
+                        continue
                     if self.length == "quick":
                         self.game = g = self.new_game()
                         self.deals += 1
@@ -615,6 +705,7 @@ class Room:
                     self.review = None
                     self.base_totals = list(self.totals)
                     self.base_points = list(self.points)
+                    self.snapshot_round()
                     self.new_event({"type": "deal"})
                     await self.broadcast()
                     await asyncio.sleep(1.4)
@@ -638,6 +729,8 @@ class Room:
                     if not self.can_run():  # everybody left (or paused) while the AI was thinking
                         continue
                     if self.pending_redeal:  # the table was dealt again: the move is dropped
+                        continue
+                    if self.pending_replay:  # the round is played again: the move is dropped
                         continue
                     self._apply(p, mv)
                 else:
@@ -687,6 +780,9 @@ class Room:
                 if done:
                     return waiter.result(), "normal"
                 if self.pending_redeal:  # the table is dealt again
+                    self.deadline = None
+                    return None, None
+                if self.pending_replay:  # the round is played again
                     self.deadline = None
                     return None, None
                 if self.manual_pause:  # paused during the turn
@@ -760,6 +856,23 @@ class Room:
                 return
             self.pending_redeal = True
             await self.notify({"type": "redeal"})
+            return
+        if act == "replay":
+            # the host, or the device that opened this table, plays the round again
+            if not self.can_manage(self.idents.get(ws)):
+                await self.send(ws, {"type": "error", "message": "只有房主或开这张桌的人可以复盘重玩"})
+                return
+            self.pending_replay = True
+            self.replay_ended = bool(msg.get("ended"))
+            await self.notify({"type": "replay"})
+            return
+        if act == "ai_log":
+            # what an AI decided and why (the button next to its avatar)
+            p = int(msg.get("seat", -1))
+            if p < 0 or p > 3:
+                return
+            await self.send(ws, {"type": "ai_log", "seat": p, "log": self.ai_log.get(p, []),
+                                 "seq": self.seq})
             return
         if act == "reveal":
             # open cards: this viewer sees every hand. The AI is not affected in any way.

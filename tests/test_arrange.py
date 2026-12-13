@@ -68,6 +68,17 @@ for (let h = 0; h < 300; h++) {
     const again = mod.arrangeWith(c.id, cards, level);
     if (JSON.stringify(again) !== JSON.stringify(c.groups)) problems.push(c.id + ': not the same twice');
   }
+  // the open hands (明牌) are shown in the order their owner would arrange them
+  const ordered = mod.arrangedCards(cards, level);
+  if (ordered.length !== cards.length) problems.push('arrangedCards lost cards');
+  const ocnt = {};
+  for (const t of ordered) ocnt[t] = (ocnt[t] || 0) + 1;
+  for (const t of Object.keys(want)) {
+    if (ocnt[t] !== want[t]) problems.push('arrangedCards: card ' + t + ' appears ' + (ocnt[t] || 0) + ' times instead of ' + want[t]);
+  }
+  const flat = [];
+  for (const g of cands[0].groups) for (const t of g.cards) flat.push(t);
+  if (JSON.stringify(ordered) !== JSON.stringify(flat)) problems.push('arrangedCards is not the best layout');
 }
 
 // The wild card (the ♥ of the level rank) fills a gap: three of a kind plus it is a bomb,

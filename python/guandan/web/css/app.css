@@ -307,6 +307,11 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .seat .info { display: grid; gap: 2px; text-align: center; font-size: 12px; min-width: 64px; }
 .seat .info .nm { max-width: 92px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 13px; }
 .seat .info .off { color: var(--cinnabar-hi); font-size: 11px; }
+/* the button next to an AI's avatar: what it decided and why */
+.ailog { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 1px solid var(--line-2);
+  background: rgba(10, 38, 30, 0.92); color: var(--brass-hi); font-size: 12px; font-family: var(--serif);
+  display: grid; place-items: center; cursor: pointer; padding: 0; }
+.ailog:hover { background: var(--brass); color: #2a1f08; }
 .count { display: inline-flex; align-items: center; gap: 4px; justify-content: center; font-family: var(--num); font-size: 15px; color: var(--ivory); }
 .count .cb { width: 14px; height: 19px; border-radius: 3px; background: repeating-linear-gradient(45deg, #7a1f17 0 3px, #8d271d 3px 6px); border: 1px solid var(--ivory); }
 .count.low { color: var(--cinnabar-hi); font-weight: 700; }
