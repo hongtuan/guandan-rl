@@ -6,6 +6,10 @@
 
 下载 `guandan_windows.exe`，双击就能打牌、局域网联机，什么都不用装。不能训练。第一次运行如果提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”；防火墙询问时勾选“专用网络”。
 
+### Linux 免安装版（只打牌，服务器部署）
+
+自建包：`packaging/build_linux.sh`，产物 `guandan-linux-<arch>-v<版本>.tar.gz`。解压即用，**目标服务器不需要 Python、不需要 pip**（包里自带解释器、Rust 引擎和全部依赖）。`./bin/start.sh` 启动、`./bin/stop.sh` 停止，包内自带 `etc/guandan.service` 可装成 systemd 服务。不能训练。
+
 ### 安卓手机（只打牌）
 
 下载 `guandan_android.apk` 在手机上安装（按提示允许浏览器安装应用）。打开就能和 AI 打牌；手机本身就是局域网主机，同一 WiFi 的朋友扫牌桌上的二维码用浏览器加入，不用装 App。不能训练。

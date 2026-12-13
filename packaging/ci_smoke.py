@@ -2,6 +2,7 @@
 over the WebSocket (bundled uvicorn/websockets, engine and numpy model all work)."""
 import asyncio
 import json
+import os
 import sys
 import time
 import urllib.request
@@ -31,7 +32,11 @@ for _ in range(90):
 else:
     sys.exit("server did not start")
 print("info:", info["version"], "portable", info["portable"], "can_train", info["can_train"], info["default_model"])
-assert info["portable"] and not info["can_train"] and info["default_model"]
+assert info["default_model"]
+# The portable build has no PyTorch: it can only play. A build with PyTorch bundled
+# (--with-torch) can train, so the check is relaxed there.
+if os.environ.get("GUANDAN_EXPECT_PORTABLE", "1") == "1":
+    assert info["portable"] and not info["can_train"]
 assert get("/api/models"), "no models"
 post("/api/room/create", {"mode": "real", "length": "quick", "ai_speed": 0.05, "seats": [{"kind": "ai"}] * 4})
 

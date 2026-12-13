@@ -47,6 +47,36 @@
 - 第一次运行时 Windows 可能提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”；防火墙询问时勾选“专用网络”，手机才能连进来。
 - 关闭黑色窗口即退出。每次启动要先解压几秒。
 
+### Linux 免安装版（服务器部署，目标机器不用装 Python）
+
+打一个自包含的 Linux 包，解压即用 —— 目标服务器**不需要 Python、不需要 pip、不需要虚拟环境**：
+
+```bash
+packaging/build_linux.sh            # 产物：dist/linux/guandan-linux-<arch>-v<版本>.tar.gz
+```
+
+包里自带 Python 解释器、Rust 规则引擎和全部依赖，拷到服务器解压就能跑：
+
+```bash
+tar -xzf guandan-linux-x86_64-v1.16.1.tar.gz
+cd guandan-linux-x86_64-v1.16.1
+./bin/start.sh                       # 后台启动，监听 0.0.0.0:8000
+./bin/status.sh                      # 看状态
+./bin/stop.sh                        # 停止
+```
+
+装成系统服务（包内自带 `etc/guandan.service`）：
+
+```bash
+sudo mkdir -p /opt/guandan && sudo cp -a ./. /opt/guandan/
+sudo cp /opt/guandan/etc/guandan.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now guandan
+```
+
+- 和 Windows 免安装版一样是 numpy 推理，**不能训练**（训练要 PyTorch）；要能训练用 `--with-torch` 再打一个包（会大到几个 GB）。
+- 目标机的 glibc 不能比构建脚本输出的那一行低。这个要求跟着**打包机器**走（libstdc++ / libgcc_s 是从打包机器带进包的）；要在老系统上跑，就在同样老的系统上跑一次打包脚本，命令一样。
+- 详细的部署说明在包里的 `README.txt`。
+
 ### 安卓手机
 
 从 [Releases](https://github.com/wlx7/guandan-rl/releases) 下载 `guandan_android.apk` 安装（允许浏览器安装未知来源应用）。打开就能和 AI 打牌，手机本身就是局域网主机：同一 WiFi 的朋友扫码用浏览器加入，不用装 App。和免安装版一样只能对战、不能训练。详见 [安卓版说明](docs/ANDROID.md)。

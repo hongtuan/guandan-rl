@@ -1,11 +1,15 @@
-"""Entry point of the portable Windows build (one .exe, nothing to install).
+"""Entry point of the portable build (Windows: one .exe; Linux: one directory).
 
-Double-click: starts the battle server and opens the browser. It plays with the bundled
-model in numpy (no PyTorch, so no training). Data (models you add, model names, records)
-goes to a guandan_data folder next to the .exe, the same place the full install uses, so
-the .exe put into the install folder sees the same models.
+Nothing has to be installed on the target machine: the Python interpreter, the Rust engine
+(guandan._core) and every dependency are bundled.
 
-`guandan_windows.exe --selftest` plays one round with the bundled model and exits (CI).
+Double-click on Windows, or ./bin/start.sh on Linux: starts the battle server and opens the
+browser (on Linux the browser is left alone unless --browser is given — a server has none).
+It plays with the bundled model in numpy (no PyTorch, so no training). Data (models you add,
+model names, records) goes to a guandan_data folder next to the program, the same place the
+full install uses, so the portable build sees the same models.
+
+`guandan --selftest` plays one round with the bundled model and exits (CI).
 """
 import json
 import os
@@ -13,6 +17,8 @@ import socket
 import sys
 import urllib.request
 import webbrowser
+
+IS_WINDOWS = sys.platform == "win32"
 
 
 def exe_dir():
@@ -58,6 +64,21 @@ def selftest():
     return 0
 
 
+def run_module():
+    """`guandan -m guandan.train ...` — the frozen build stands in for `python -m ...`.
+
+    The web trainer starts a run with `sys.executable -m guandan.train`; in a frozen build
+    sys.executable is this program, so it has to understand the -m form itself."""
+    import runpy
+    args = sys.argv[1:]
+    if len(args) < 2 or args[0] != "-m":
+        return None
+    module = args[1]
+    sys.argv = [module] + args[2:]
+    runpy.run_module(module, run_name="__main__", alter_sys=True)
+    return 0
+
+
 def main():
     for st in (sys.stdout, sys.stderr):
         try:
@@ -68,20 +89,27 @@ def main():
     args = sys.argv[1:]
     if "--selftest" in args:
         return selftest()
-    port = 8000
+    if args and args[0] == "-m":
+        return run_module() or 0
+    port, host = 8000, "0.0.0.0"
     for a in args:
         if a.startswith("--port="):
             port = int(a.split("=", 1)[1])
+        elif a.startswith("--host="):
+            host = a.split("=", 1)[1]
+    # Windows opens the browser; on a Linux server there is none, so keep it closed
+    # unless --browser is given.
+    no_browser = ("--no-browser" in args) or (not IS_WINDOWS and "--browser" not in args)
     v = running_guandan(port)
     if v:
         print(f"掼蛋 AI（v{v}）已经在运行，直接打开浏览器。 / Guandan AI (v{v}) is already running; opening the browser.")
-        if "--no-browser" not in args:
+        if not no_browser:
             webbrowser.open(f"http://127.0.0.1:{port}/")
         return 0
     while not port_free(port) and port < 8100:
         port += 1
     from guandan.cli import main as cli
-    return cli(["serve", "--port", str(port)] + (["--no-browser"] if "--no-browser" in args else []))
+    return cli(["serve", "--host", host, "--port", str(port)] + (["--no-browser"] if no_browser else []))
 
 
 if __name__ == "__main__":
@@ -89,11 +117,14 @@ if __name__ == "__main__":
         code = main() or 0
     except SystemExit as e:
         code = e.code or 0
+    except KeyboardInterrupt:
+        code = 0
     except BaseException:
         import traceback
         traceback.print_exc()
         code = 1
-    if code and getattr(sys, "frozen", False) and "--selftest" not in sys.argv:
+    # on Windows the window would vanish on an error, so ask for a keypress first
+    if code and IS_WINDOWS and getattr(sys, "frozen", False) and "--selftest" not in sys.argv:
         try:
             input("\n出错了（见上面的信息）。按回车键关闭窗口……\nSomething went wrong (see above). Press Enter to close this window...")
         except Exception:

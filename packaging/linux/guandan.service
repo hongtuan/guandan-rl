@@ -1,0 +1,32 @@
+# 掼蛋 AI systemd 服务单元 / systemd unit for the Guandan AI battle server.
+#
+# 安装：
+#   sudo mkdir -p /opt/guandan
+#   sudo cp -a <解压出来的目录>/. /opt/guandan/
+#   sudo cp /opt/guandan/etc/guandan.service /etc/systemd/system/guandan.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now guandan
+#
+# 改路径的话，把下面所有 /opt/guandan 换成实际安装目录。
+
+[Unit]
+Description=Guandan AI (掼蛋 AI) battle server
+Documentation=https://github.com/hongtuan/guandan-rl
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/guandan
+Environment=GUANDAN_HOME=/opt/guandan/guandan_data
+Environment=PORT=8000
+Environment=HOST=0.0.0.0
+ExecStart=/opt/guandan/bin/run.sh
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=20
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

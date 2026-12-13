@@ -106,6 +106,26 @@ jobs:
           name: portable-windows
           path: dist/guandan_windows.exe
 
+  linux-release:
+    # a self-contained Linux package: the target server needs no Python at all
+    name: linux standalone package
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v5
+      - name: Build the package
+        run: packaging/build_linux.sh
+      - name: What the package needs
+        run: |
+          ls -la dist/linux/
+          cat dist/linux/*.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-package
+          path: dist/linux/*.tar.gz
+
   android:
     # the Android app: Rust table server (android/server) in a WebView shell (android/app)
     name: android apk
@@ -210,7 +230,7 @@ jobs:
           path: dist/*.tar.gz
 
   release:
-    needs: [rust-tests, wheels, sdist, portable, android, android-test]
+    needs: [rust-tests, wheels, sdist, portable, linux-release, android, android-test]
     # publish even if an optional platform (e.g. a queued macOS runner) did not finish
     if: always() && needs.rust-tests.result == 'success' && needs.sdist.result == 'success' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/release')
     runs-on: ubuntu-latest
