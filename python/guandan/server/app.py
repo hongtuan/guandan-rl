@@ -14,6 +14,7 @@ from .. import __version__
 from ..paths import list_models, resolve_model, default_model, home, set_model_entry
 from . import trainer
 from . import perm
+from . import history
 from ..proc import resource_limits
 from ..scoring import PRESETS as scoring_presets
 from .room import Room
@@ -119,7 +120,8 @@ def api_me(request: Request):
     i = ident(request)
     st = perm.load()
     return {"admin": i["admin"], "local": i["local"], "pin_set": bool(st["pin_hash"]),
-            "guest_create": st["guest_create"], "guest_train": st["guest_train"]}
+            "guest_create": st["guest_create"], "guest_train": st["guest_train"],
+            "record_history": st["record_history"]}
 
 
 @app.post("/api/perm/login")
@@ -140,7 +142,7 @@ def api_perm_logout(request: Request):
 @app.post("/api/perm/settings")
 def api_perm_settings(body: dict, request: Request):
     need_admin(request, "修改权限设置")
-    perm.update(body.get("guest_create"), body.get("guest_train"))
+    perm.update(body.get("guest_create"), body.get("guest_train"), body.get("record_history"))
     if "pin" in body:
         pin = str(body.get("pin") or "").strip()
         if pin and len(pin) < 4:
@@ -358,7 +360,8 @@ def api_room_create(body: dict, request: Request):
                 ai_speed=float(body.get("ai_speed", 1.0)),
                 length="quick" if body.get("length") == "quick" else "full",
                 think="deep" if body.get("think") == "deep" else "fast",
-                scoring_name=body.get("scoring") or "none")
+                scoring_name=body.get("scoring") or "none",
+                record_history=bool(body.get("record_history", perm.load()["record_history"])))
     room.owner = me["device"]
     STATE["rooms"][room.id] = room
     token = None
@@ -421,6 +424,95 @@ async def api_room_close(request: Request, body: dict | None = None):
         await x.end("房主关闭了这张牌桌")
         STATE["rooms"].pop(x.id, None)
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ 牌局记录
+# A record is one round (一局牌): the four hands, the moves, the result. It is written
+# as a JSON file in the playHistory folder of the deployment and can be read back,
+# downloaded and played on the table again.
+def _record_of(body: dict) -> dict:
+    """The record a request talks about: one of the files on the server, or the content
+    of a file the player picked."""
+    name = str(body.get("name") or "")
+    if name:
+        try:
+            return history.read_record(name)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    content = body.get("content")
+    if not content:
+        raise HTTPException(400, "没有选择文件")
+    try:
+        return history.parse_record(str(content))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/room/save")
+def api_room_save(body: dict, request: Request):
+    """Save the round that is being played on the server (保存对局)."""
+    r = get_room(body.get("room"))
+    if r is None:
+        raise HTTPException(404, "这张牌桌不存在或已经关闭")
+    if r.seat_of_token(body.get("token")) is None and not r.can_manage(ident(request)):
+        raise HTTPException(403, "只有桌上的玩家或房主可以保存对局")
+    note = str(body.get("note") or "")[:2000]
+    include = bool(body.get("include_history", True))
+    ended = bool(body.get("ended"))   # save the round that just ended (the result dialog)
+    try:
+        name, path = r.save_round(note, include, ended=ended)
+    except Exception as e:
+        raise HTTPException(500, f"保存失败：{e}")
+    return {"file": name, "size": os.path.getsize(path), "url": f"/api/history/{name}",
+            "dir": history.history_dir()}
+
+
+@app.get("/api/history")
+def api_history():
+    """The records on the server, newest first."""
+    return {"dir": history.history_dir(), "files": history.list_records()}
+
+
+@app.get("/api/history/{name}")
+def api_history_file(name: str):
+    """The record file itself (the browser downloads it)."""
+    try:
+        history.read_record(name)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    return FileResponse(os.path.join(history.history_dir(), name),
+                        media_type="application/json", filename=name)
+
+
+@app.post("/api/history/import")
+def api_history_import(body: dict):
+    """Read a record for the review window: a file on the server or one the player
+    picked. A file from somewhere else is kept on the server as well."""
+    name = str(body.get("name") or "")
+    rec = _record_of(body)
+    if not name and body.get("store", True):
+        try:
+            history.write_record(rec, source="imported")
+        except Exception:
+            pass
+    return rec
+
+
+@app.post("/api/room/load")
+async def api_room_load(body: dict, request: Request):
+    """Put a recorded round on the table and play it back (录像回放)."""
+    r = get_room(body.get("room"))
+    if r is None:
+        raise HTTPException(404, "这张牌桌不存在或已经关闭")
+    if r.seat_of_token(body.get("token")) is None and not r.can_manage(ident(request)):
+        raise HTTPException(403, "只有桌上的玩家或房主可以导入牌局")
+    rec = _record_of(body)
+    try:
+        r.load_record(rec)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    await r.broadcast()
+    return {"ok": True, "moves": len(r.tape or []), "round_no": r.round_no}
 
 
 @app.websocket("/ws")

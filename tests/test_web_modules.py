@@ -1,0 +1,87 @@
+"""The web UI is plain ES modules: a wrong import breaks the whole page (the browser
+cannot load the module, so nothing is drawn).
+
+These checks look at the sources: every name that is imported from another module of the
+folder has to be exported by it, and the interface text has to be translated.
+"""
+import os
+import re
+
+import pytest
+
+JS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                      "python", "guandan", "web", "js")
+
+
+def js_files():
+    return sorted(f for f in os.listdir(JS_DIR) if f.endswith(".js"))
+
+
+def source(name):
+    with open(os.path.join(JS_DIR, name), encoding="utf-8") as f:
+        return f.read()
+
+
+def exported(src: str) -> set:
+    """The names a module exports."""
+    names = set()
+    for m in re.finditer(r"^export\s+(?:const|let|var|function|async function|class)\s+([A-Za-z_$][\w$]*)",
+                         src, re.M):
+        names.add(m.group(1))
+    for m in re.finditer(r"^export\s*\{([^}]*)\}", src, re.M):
+        for part in m.group(1).split(","):
+            part = part.strip()
+            if not part:
+                continue
+            names.add(part.split(" as ")[-1].strip())
+    if re.search(r"^export\s+default", src, re.M):
+        names.add("default")
+    return names
+
+
+def imported(src: str) -> list:
+    """(name, module) of every named import of a module of this folder."""
+    out = []
+    for m in re.finditer(r"import\s*\{([^}]*)\}\s*from\s*'\./([^']+)'", src):
+        for part in m.group(1).split(","):
+            part = part.strip()
+            if part:
+                out.append((part.split(" as ")[0].strip(), m.group(2)))
+    return out
+
+
+@pytest.mark.parametrize("name", js_files())
+def test_every_imported_name_is_exported(name):
+    """A name that is not exported makes the browser refuse to load the module."""
+    src = source(name)
+    for want, mod in imported(src):
+        if not os.path.exists(os.path.join(JS_DIR, mod)):
+            pytest.fail(f"{name} imports from {mod}, which does not exist")
+        have = exported(source(mod))
+        assert want in have, f"{name} imports {{ {want} }} from {mod}, which does not export it"
+
+
+@pytest.mark.parametrize("name", js_files())
+def test_no_module_imports_itself(name):
+    src = source(name)
+    for want, mod in imported(src):
+        assert mod != name, f"{name} imports from itself"
+
+
+def test_the_interface_text_is_translated():
+    """Every Chinese string shown with T() has an English translation."""
+
+    def dict_keys(src: str) -> set:
+        # a dictionary may put several keys on one line, so look at the whole file
+        return set(re.findall(r"'([^']+)'\s*:", src))
+
+    known = dict_keys(source("i18n.js")) | dict_keys(source("lang_main.js")) \
+        | dict_keys(source("lang_table.js")) | dict_keys(source("lang_train.js"))
+    for name in ("history.js", "table.js", "main.js", "cards.js", "train.js"):
+        for text in re.findall(r"T\('([^']+)'", source(name)):
+            assert text in known, f"{name} shows {text!r}, which has no translation"
+
+
+def test_the_record_module_is_served():
+    """The new module has to be in the folder the server serves."""
+    assert "history.js" in js_files()

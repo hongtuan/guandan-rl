@@ -1,4 +1,5 @@
 import { cardEl, columns, withIds, sortCards, miniRow, cardName, RANKS, SUITS, rankOf, arrangeCandidates, arrangeWith, arrangedCards, cardCounter, straightFlushes, suitSvg } from './cards.js';
+import { openSaveDialog, openImportDialog } from './history.js';
 import { sound } from './sound.js';
 import { api, toast, h, seatStore, modal, wsAuth } from './util.js';
 import { T, tr, isEn } from './i18n.js';
@@ -36,13 +37,16 @@ export function mountTable(app, roomId, watch) {
   const lvBox = h('div', { class: 'lvbox' });
   const meta = h('div', { class: 'meta' });
   const helpBtn = h('button', { class: 'btn small icon', title: T('规则与操作'), 'aria-label': T('规则与操作'), onclick: showHelp }, '?');
-  const pauseBtn = h('button', { class: 'btn small icon', title: T('暂停'), 'aria-label': T('暂停牌局'), onclick: () => send({ action: 'pause' }) }, '⏸');
+  const pauseBtn = h('button', { class: 'btn small icon', title: T('暂停'), 'aria-label': T('暂停牌桌'), onclick: () => send({ action: 'pause' }) }, '⏸');
   // the host sets how long a human player may think (0 = no limit)
   const timeoutBtn = h('button', { class: 'btn small icon', title: T('出牌时限'), 'aria-label': T('出牌时限'), onclick: showTimeoutDialog }, '⏱');
   // the host deals again at the same level
   const redealBtn = h('button', { class: 'btn small icon', title: T('重新发牌'), 'aria-label': T('重新发牌'), onclick: redealTable }, '↻');
   // the host plays the running round again, to see whether the AI thinks the same way
   const replayBtn = h('button', { class: 'btn small icon', title: T('复盘重玩'), 'aria-label': T('复盘重玩'), onclick: () => replayRound(false) }, '⟲');
+  // save this round as a file on the server (and read a saved one back)
+  const saveBtn = h('button', { class: 'btn small icon', title: T('保存对局'), 'aria-label': T('保存对局'), onclick: () => openSaveDialog(roomId, seat.token) }, '💾');
+  const importBtn = h('button', { class: 'btn small icon', title: T('导入牌局'), 'aria-label': T('导入牌局'), onclick: () => openImportDialog({ roomId, token: seat.token }) }, '📂');
   // full screen hides the phone browser's address bar (more room for the table)
   // the Android app is fullscreen already (its WebView has no fullscreen API)
   const canFull = !/GuandanApp/.test(navigator.userAgent) && !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
@@ -60,7 +64,7 @@ export function mountTable(app, roomId, watch) {
     }).catch(() => {});
   }
   const counterEl = h('div', { class: 'counter', title: T('记牌器：其他三家手里还剩的牌（不含已出的牌和你的手牌）') });
-  const topbar = h('div', { class: 'topbar' }, backBtn, h('div', { class: 'grow' }, lvBox), meta, timeoutBtn, redealBtn, replayBtn, pauseBtn, fullBtn, helpBtn, soundBtn, counterEl);
+  const topbar = h('div', { class: 'topbar' }, backBtn, h('div', { class: 'grow' }, lvBox), meta, timeoutBtn, redealBtn, replayBtn, saveBtn, importBtn, pauseBtn, fullBtn, helpBtn, soundBtn, counterEl);
   const board = h('div', { class: 'board' });
   const seatEls = DIR.map((d) => h('div', { class: `seat ${d}` }));
   const zoneEls = DIR.map((d) => h('div', { class: `zone ${d}` }));
@@ -454,6 +458,7 @@ export function mountTable(app, roomId, watch) {
     const s = S.s;
     centerMsg.style.pointerEvents = 'none';
     const parts = [];
+    if (s.tape) parts.push(T('录像回放中'));
     if (s.phase === 0) {
       const pr = s.pending_returns[0];
       if (pr) {
@@ -480,7 +485,7 @@ export function mountTable(app, roomId, watch) {
     pauseBtn.style.display = s.status === 'playing' && !isPaused() && (you() >= 0 || S.canManage) ? '' : 'none';
     if (!isPaused() || s.phase >= 2) return;
     const box = h('div', { class: 'panel pause-box' },
-      h('h2', {}, T('牌局已暂停')),
+      h('h2', {}, T('牌桌已暂停')),
       h('div', { class: 'sub' }, s.pause_by ? T('{name} 按了暂停，点“继续”从原处接着打。', { name: tr(s.pause_by) })
         : (s.seats.some((st) => st.kind === 'human') ? T('玩家都离开了，他们回来后从原处继续。') : T('没人观战时这桌会暂停。'))),
       s.pause_by && (you() >= 0 || S.canManage) ? h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => send({ action: 'resume' }) }, T('继续'))) : null);
@@ -924,7 +929,8 @@ export function mountTable(app, roomId, watch) {
         rows, change,
         h('div', { class: 'actions' },
           you() >= 0 ? h('button', { class: 'btn primary', disabled: meReady, onclick: () => send({ action: 'ready' }) }, meReady ? T('已准备') : btnText) : null,
-          canEnd() ? h('button', { class: 'btn danger', onclick: endTable }, T('结束牌局')) : null,
+          (you() >= 0 || S.canManage) ? h('button', { class: 'btn', onclick: () => openSaveDialog(roomId, seat.token, { ended: true }) }, T('保存对局')) : null,
+          canEnd() ? h('button', { class: 'btn danger', onclick: endTable }, T('结束牌桌')) : null,
           canReplay() ? h('button', { class: 'btn', onclick: () => replayRound(true) }, T('复盘重玩')) : null,
           h('button', { class: 'btn', onclick: leave }, T('离开'))),
         waiting.length && (meReady || you() < 0) ? h('div', { class: 'sub', style: { marginTop: '10px' } }, T('等待：{names}', { names: waiting.join(T('、')) })) : null,
@@ -1176,7 +1182,7 @@ export function mountTable(app, roomId, watch) {
         row(T('接风'), T('出完最后一手牌没人要时，由队友接着出')),
         row(T('升级'), T('双上升 3 级，队友三游升 2 级，队友末游升 1 级'))),
       h('div', { class: 'sub', style: { marginTop: '14px', textAlign: 'left' } },
-        T('随打随停：离开牌桌（或手机切到后台几秒）牌局就暂停，回来从原处接着打；有别的玩家在时，牌局会等你回来，不会有人替你出牌。也可以点 ⏸ 暂停。操作：点牌或按住拖动选牌（选中的牌变成金色），双击选中一整列，右键清空。回车出牌，空格不出，Esc 取消选择。选几张牌再点“理牌”，把它们放成一列；“理牌”自动把炸弹、同花顺、顺子、三带二等组合各放一列，旁边三枚按钮可换理法（牌型 / 连牌 / 大牌 / 花色，按这手牌自动挑出最合适的三种），“恢复”回到按点数排列；“同花顺 ♠♥♣♦”一键选出该花色的同花顺（含逢人配，再点换下一个）；“记牌器”显示其他三家还剩的各点数张数。'),
+        T('随打随停：离开牌桌（或手机切到后台几秒）牌桌就暂停，回来从原处接着打；有别的玩家在时，牌桌会等你回来，不会有人替你出牌。也可以点 ⏸ 暂停。操作：点牌或按住拖动选牌（选中的牌变成金色），双击选中一整列，右键清空。回车出牌，空格不出，Esc 取消选择。选几张牌再点“理牌”，把它们放成一列；“理牌”自动把炸弹、同花顺、顺子、三带二等组合各放一列，旁边三枚按钮可换理法（牌型 / 连牌 / 大牌 / 花色，按这手牌自动挑出最合适的三种），“恢复”回到按点数排列；“同花顺 ♠♥♣♦”一键选出该花色的同花顺（含逢人配，再点换下一个）；“记牌器”显示其他三家还剩的各点数张数。'),
         T('出牌时限：房主可在顶栏 ⏱ 设置（不限时 / 15 / 20 / 30 / 60 秒）。限时快到了时，其他真人会收到提醒；超时后由系统代过牌（不会用 AI 替你出牌）。“提示”随时可用，AI 只给建议，出牌仍要你自己按。')),
       h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => m.close() }, T('知道了'))));
     const m = modal(box, { onClose: () => {} });
@@ -1187,8 +1193,8 @@ export function mountTable(app, roomId, watch) {
     let sub = T('之后可以从首页回到这张牌桌。');
     if (s && you() >= 0 && s.status === 'playing') {
       const others = s.seats.some((st, i) => i !== you() && st.kind === 'human' && st.connected);
-      sub = others ? T('其他玩家会接着打，轮到你时牌局会等你回来（不会有人替你出牌）。之后从首页“回到座位”接着打。')
-        : T('牌局会暂停，之后从首页“回到座位”，从原处接着打。');
+      sub = others ? T('其他玩家会接着打，轮到你时牌桌会等你回来（不会有人替你出牌）。之后从首页“回到座位”接着打。')
+        : T('牌桌会暂停，之后从首页“回到座位”，从原处接着打。');
     } else if (s && you() < 0 && !s.seats.some((st) => st.kind === 'human')) {
       sub = T('没人观战时这桌会暂停，之后从首页“观战”接着看。');
     }
@@ -1197,7 +1203,7 @@ export function mountTable(app, roomId, watch) {
     box.appendChild(h('div', { class: 'actions' },
       h('button', { class: 'btn', onclick: () => m.close() }, T('留下')),
       h('button', { class: 'btn primary', onclick: () => { m.close(); location.hash = '#/'; } }, T('离开')),
-      canEnd() ? h('button', { class: 'btn danger', onclick: () => { m.close(); endTable(); } }, T('结束牌局')) : null));
+      canEnd() ? h('button', { class: 'btn danger', onclick: () => { m.close(); endTable(); } }, T('结束牌桌')) : null));
     m = modal(box, { onClose: () => {} });
   }
 
@@ -1214,12 +1220,12 @@ export function mountTable(app, roomId, watch) {
   function endTable() {
     const s = S.s;
     const others = s && s.seats.some((st, i) => i !== you() && st.kind === 'human' && st.taken);
-    const box = h('div', {}, h('h2', {}, T('结束牌局？')),
+    const box = h('div', {}, h('h2', {}, T('结束牌桌？')),
       h('div', { class: 'sub' }, others ? T('这张牌桌会关闭，进度不再保留，桌上其他玩家也会回到首页。') : T('这张牌桌会关闭，进度不再保留。')));
     let m;
     box.appendChild(h('div', { class: 'actions' },
       h('button', { class: 'btn', onclick: () => { m.close(); if (fromResult) showResult(); } }, T('取消')),
-      h('button', { class: 'btn danger', onclick: () => { m.close(); S.ending = true; send({ action: 'end' }); } }, T('结束牌局'))));
+      h('button', { class: 'btn danger', onclick: () => { m.close(); S.ending = true; send({ action: 'end' }); } }, T('结束牌桌'))));
     const fromResult = !!(S.modal && s && s.phase >= 2);
     if (S.modal) { S.modal.close(); S.modal = null; }
     m = modal(box, { onClose: () => {} });

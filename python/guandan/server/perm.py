@@ -20,7 +20,8 @@ import time
 from ..paths import home
 
 FILE = "settings.json"
-DEFAULTS = {"guest_create": True, "guest_train": False, "pin_salt": None, "pin_hash": None, "admin_tokens": []}
+DEFAULTS = {"guest_create": True, "guest_train": False, "record_history": True,
+           "pin_salt": None, "pin_hash": None, "admin_tokens": []}
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 _fails: dict[str, list[float]] = {}  # wrong passwords per address (rate limit)
 
@@ -113,10 +114,12 @@ def logout(token: str | None):
     save(d)
 
 
-def update(guest_create=None, guest_train=None):
+def update(guest_create=None, guest_train=None, record_history=None):
     d = load()
     if guest_create is not None:
         d["guest_create"] = bool(guest_create)
     if guest_train is not None:
         d["guest_train"] = bool(guest_train)
+    if record_history is not None:
+        d["record_history"] = bool(record_history)
     save(d)

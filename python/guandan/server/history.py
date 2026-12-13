@@ -1,0 +1,347 @@
+"""一局牌记录：把一局牌存成 JSON 文件（玩家手动保存，或服务端自动记录），把它们列出来、
+读回来，并且用记录把手牌重新摆回规则引擎（导入复盘、录像回放到牌桌）。
+
+一份记录 = 一局牌（打某一级的那一局）。一场牌（从 2 打到 A）在记录里是 match_no；
+快速模式（每局独立）没有场，match_no 记 0。
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+
+from .. import _core
+from ..paths import play_history_dir
+
+FORMAT = "guandan-round-record"
+VERSION = 1
+
+RANKS = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"]
+PLACES = ["头游", "二游", "三游", "末游"]
+
+# the only file names that are read back (no paths, no other names)
+NAME_RE = re.compile(r"^gdh_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}_\d{2}(?:_\d+)?\.json$")
+
+# the phases of the rules engine (see server/room.py)
+PHASE_RETURN, PHASE_PLAY = 0, 1
+
+
+def history_dir() -> str:
+    """The folder the records live in (playHistory inside the deployment folder)."""
+    return play_history_dir()
+
+
+def record_name(ts: float | None = None) -> str:
+    """gdh_YYYY_MM_DD_HH_mm_ss.json — the system time of the moment the record is written."""
+    return time.strftime("gdh_%Y_%m_%d_%H_%M_%S.json", time.localtime(ts if ts is not None else time.time()))
+
+
+def unique_name(name: str) -> str:
+    """A name that is not taken yet: two rounds ending in the same second do not overwrite
+    each other, the second one gets _2 (then _3, ...)."""
+    d = history_dir()
+    if not os.path.exists(os.path.join(d, name)):
+        return name
+    stem, ext = os.path.splitext(name)
+    for i in range(2, 1000):
+        other = f"{stem}_{i}{ext}"
+        if not os.path.exists(os.path.join(d, other)):
+            return other
+    return f"{stem}_{int(time.time())}{ext}"
+
+
+def _seat_names(rec: dict) -> dict:
+    return {int(s.get("seat", i)): (s.get("name") or "") for i, s in enumerate(rec.get("seats") or [])}
+
+
+def _places(rec: dict) -> dict:
+    """The final ranking of the round: seat -> name of the place."""
+    out = {}
+    res = rec.get("result") or {}
+    order = res.get("order") or []
+    for i, p in enumerate(order[:4]):
+        out[int(p)] = PLACES[i]
+    return out
+
+
+def build_record(room, note: str = "", include_history: bool = True, source: str = "manual",
+                 game=None, score: dict | None = None) -> dict:
+    """The record of the round that is being played on this table.
+
+    `room` is a server.room.Room; only the parts that are needed are read, so the
+    function also works for a room that is being replayed. `game` and `score` are the
+    state of another moment (the round that just ended), the room's own state by
+    default."""
+    g = game if game is not None else room.game
+    sc = score or {}
+    seats = []
+    for s in room.seats:
+        seats.append({
+            "seat": s.index,
+            "name": s.name,
+            "kind": s.kind,
+            "team": s.index % 2,
+            "model": os.path.basename(s.model) if s.model else None,
+        })
+    hands = {str(p): list(g.dealt(p)) for p in range(4)}
+    left = {str(p): list(g.hand(p)) for p in range(4)}
+    phase = int(g.phase)
+    rec = {
+        "format": FORMAT,
+        "version": VERSION,
+        "source": source,
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "created_ts": int(time.time()),
+        "table": {
+            "room": room.id, "mode": room.mode, "length": room.length, "think": room.think,
+            "scoring": room.scoring, "timeout": room.timeout,
+        },
+        "match_no": (sc.get("match_no", room.match_no) if room.length == "full" else 0),
+        "round_no": int(g.round_no),
+        "level": int(g.level),
+        "level_name": RANKS[int(g.level)] if 0 <= int(g.level) < len(RANKS) else str(g.level),
+        "banker": int(g.banker),
+        "team_level": list(g.team_level),
+        "a_fail": list(g.a_fail),
+        "totals": list(sc.get("totals", room.totals)),
+        "points": list(sc.get("points", room.points)),
+        "score": list(sc.get("score", room.score)),
+        # the score before this round (a recording put back on the table starts from here)
+        "base_totals": list(sc.get("base_totals", getattr(room, "base_totals", room.totals))),
+        "base_points": list(sc.get("base_points", getattr(room, "base_points", room.points))),
+        "base_score": list(sc.get("base_score", getattr(room, "base_score", room.score))),
+        "note": (note or "").strip()[:2000],
+        "seats": seats,
+        "finished": list(g.finished),
+        "bombs": list(g.bombs),
+        "tribute": [{"from": int(a), "to": int(b), "card": int(c), "is_return": bool(r)}
+                    for (a, b, c, r) in g.tribute()],
+        "anti_tribute": bool(g.anti_tribute),
+        "pending_returns": [[int(a), int(b)] for (a, b) in g.pending_returns()],
+        "phase": phase,
+        "leader": 0,
+        "hands": hands,
+        "hands_left": left,
+        "cards_text": {str(p): [_core.card_label(int(c)) for c in hands[str(p)]] for p in range(4)},
+        "moves": [],
+        "move_count": 0,
+        "result": None,
+    }
+    # the result of a round that is over (the engine keeps the one of the round before it)
+    if phase >= 2:
+        r = g.last_result()
+        if r:
+            order, win_team, gain, match_over, before, after, a_reset = r
+            rec["result"] = {
+                "order": list(order), "win_team": int(win_team), "gain": int(gain),
+                "match_over": bool(match_over), "before": list(before), "after": list(after),
+                "a_reset": bool(a_reset),
+            }
+    # who leads the round (the first one to play): needed to put the round back on the table
+    hist = g.history()
+    if hist:
+        rec["leader"] = int(hist[0][0])
+    elif phase == PHASE_RETURN and rec["pending_returns"]:
+        rec["leader"] = int(rec["pending_returns"][0][0])
+    elif rec["tribute"]:
+        # the tribute is over: the player that gave the first tribute card leads
+        rec["leader"] = _lead_after_tribute(rec["tribute"])
+    else:
+        rec["leader"] = int(getattr(room, "round_leader", 0) or 0)
+    if include_history:
+        moves = []
+        for i, (seat, kind, key, cards) in enumerate(hist):
+            cards = [int(c) for c in cards]
+            kind = int(kind)
+            desc = "不出" if kind == 0 else g.describe(kind, int(key), cards)
+            moves.append({
+                "i": i, "seat": int(seat), "kind": kind, "key": int(key), "cards": cards,
+                "desc": desc, "pass": kind == 0, "trick": 0,
+            })
+        rec["moves"] = moves
+        rec["move_count"] = len(moves)
+        for i, t in enumerate(_trick_ids(rec)):
+            if i < len(moves):
+                moves[i]["trick"] = t
+    return rec
+
+
+def auto_note(rec: dict) -> str:
+    """The note of an automatically saved round: the level it was played at and the final
+    ranking."""
+    parts = [f"本局打 {rec.get('level_name', '?')}"]
+    res = rec.get("result") or {}
+    order = res.get("order") or []
+    if order:
+        names = _seat_names(rec)
+        places = _places(rec)
+        bits = [f"{places.get(int(p), '')} {names.get(int(p), '')}".strip() for p in order[:4]]
+        parts.append("最终排名：" + "、".join(b for b in bits if b))
+    return "；".join(parts)
+
+
+def write_record(rec: dict, source: str | None = None) -> tuple[str, str]:
+    """Write the record into the history folder. Returns (file name, full path)."""
+    d = history_dir()
+    if source:
+        rec["source"] = source
+    name = unique_name(record_name())
+    rec["file"] = name
+    path = os.path.join(d, name)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(rec, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+    return name, path
+
+
+def summary(rec: dict) -> dict:
+    """The short description of a record (the file list)."""
+    names = _seat_names(rec)
+    res = rec.get("result") or {}
+    order = res.get("order") or []
+    places = _places(rec)
+    return {
+        "created_at": rec.get("created_at", ""),
+        "created_ts": rec.get("created_ts", 0),
+        "source": rec.get("source", "manual"),
+        "match_no": rec.get("match_no", 0),
+        "round_no": rec.get("round_no", 0),
+        "level": rec.get("level", 0),
+        "level_name": rec.get("level_name", ""),
+        "note": rec.get("note", ""),
+        "move_count": rec.get("move_count", 0),
+        "seats": [names.get(i, "") for i in range(4)],
+        "result": [{"seat": int(p), "place": places.get(int(p), "")} for p in order[:4]],
+    }
+
+
+def list_records(limit: int = 200) -> list[dict]:
+    """The records on the server, newest first."""
+    d = history_dir()
+    out = []
+    try:
+        names = sorted(os.listdir(d), reverse=True)
+    except OSError:
+        return out
+    for name in names:
+        if not NAME_RE.match(name):
+            continue
+        path = os.path.join(d, name)
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        item = {"name": name, "size": st.st_size, "mtime": int(st.st_mtime)}
+        try:
+            with open(path, encoding="utf-8") as f:
+                rec = json.load(f)
+            if isinstance(rec, dict):
+                item.update(summary(rec))
+        except Exception:
+            item["error"] = "文件读不出来"
+        out.append(item)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def read_record(name: str) -> dict:
+    """The record of a file in the history folder. ValueError when the name is not a record
+    file or the file cannot be read."""
+    name = str(name or "")
+    if not NAME_RE.match(name):
+        raise ValueError("文件名不对")
+    path = os.path.join(history_dir(), name)
+    if not os.path.isfile(path):
+        raise ValueError("找不到这个文件")
+    try:
+        with open(path, encoding="utf-8") as f:
+            rec = json.load(f)
+    except Exception:
+        raise ValueError("文件读不出来")
+    if not isinstance(rec, dict) or rec.get("format") != FORMAT:
+        raise ValueError("这不是掼蛋牌局记录文件")
+    return rec
+
+
+def parse_record(text: str) -> dict:
+    """The record of a file that comes from somewhere else (a file the player picked)."""
+    try:
+        rec = json.loads(text)
+    except Exception:
+        raise ValueError("这不是一个 JSON 文件")
+    if not isinstance(rec, dict) or rec.get("format") != FORMAT:
+        raise ValueError("这不是掼蛋牌局记录文件")
+    return rec
+
+
+def _lead_after_tribute(tribute) -> int:
+    """Who leads after the tribute: the player that gave the first tribute card."""
+    for t in tribute or []:
+        if not t.get("is_return"):
+            return int(t.get("from", 0))
+    return 0
+
+
+def rebuild_game(rec: dict, apply_moves: bool = True):
+    """The engine state of a recorded round: the opening hands of the four players, the
+    level, the tribute — and, with apply_moves, every move of the round played again.
+
+    Raises ValueError when the record does not fit the engine."""
+    hands = rec.get("hands") or {}
+    hs = [[int(c) for c in (hands.get(str(p)) or [])] for p in range(4)]
+    # the four hands of a round are always 27 cards each (the whole deck twice)
+    if any(len(h) > 27 for h in hs) or sum(len(h) for h in hs) != 108:
+        raise ValueError("手牌不对")
+    team_level = [int(x) for x in (rec.get("team_level") or [0, 0])]
+    if len(team_level) != 2 or any(x > 12 or x < 0 for x in team_level):
+        raise ValueError("级牌不对")
+    level = int(rec.get("level", 0))
+    if level < 0 or level > 12:
+        raise ValueError("级牌不对")
+    tribute = [{"from": int(t["from"]), "to": int(t["to"]), "card": int(t["card"]),
+                "is_return": bool(t.get("is_return"))} for t in (rec.get("tribute") or [])]
+    pending = [(int(a), int(b)) for a, b in (rec.get("pending_returns") or [])]
+    phase = int(rec.get("phase", PHASE_PLAY))
+    leader = int(rec.get("leader", 0))
+    if leader < 0 or leader > 3:
+        raise ValueError("座位不对")
+    try:
+        g = _core.Game(0)
+        g.set_view(
+            team_level=team_level,
+            banker=int(rec.get("banker", -1)),
+            level=level,
+            hands=hs,
+            current=leader,
+            tribute=[(t["from"], t["to"], t["card"], t["is_return"]) for t in tribute],
+            anti_tribute=bool(rec.get("anti_tribute")),
+            a_fail=[int(x) for x in (rec.get("a_fail") or [0, 0])],
+            phase=PHASE_RETURN if phase == PHASE_RETURN else PHASE_PLAY,
+            pending_returns=pending,
+            lead_after_tribute=_lead_after_tribute(tribute),
+        )
+    except Exception as e:
+        raise ValueError(f"这个记录摆不回牌桌：{e}")
+    if apply_moves:
+        for m in rec.get("moves") or []:
+            try:
+                g.apply(int(m["kind"]), int(m["key"]), [int(c) for c in (m.get("cards") or [])])
+            except Exception as e:
+                raise ValueError(f"回放第 {int(m.get('i', 0)) + 1} 手时出错：{e}")
+    return g
+
+
+def _trick_ids(rec: dict) -> list[int]:
+    """The number of the trick every move belongs to (the engine counts them)."""
+    try:
+        g = rebuild_game(rec, apply_moves=False)
+        ids = []
+        for m in rec.get("moves") or []:
+            g.apply(int(m["kind"]), int(m["key"]), [int(c) for c in (m.get("cards") or [])])
+            ids.append(int(g.trick_id))
+        return ids
+    except Exception:
+        return []

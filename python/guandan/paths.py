@@ -2,14 +2,42 @@
 import glob
 import json
 import os
+import sys
 
 PKG_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# the folder the saved rounds are written to, inside the deployment folder
+HISTORY_DIRNAME = "playHistory"
 
 
 def home():
     h = os.environ.get("GUANDAN_HOME") or os.path.join(os.path.expanduser("~"), "guandan_data")
     os.makedirs(h, exist_ok=True)
     return h
+
+
+def app_dir():
+    """The folder the app is deployed in: next to the .exe in the portable build, the
+    project folder in a source checkout."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.dirname(PKG_DIR))
+
+
+def play_history_dir():
+    """Where the saved rounds (牌局记录) are kept: playHistory inside the deployment
+    folder. A read-only deployment folder falls back to the data folder, and
+    GUANDAN_PLAY_HISTORY_DIR overrides both."""
+    want = os.environ.get("GUANDAN_PLAY_HISTORY_DIR") or os.path.join(app_dir(), HISTORY_DIRNAME)
+    try:
+        os.makedirs(want, exist_ok=True)
+        if os.access(want, os.W_OK):
+            return want
+    except OSError:
+        pass
+    fallback = os.path.join(home(), HISTORY_DIRNAME)
+    os.makedirs(fallback, exist_ok=True)
+    return fallback
 
 
 _RESERVED = {"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(1, 10)} | {f"lpt{i}" for i in range(1, 10)}

@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from .. import _core
 from .. import scoring
 from ..agents import GameAgent, ENDGAME_FAST, ENDGAME_DEEP
+from . import history
 
 PHASE_RETURN, PHASE_PLAY, PHASE_ROUND_OVER, PHASE_MATCH_OVER = 0, 1, 2, 3
 KIND_PASS, KIND_TRIBUTE = 0, 11
@@ -31,6 +32,8 @@ AI_THINK_LIMIT = 30.0
 TIMEOUT_WARN_AT = 10.0
 # The limits a room's turn clock may be set to (0 = no limit).
 TIMEOUT_MIN, TIMEOUT_MAX = 5, 600
+# How long a move of a recording stays on the table when the recording is played back.
+TAPE_DELAY = 1.0
 
 
 def get_agent(path: str, think: str = "fast") -> GameAgent:
@@ -67,7 +70,7 @@ class Seat:
 class Room:
     def __init__(self, mode: str, seats: list[dict], hint_model: str | None, timeout: int = 20,
                  ai_speed: float = 1.0, seed: int | None = None, length: str = "full", think: str = "fast",
-                 scoring_name: str = "none"):
+                 scoring_name: str = "none", record_history: bool = False):
         assert mode in ("teach", "real")
         assert length in ("quick", "full")
         self.id = secrets.token_hex(3)
@@ -80,6 +83,7 @@ class Room:
         self.timeout = max(0, int(timeout))  # 0 = no limit on the turn clock
         self.ai_speed = ai_speed
         self.hint_model = hint_model
+        self.record_history = bool(record_history)  # write every round to the server's history
         self.seats = [Seat(i, s["kind"], s.get("model"), s.get("name") or "") for i, s in enumerate(seats)]
         for s in self.seats:
             if s.kind == "ai" and not s.name:
@@ -117,6 +121,7 @@ class Room:
         self.replay_ended = False  # ... the round that just ended (not the running one)
         self.base_totals = [0, 0]   # the score before the running round (a re-deal undoes it)
         self.base_points = [0, 0]
+        self.base_score = [0, 0]    # the matches won before the running round
         # what the AI decided and why, per seat (the table shows it when asked)
         self.ai_log: dict[int, list[dict]] = {}
         # the state of the running round, so that it can be played again (复盘)
@@ -125,6 +130,17 @@ class Room:
         # ... and the state of the round that just ended (the result dialog replays that one)
         self.ended_start = None
         self.ended_base = ([0, 0], [0, 0], [0, 0])
+        # the round that just ended, as it was when it ended (the result dialog saves it)
+        self.ended_game = None
+        self.ended_score: dict | None = None
+        # who leads the round (the first one to play); needed to put a recorded round back
+        self.round_leader = 0
+        # the note a player wrote for the running round (it goes into the saved file)
+        self.manual_note = ""
+        # a recorded round played back move by move (录像回放), and the record it came from
+        self.tape: list[dict] | None = None
+        self.tape_i = 0
+        self.replay_rec: dict | None = None
         self.snapshot_round()
 
     def new_event(self, ev: dict):
@@ -188,6 +204,7 @@ class Room:
         self.deadline = None
         self.turn_started = None
         self.ai_log = {}
+        self.tape = None      # the cards are different now, a recording does not fit them
         self.snapshot_round()   # the re-dealt cards are the ones a replay must give
         self.ended_start = None  # the round that was thrown away is not replayable any more
         self.new_event({"type": "deal", "redeal": True})
@@ -197,6 +214,19 @@ class Room:
         """Remember the state of the running round, so that it can be played again later."""
         self.round_start = self.game.copy()
         self.round_base = (list(self.totals), list(self.points), list(self.score))
+        # who leads this round (when the tribute still has to be returned, it is decided
+        # when the tribute is over)
+        self.round_leader = self.game.current if self.game.phase == PHASE_PLAY else 0
+        self.manual_note = ""  # the note of a player belongs to one round only
+        self.base_score = list(self.score)
+
+    @property
+    def round_no(self):
+        """The number of the round (第 N 局): the number of the recorded round when a
+        recording is played back, the engine's otherwise."""
+        if self.replay_rec:
+            return int(self.replay_rec.get("round_no") or 0)
+        return self.game.round_no if self.length == "full" else self.deals
 
     def remember_ended_round(self):
         """Remember the round that just ended, so that it can be played again later (the
@@ -231,6 +261,85 @@ class Room:
 
     def set_pause(self, on: bool, by: str = ""):
         self.manual_pause = (by or "有人") if on else None
+
+    # ------------------------------------------------------------ 牌局记录
+    def score_state(self) -> dict:
+        """The score of the table: what it is now, and what it was before the round."""
+        return {
+            "totals": list(self.totals), "points": list(self.points), "score": list(self.score),
+            "base_totals": list(self.base_totals), "base_points": list(self.base_points),
+            "base_score": list(self.base_score), "match_no": self.match_no,
+        }
+
+    def save_round_history(self) -> str | None:
+        """Write the round that just ended to the server's history folder (the automatic
+        "记录牌局历史"). The note says which level was played and the final ranking; a note
+        a player wrote for this round is kept above it. A failure never breaks the game."""
+        try:
+            rec = history.build_record(self, include_history=True, source="auto")
+            note = history.auto_note(rec)
+            if self.manual_note:
+                note = f"{self.manual_note}\n{note}"
+            rec["note"] = note
+            name, _ = history.write_record(rec, source="auto")
+            return name
+        except Exception:
+            traceback.print_exc()
+            return None
+
+    def save_round(self, note: str = "", include_history: bool = True,
+                   ended: bool = False) -> tuple[str, str]:
+        """Save a round as a file on the server (the "保存对局" button).
+
+        `ended` saves the round that just ended (the button in the result dialog), even
+        when the table has already moved on to the next one."""
+        game = self.ended_game if (ended and self.ended_game is not None) else None
+        score = self.ended_score if (ended and self.ended_score is not None) else None
+        rec = history.build_record(self, note=note, include_history=include_history,
+                                   source="manual", game=game, score=score)
+        name, path = history.write_record(rec, source="manual")
+        if note and not ended:
+            self.manual_note = note   # the automatic record of this round keeps it too
+        return name, path
+
+    def load_record(self, rec: dict):
+        """Put a recorded round on the table: the same hands and the same level, played
+        back move by move (录像回放)."""
+        g = history.rebuild_game(rec, apply_moves=False)
+        self.totals = list(rec.get("base_totals") or self.totals)
+        self.points = list(rec.get("base_points") or self.points)
+        self.score = list(rec.get("base_score") or self.score)
+        self.base_totals = list(self.totals)
+        self.base_points = list(self.points)
+        self.base_score = list(self.score)
+        self.round_base = (list(self.totals), list(self.points), list(self.score))
+        self.round_start = g            # the "复盘重玩" button plays these hands again
+        self.round_leader = int(rec.get("leader", 0) or 0)
+        self.manual_note = str(rec.get("note") or "")
+        self.tape = list(rec.get("moves") or [])
+        self.tape_i = 0
+        self.replay_rec = rec
+        if rec.get("match_no"):
+            self.match_no = int(rec["match_no"])
+        # the running loop takes the new round up, the same way as the "复盘重玩" button
+        self.pending_replay = True
+        self.replay_ended = False
+
+    def next_tape_move(self, p: int):
+        """The next move of the recording (录像回放). None when the recording is over."""
+        if self.tape is None:
+            return None
+        while self.tape_i < len(self.tape):
+            m = self.tape[self.tape_i]
+            self.tape_i += 1
+            if int(m.get("seat", -1)) != p:
+                # the recording and the table disagree: stop instead of playing a wrong card
+                self.tape = None
+                return None
+            return (int(m.get("kind", 0)), int(m.get("key", 0)),
+                    [int(c) for c in (m.get("cards") or [])])
+        self.tape = None
+        return None
 
     def join(self, seat_index: int | None, name: str, token: str | None = None):
         if token:
@@ -270,7 +379,7 @@ class Room:
             "pause_by": self.manual_pause,
             "level": g.level,
             "team_level": list(g.team_level),
-            "round_no": g.round_no if self.length == "full" else self.deals,
+            "round_no": self.round_no,
             "match_no": self.match_no,
             "score": self.score,
             "points": self.points,
@@ -353,7 +462,7 @@ class Room:
             "wild": g.wild,
             "team_level": list(g.team_level),
             "banker": g.banker,
-            "round_no": g.round_no if self.length == "full" else self.deals,
+            "round_no": self.round_no,
             "match_no": self.match_no,
             "score": self.score,
             "a_fail": list(g.a_fail),
@@ -378,6 +487,7 @@ class Room:
             "hands": {},
             "revealed": bool(all_hands),
             "hint_available": bool(self.hint_model),
+            "tape": self.tape is not None,   # a recording is played back
         }
         lm = g.last_move()
         st["last_move"] = dict(self.move_info(*lm), player=g.last_player) if lm else None
@@ -485,6 +595,11 @@ class Room:
             if r:
                 self.round_log.append({"round": g.round_no, "order": list(r[0]), "win_team": r[1],
                                        "gain": r[2], "after": list(r[5])})
+            # the round that just ended: the result dialog can still save it
+            self.ended_game = g.copy()
+            self.ended_score = self.score_state()
+            if self.record_history:
+                self.save_round_history()   # 记录牌局历史: every round is written to the server
         elif g.trick_id != before_trick:
             self.event["trick_end"] = True
             self.event["jiefeng"] = g.jiefeng
@@ -701,6 +816,7 @@ class Room:
                         if g.phase == PHASE_MATCH_OVER:
                             self.match_no += 1
                         g.next_round()
+                    self.replay_rec = None    # the next round is an ordinary one
                     self.trick = {}
                     self.review = None
                     self.base_totals = list(self.totals)
@@ -719,6 +835,20 @@ class Room:
                     break
                 p = g.current
                 seat = self.seats[p]
+                if self.tape is not None:
+                    # 录像回放: the moves come from the recording, not from the players
+                    mv = self.next_tape_move(p)
+                    if mv is None:
+                        await self.broadcast()   # the recording is over
+                        continue
+                    await asyncio.sleep(TAPE_DELAY)
+                    if not self.can_run():
+                        continue
+                    if self.closed:
+                        break
+                    self._apply(p, mv, "tape")
+                    await self.broadcast()
+                    continue
                 if seat.kind == "ai":
                     self.deadline = None
                     t_think = time.time()
@@ -862,6 +992,7 @@ class Room:
             if not self.can_manage(self.idents.get(ws)):
                 await self.send(ws, {"type": "error", "message": "只有房主或开这张桌的人可以复盘重玩"})
                 return
+            self.tape = None      # the round is played again, not played back
             self.pending_replay = True
             self.replay_ended = bool(msg.get("ended"))
             await self.notify({"type": "replay"})
@@ -898,7 +1029,7 @@ class Room:
         if act == "end":
             # the host, or the device that opened this table
             if not self.can_manage(self.idents.get(ws)):
-                await self.send(ws, {"type": "error", "message": "只有房主或开这张桌的人可以结束牌局"})
+                await self.send(ws, {"type": "error", "message": "只有房主或开这张桌的人可以结束牌桌"})
                 return
             who = self.seats[seat].name if seat >= 0 else "房主"
             await self.end(f"{who} 结束了这张牌桌")
@@ -906,7 +1037,7 @@ class Room:
         if act in ("pause", "resume"):
             # players at the table may pause (play and stop any time); watchers only if they manage it
             if seat < 0 and not self.can_manage(self.idents.get(ws)):
-                await self.send(ws, {"type": "error", "message": "观战时不能暂停牌局"})
+                await self.send(ws, {"type": "error", "message": "观战时不能暂停牌桌"})
                 return
             who = self.seats[seat].name if seat >= 0 else "房主"
             self.set_pause(act == "pause", who)

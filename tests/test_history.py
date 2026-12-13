@@ -1,0 +1,310 @@
+"""牌局记录：保存一局牌、读回来、把它摆回牌桌。
+
+这些用例不需要 PyTorch：直接用规则引擎。
+"""
+import asyncio
+import os
+
+import pytest
+
+from guandan import _core
+from guandan.server import history
+from guandan.server.room import Room
+
+
+@pytest.fixture(autouse=True)
+def rec_dir(tmp_path, monkeypatch):
+    """The records go into a temporary folder (not the real playHistory)."""
+    d = tmp_path / "playHistory"
+    monkeypatch.setenv("GUANDAN_PLAY_HISTORY_DIR", str(d))
+    return d
+
+
+def make_room(length="full"):
+    seats = [{"kind": "ai"} for _ in range(4)]
+    return Room("real", seats, hint_model=None, length=length, seed=7)
+
+
+def play_a_few(g, n=4):
+    """The first legal move of the player to move, n times."""
+    for _ in range(n):
+        if g.phase >= 2:
+            break
+        mv = g.legal_moves()[0]
+        g.apply(mv[0], mv[1], list(mv[2]))
+
+
+def play_the_round(r, limit=500):
+    """Play the round on the table until it is over (the first legal move every time).
+
+    Goes through the room, so the automatic record is written as it would be in a game."""
+    g = r.game
+    for _ in range(limit):
+        if g.phase >= 2:
+            break
+        p = g.current
+        mv = g.legal_moves()[0]
+        r._apply(p, (mv[0], mv[1], list(mv[2])))
+    return g.phase >= 2
+
+
+# ------------------------------------------------------------------ the record itself
+def test_a_fresh_round_has_four_hands_of_27_cards():
+    r = make_room()
+    rec = history.build_record(r, note="  这局打得不错  ")
+    assert rec["format"] == history.FORMAT
+    assert rec["note"] == "这局打得不错"
+    assert rec["level_name"] in history.RANKS
+    assert len(rec["seats"]) == 4
+    for p in range(4):
+        assert len(rec["hands"][str(p)]) == 27
+        assert len(rec["cards_text"][str(p)]) == 27
+    assert rec["result"] is None      # the round is still being played
+    assert rec["move_count"] == 0
+
+
+def test_the_moves_of_the_round_are_recorded():
+    r = make_room()
+    play_a_few(r.game, 4)
+    rec = history.build_record(r, include_history=True)
+    hist = r.game.history()
+    assert rec["move_count"] == len(hist) > 0
+    for m, (seat, kind, key, cards) in zip(rec["moves"], hist):
+        assert m["seat"] == seat
+        assert m["kind"] == kind
+        assert m["cards"] == list(cards)
+        assert m["desc"]
+        assert m["trick"] >= 0
+    # without the history the record is still usable
+    plain = history.build_record(r, include_history=False)
+    assert plain["moves"] == []
+    assert plain["hands"] == rec["hands"]
+
+
+def test_the_record_can_be_turned_off():
+    r = make_room()
+    rec = history.build_record(r, include_history=False)
+    assert rec["moves"] == []
+
+
+# ------------------------------------------------------------------ putting it back on the table
+def test_a_recorded_round_gives_the_same_game_back():
+    r = make_room()
+    play_a_few(r.game, 5)
+    rec = history.build_record(r)
+    g2 = history.rebuild_game(rec)
+    for p in range(4):
+        assert list(g2.hand(p)) == list(r.game.hand(p))
+        assert list(g2.played(p)) == list(r.game.played(p))
+    assert list(g2.history()) == list(r.game.history())
+    assert g2.level == r.game.level
+    assert list(g2.team_level) == list(r.game.team_level)
+
+
+def test_a_record_that_does_not_fit_the_table_is_refused():
+    r = make_room()
+    rec = history.build_record(r)
+    bad = dict(rec)
+    bad["hands"] = {"0": [0], "1": [], "2": [], "3": []}
+    with pytest.raises(ValueError):
+        history.rebuild_game(bad)
+
+
+def test_a_move_that_cannot_be_played_is_refused():
+    r = make_room()
+    rec = history.build_record(r)
+    bad = dict(rec)
+    bad["moves"] = [{"i": 0, "seat": 0, "kind": 1, "key": 0, "cards": [0], "desc": "单张"}]
+    with pytest.raises(ValueError):
+        history.rebuild_game(bad)
+
+
+# ------------------------------------------------------------------ the files
+def test_a_record_is_written_and_read_back():
+    r = make_room()
+    rec = history.build_record(r, note="备注")
+    name, path = history.write_record(rec)
+    assert name.startswith("gdh_") and name.endswith(".json")
+    assert len(name) == len("gdh_2026_01_02_03_04_05.json")
+    assert os.path.isfile(path)
+    back = history.read_record(name)
+    assert back["note"] == "备注"
+    assert back["hands"] == rec["hands"]
+    assert back["file"] == name
+
+
+def test_two_records_in_the_same_second_do_not_overwrite_each_other():
+    r = make_room()
+    rec = history.build_record(r)
+    n1, _ = history.write_record(rec)
+    n2, _ = history.write_record(rec)
+    assert n1 != n2
+    assert n2.startswith(n1[:-5]) and n2.endswith(".json")
+    assert len(history.list_records()) == 2
+
+
+def test_a_file_name_that_is_not_a_record_is_refused():
+    for bad in ["../settings.json", "x.json", "gdh_x.json", "", "gdh_2026_01_02_03_04_05.json/../x"]:
+        with pytest.raises(ValueError):
+            history.read_record(bad)
+
+
+def test_the_list_of_records_is_newest_first():
+    r = make_room()
+    rec = history.build_record(r, note="一局")
+    name, _ = history.write_record(rec)
+    files = history.list_records()
+    assert len(files) == 1
+    assert files[0]["name"] == name
+    assert files[0]["note"] == "一局"
+    assert files[0]["level_name"] == rec["level_name"]
+
+
+# ------------------------------------------------------------------ the automatic record
+def test_the_round_is_written_when_it_ends():
+    r = make_room()
+    r.record_history = True
+    assert play_the_round(r), "the round did not end"
+    files = history.list_records()
+    assert len(files) == 1
+    rec = history.read_record(files[0]["name"])
+    assert rec["source"] == "auto"
+    assert f"本局打 {rec['level_name']}" in rec["note"]
+    assert "最终排名" in rec["note"]
+    assert rec["result"] is not None
+    assert len(rec["result"]["order"]) == 4
+    assert rec["move_count"] > 0
+    for p in range(4):
+        assert len(rec["hands"][str(p)]) == 27
+
+
+def test_nothing_is_written_when_the_recording_is_off():
+    r = make_room()
+    r.record_history = False
+    assert play_the_round(r)
+    assert history.list_records() == []
+
+
+def test_the_note_of_an_automatic_record_says_the_level_and_the_ranking():
+    rec = history.build_record(make_room())
+    rec["seats"] = [{"seat": i, "name": n} for i, n in enumerate(["甲", "乙", "丙", "丁"])]
+    rec["result"] = {"order": [0, 2, 1, 3], "win_team": 0, "gain": 3, "match_over": False,
+                     "before": [0, 0], "after": [3, 0], "a_reset": False}
+    note = history.auto_note(rec)
+    assert f"本局打 {rec['level_name']}" in note
+    assert "最终排名" in note
+    assert "头游 甲" in note
+    assert "末游 丁" in note
+
+
+def test_a_note_of_a_player_is_kept_in_the_automatic_record():
+    r = make_room()
+    r.record_history = True
+    r.manual_note = "我这局留了一手好牌"
+    assert play_the_round(r)
+    rec = history.read_record(history.list_records()[0]["name"])
+    assert rec["note"].startswith("我这局留了一手好牌")
+    assert "最终排名" in rec["note"]
+
+
+# ------------------------------------------------------------------ playing a recording back
+def test_a_recording_is_put_back_on_the_table():
+    r = make_room()
+    assert play_the_round(r)
+    g = r.game
+    rec = history.build_record(r)
+    assert rec["move_count"] > 0
+
+    table = make_room()
+    table.load_record(rec)
+    assert table.tape is not None
+    assert len(table.tape) == rec["move_count"]
+    assert table.round_no == rec["round_no"]
+    # the table starts with the recorded hands, the moves come from the recording
+    for p in range(4):
+        assert list(table.game.hand(p)) == list(g.dealt(p))
+    played = 0
+    while table.tape is not None:
+        seat = table.game.current
+        mv = table.next_tape_move(seat)
+        if mv is None:
+            break
+        table._apply(seat, mv, "tape")
+        played += 1
+    assert played == rec["move_count"]
+    # the round ends on its own
+    assert table.game.phase >= 2
+    assert list(table.game.finished) == list(g.finished)
+
+
+def test_a_redeal_stops_the_playback():
+    """The cards are dealt again: a recording does not fit them any more."""
+    r = make_room()
+    assert play_the_round(r)
+    rec = history.build_record(r)
+    table = make_room()
+    table.load_record(rec)
+    assert table.tape is not None
+    asyncio.run(table.do_redeal())
+    assert table.tape is None
+
+
+def test_a_recording_that_does_not_fit_the_table_stops_the_playback():
+    """A move of a player who is not the one to move ends the playback (no wrong cards)."""
+    table = make_room()
+    table.tape = [{"i": 0, "seat": 2, "kind": 1, "key": 0, "cards": [0]}]
+    table.tape_i = 0
+    assert table.next_tape_move(0) is None
+    assert table.tape is None
+
+
+# ------------------------------------------------------------------ saving the round that just ended
+def test_the_round_that_just_ended_can_be_saved():
+    """The button in the result dialog saves the round that just ended."""
+    r = make_room()
+    assert play_the_round(r)
+    name, path = r.save_round("刚打完的这一局", True, ended=True)
+    rec = history.read_record(name)
+    assert rec["note"] == "刚打完的这一局"
+    assert rec["result"] is not None          # the round is over, the result is known
+    assert len(rec["result"]["order"]) == 4
+    assert rec["move_count"] > 0
+    assert rec["level_name"]
+
+
+def test_the_ended_round_is_saved_even_when_the_next_one_has_started():
+    """The table moves on to the next round, the result dialog is still open."""
+    r = make_room()
+    assert play_the_round(r)
+    ended_level = r.game.level
+    ended_order = list(r.game.last_result()[0])
+    # the table deals the next round, like the game loop does
+    r.game = r.new_game()
+    r.base_totals = list(r.totals)
+    r.base_points = list(r.points)
+    r.base_score = list(r.score)
+    name, _ = r.save_round("刚打完的这一局", True, ended=True)
+    rec = history.read_record(name)
+    assert rec["result"] is not None
+    assert list(rec["result"]["order"]) == ended_order
+    assert rec["level"] == ended_level
+
+
+def test_saving_the_running_round_saves_the_running_round():
+    """The button in the top bar saves the round that is being played."""
+    r = make_room()
+    play_a_few(r.game, 3)
+    name, _ = r.save_round("打到一半", True)
+    rec = history.read_record(name)
+    assert rec["result"] is None       # the round is not over yet
+    assert rec["move_count"] == len(r.game.history())
+
+
+def test_the_note_of_a_player_does_not_leak_into_the_next_round():
+    """A note belongs to one round only."""
+    r = make_room()
+    play_a_few(r.game, 2)
+    r.save_round("这一局的备注", True)
+    assert r.manual_note == "这一局的备注"
+    r.snapshot_round()                  # the next round starts
+    assert r.manual_note == ""

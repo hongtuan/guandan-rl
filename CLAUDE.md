@@ -77,6 +77,19 @@ python -m maturin build --release --out dist
 - 内置模型：`python/guandan/models/guandan-medium.pt`（约 13 MB，**入库**）。
 - 引擎转换给安卓端用：`python packaging/export_gdm.py <model.pt> <out.gdm>`。
 
+## 牌局记录（保存 / 导入 / 复盘）
+
+- **一局牌** = 打某一级的那一局（代码 `round_no`）；**一场牌** = 从 2 打到 A（`match_no`）；
+  **牌桌** = 一张桌子的整个过程（界面里不要再把整桌叫“牌局”）。
+- 记录写在**部署目录**的 `playHistory/` 里（免安装版 = exe 同级；源码 = 项目根目录；
+  `GUANDAN_PLAY_HISTORY_DIR` 可改；不可写时回退到 `<GUANDAN_HOME>/playHistory`）。
+  文件名 `gdh_YYYY_MM_DD_HH_mm_ss.json`，同一秒不覆盖（后一个加 `_2`）。
+- 手动保存：牌桌 💾「保存对局」→ `POST /api/room/save`；自动记录：开桌时的「记录牌局历史」
+  开关（全局默认在房主权限设置里），每局结束时自动存一份，备注写级牌 + 最终排名。
+- 导入复盘：`POST /api/history/import`；**录像回放**：`POST /api/room/load` 把记录用
+  `PyGame.set_view()` 摆回引擎，再把每一手当“磁带”交给牌桌播放（`Room.tape`）。
+- 核心代码 `python/guandan/server/history.py`，测试 `tests/test_history.py`（不依赖 torch）。
+
 ## ⚠️ 测试执行策略（继承工作区规矩）
 
 只跑**定向子集**（点名具体测试文件），别跑全量套件 —— 工作区的 PreToolUse 钩子
@@ -109,6 +122,7 @@ Rust 侧 `cargo test` **不受该钩子约束**，但仍建议按改动范围跑
 ```
 src/               Rust 引擎（cards/moves/game/search/endgame/features/bot/fastnet/py）
 python/guandan/    Python 包（train/evaluate/model/npnet/server/web/…）
+  server/history.py 牌局记录：存成 JSON、列出来、读回来、摆回牌桌
 android/           Kotlin App + android/server（Rust 牌桌服务端）
 packaging/         打包脚本（portable.py / export_gdm.py / ci_smoke.py / arena/）
 scripts/           安装、训练、画图脚本（install.sh / cloud_train.sh / plot_metrics.py …）
