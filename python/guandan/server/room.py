@@ -33,7 +33,7 @@ TIMEOUT_WARN_AT = 10.0
 # The limits a room's turn clock may be set to (0 = no limit).
 TIMEOUT_MIN, TIMEOUT_MAX = 5, 600
 # How long a move of a recording stays on the table when the recording is played back.
-TAPE_DELAY = 1.0
+TAPE_DELAY = 3.0
 
 
 def get_agent(path: str, think: str = "fast") -> GameAgent:

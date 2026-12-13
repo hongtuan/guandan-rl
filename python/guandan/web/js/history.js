@@ -4,13 +4,30 @@ import { api, toast, h, modal } from './util.js';
 import { T, tr } from './i18n.js';
 import { cardEl, sortCards } from './cards.js';
 
-const DIRS = ['南', '东', '北', '西'];
 const PLACES = ['头游', '二游', '三游', '末游'];
+// the seat a player sits at: the table is seen from the south
+const DIRS = ['南', '东', '北', '西'];
+// the table is seen from the south: 下、右、上、左 — the order the cards are played in
+const RVDIR = ['bottom', 'right', 'top', 'left'];
+// how many saved rounds one page of the list shows
+const PER_PAGE = 5;
+// how long the cards of one play fly into the middle of the table (the same as the real table)
+const FLY_MS = 340;
+// the shortest time between two plays of the review: the next player takes over (or passes)
+// only after this, so that one play can be read before the next one comes
+const STEP_MS = 1200;
 
 function seatName(rec, seat) {
   const s = (rec.seats || []).find((x) => x.seat === seat);
   if (!s) return T('玩家{n}', { n: seat + 1 });
   return tr(s.name || T('玩家{n}', { n: seat + 1 }));
+}
+
+// Is this seat played by the computer? (the AI's name starts with "AI")
+function isAiSeat(rec, seat) {
+  const s = (rec.seats || []).find((x) => x.seat === seat);
+  if (!s) return false;
+  return s.kind === 'ai' || /^AI/i.test(s.name || '');
 }
 
 // "第 2 场第 5 局 · 打 5"（快速模式没有场）
@@ -114,7 +131,7 @@ export async function openImportDialog(opts = {}) {
     list.replaceChildren(h('div', { class: 'muted' }, T('服务器上还没有保存过牌局。')));
     return;
   }
-  list.replaceChildren(...files.map((f) => historyRow(f, { ...opts, close: () => m.close() })));
+  list.replaceChildren(pagedList(files, { ...opts, close: () => m.close() }));
 }
 
 function historyRow(f, opts) {
@@ -133,9 +150,33 @@ function historyRow(f, opts) {
   return row;
 }
 
+// The saved rounds, five on a page, the newest first.
+function pagedList(files, opts) {
+  const box = h('div');
+  const list = h('div', { class: 'result-list' });
+  const nav = h('div', { class: 'rv-pages' });
+  box.append(list, nav);
+  let page = 0;
+  const pages = Math.max(1, Math.ceil(files.length / PER_PAGE));
+  const draw = () => {
+    list.replaceChildren(...files.slice(page * PER_PAGE, page * PER_PAGE + PER_PAGE)
+      .map((f) => historyRow(f, opts)));
+    nav.replaceChildren();
+    if (pages > 1) {
+      nav.append(
+        h('button', { class: 'btn small', disabled: page === 0, onclick: () => { page--; draw(); } }, T('上一页')),
+        h('span', { class: 'dim' }, T('第 {a} / {b} 页', { a: page + 1, b: pages })),
+        h('button', { class: 'btn small', disabled: page >= pages - 1, onclick: () => { page++; draw(); } }, T('下一页')));
+    }
+  };
+  draw();
+  return box;
+}
+
 async function importRecord(body, opts) {
   try {
     const rec = await api.post('/api/history/import', body);
+    if (opts.close) opts.close();
     openReview(rec, opts);
   } catch (e) {
     toast(tr(e.message), 'err');
@@ -153,90 +194,258 @@ async function playBack(name, opts) {
   }
 }
 
-// ------------------------------------------------------------------ 复盘窗口
-export function openReview(rec, opts = {}) {
-  const moves = rec.moves || [];
-  const level = rec.level || 0;
-  const box = h('div', { class: 'review' });
-
-  // 每一步之后四家还剩的牌
+// ------------------------------------------------------------------ 复盘
+// The table at every step of the recording: the hands that are left, the plays of the
+// running trick, the places and the player to move.
+function reviewSteps(rec, moves) {
   const hands = [];
   for (let p = 0; p < 4; p++) hands.push(((rec.hands || {})[String(p)] || []).slice());
-  const steps = [hands.map((x) => x.slice())];
+  const steps = [];
+  let plays = {};
+  let places = {};
+  let trick = -1;
+  let done = 0;
+  const push = () => {
+    steps.push({
+      hands: hands.map((x) => x.slice()),
+      plays: Object.assign({}, plays),
+      places: Object.assign({}, places),
+      trick,
+    });
+  };
+  push();
   for (const m of moves) {
+    if (m.trick !== trick) {   // the last trick is over: the table is cleared
+      plays = {};
+      trick = m.trick;
+    }
     if (!m.pass) {
       const h2 = hands[m.seat] || [];
       for (const c of m.cards || []) {
         const i = h2.indexOf(c);
         if (i >= 0) h2.splice(i, 1);
       }
+      if (!h2.length && places[m.seat] === undefined) places[m.seat] = done++;
     }
-    steps.push(hands.map((x) => x.slice()));
+    plays[m.seat] = m;
+    push();
   }
+  // who is to move at each step: the player of the next move
+  for (let k = 0; k < steps.length; k++) {
+    steps[k].current = k < moves.length ? moves[k].seat
+      : (moves.length ? moves[moves.length - 1].seat : (rec.leader || 0));
+  }
+  return steps;
+}
+
+// The four seats and the four places where the cards are played, seen from the south.
+function reviewBoard(rec, steps, moves) {
+  const level = rec.level || 0;
+  const board = h('div', { class: 'rv-board' });
+  const seats = {};
+  const zones = {};
+  const parts = {};   // the pieces of every seat, so they can be changed in place
+  const handCards = {};  // the cards every player holds at the start (the played ones are hidden)
+  const shown = {};   // what every place of the table shows at the moment
+  const center = h('div', { class: 'rv-center' });
+  for (let r = 0; r < 4; r++) {
+    const p = r;   // seat 0 sits at the bottom, the cards are played counter-clockwise
+    seats[p] = h('div', { class: `rv-seat ${RVDIR[r]}` });
+    zones[p] = h('div', { class: `rv-zone ${RVDIR[r]}` });
+    board.append(seats[p], zones[p]);
+    const av = h('div', { class: 'avatar' + (isAiSeat(rec, p) ? ' ai' : '') },
+      h('span', { class: 'av-main' }, isAiSeat(rec, p) ? 'AI' : (seatName(rec, p) || '?').slice(0, 1)),
+      h('span', { class: 'av-dir' }, DIRS[p]));
+    const count = h('span', { class: 'count' });
+    const badge = h('span', { class: 'badge' });
+    badge.style.display = 'none';
+    // the cards the player holds: they lie next to the picture (up and down, or on the side)
+    const hand = h('div', { class: 'rv-hand' });
+    const cards = sortCards((rec.hands || {})[String(p)] || [], level)
+      .map((t) => {
+        const c = cardEl(t, { level, size: 'm' });
+        hand.appendChild(c);
+        return { t, el: c };
+      });
+    handCards[p] = cards;
+    parts[p] = { av, count, badge, hand, ai: isAiSeat(rec, p) };
+    // the picture says who it is (the name or AI, and the seat), so only the number of cards
+    // is written next to it
+    seats[p].replaceChildren(h('div', { class: 'rv-who' }, av, h('div', { class: 'info' }, count, badge)), hand);
+    seats[p].dataset.p = p;
+    shown[p] = null;
+  }
+  board.appendChild(center);
+
+  function drawSeat(p, st) {
+    // only the numbers change: the seat itself stays where it is (no flicker)
+    const s = parts[p];
+    const cnt = st.hands[p].length;
+    const place = st.places[p];
+    s.count.textContent = String(cnt);
+    s.count.style.display = place !== undefined ? 'none' : '';
+    s.badge.textContent = place !== undefined ? T(PLACES[place]) : '';
+    s.badge.style.display = place !== undefined ? '' : 'none';
+    s.av.className = 'avatar' + (s.ai ? ' ai' : '') + (p === st.current ? ' turn' : '');
+    // the cards that are already played simply disappear
+    const left = new Set(st.hands[p]);
+    for (const c of handCards[p]) c.el.style.display = left.has(c.t) ? '' : 'none';
+  }
+
+  function drawZone(p, st, animate) {
+    const mv = st.plays[p] || null;
+    if (shown[p] === mv) return;   // nothing changed here: the cards stay as they are
+    shown[p] = mv;
+    const el = zones[p];
+    el.replaceChildren();
+    if (!mv) return;
+    if (mv.pass) {
+      // a pass only flashes the player that passes; the cards on the table stay
+      el.appendChild(h('div', { class: 'pass-bubble' }, T('不出')));
+      if (animate) flashPass(p);
+      return;
+    }
+    const row = h('div', { class: 'cards' });
+    for (const c of sortCards(mv.cards || [], level)) row.appendChild(cardEl(c, { level, size: 'p' }));
+    el.append(row, h('div', { class: 'desc' }, tr(mv.desc || '')));
+    if (animate) flyIn(el, seats[p]);
+  }
+
+  // the player that passes flashes for a moment
+  function flashPass(p) {
+    const seat = seats[p];
+    seat.classList.add('passing');
+    setTimeout(() => seat.classList.remove('passing'), 700);
+  }
+
+  // the cards fly from the player to the middle of the table, like in a real game
+  function flyIn(zoneEl, seatEl) {
+    const cards = [...zoneEl.querySelectorAll('.card')];
+    if (!cards.length) return;
+    const zr = zoneEl.getBoundingClientRect();
+    const sr = seatEl.getBoundingClientRect();
+    if (!zr.width || !sr.width) return;
+    const dx = (sr.left + sr.width / 2) - (zr.left + zr.width / 2);
+    const dy = (sr.top + sr.height / 2) - (zr.top + zr.height / 2);
+    const sc = Math.max(0.3, sr.width / zr.width);
+    cards.forEach((el, i) => {
+      el.animate(
+        [{ transform: `translate(${dx}px, ${dy}px) scale(${sc})`, opacity: 0.15 }, { transform: 'none', opacity: 1 }],
+        { duration: FLY_MS, delay: i * 20, easing: 'cubic-bezier(.2,.8,.3,1)', fill: 'backwards' });
+    });
+  }
+
+  function draw(k, animate) {
+    const st = steps[k];
+    for (let p = 0; p < 4; p++) {
+      drawSeat(p, st);
+      drawZone(p, st, animate);
+    }
+    center.replaceChildren(
+      h('div', {}, T('打 {r}', { r: rec.level_name || '' })),
+      h('div', { class: 'dim' }, T('第 {n} 轮', { n: st.trick + 1 })));
+  }
+
+  return { el: board, draw };
+}
+
+export function openReview(rec, opts = {}) {
+  const moves = rec.moves || [];
+  const steps = reviewSteps(rec, moves);
+  const box = h('div', { class: 'review' });
 
   box.appendChild(h('h2', {}, T('复盘')));
   box.appendChild(h('div', { class: 'sub' }, roundTitle(rec) + (rec.created_at ? ' · ' + fileTime(rec) : '')));
   if (rec.note) box.appendChild(h('div', { class: 'review-note' }, rec.note));
-  if (rec.result) {
+  // the note of an automatic record already says who came first (see history.auto_note),
+  // so the ranking is only written out when it is not in the note already
+  // (the note is written by the server, so it is Chinese in every language)
+  if (rec.result && !(rec.note || '').includes('最终排名')) {
     const order = rec.result.order || [];
     const line = order.map((p, i) => `${PLACES[i]} ${seatName(rec, p)}`).join(T(' · '));
     box.appendChild(h('div', { class: 'review-note' }, T('最终排名：{r}', { r: line })));
   }
 
-  const handsEl = h('div', { class: 'review-hands' });
-  const moveEl = h('div', { class: 'review-move-now' });
+  const board = reviewBoard(rec, steps, moves);
+  box.appendChild(board.el);
+  if (!moves.length) box.appendChild(h('div', { class: 'review-note' }, T('这个文件里没有出牌历史。')));
+
   const counter = h('span', { class: 'dim' });
   const slider = h('input', { type: 'range', min: 0, max: moves.length, value: 0 });
-  slider.oninput = () => show(+slider.value);
+  let k = 0;
 
-  function show(k) {
-    const st = steps[k] || steps[steps.length - 1];
-    handsEl.replaceChildren(...st.map((cards, p) => h('div', { class: 'review-hand' },
-      h('span', { class: 'who' }, DIRS[p] + ' ' + seatName(rec, p)),
-      h('div', { class: 'cards' }, ...sortCards(cards, level).map((c) => cardEl(c, { level, size: 'm' }))))));
-    const mv = k > 0 ? moves[k - 1] : null;
-    if (mv) {
-      moveEl.replaceChildren(h('span', {}, T('{p} {d}', { p: seatName(rec, mv.seat), d: tr(mv.desc || '') })),
-        h('div', { class: 'cards' }, ...sortCards(mv.cards || [], level).map((c) => cardEl(c, { level, size: 'm' }))));
-    } else {
-      moveEl.replaceChildren(h('span', { class: 'dim' }, T('发牌')));
-    }
+  function show(step, animate) {
+    k = Math.max(0, Math.min(moves.length, step));
+    slider.value = k;
+    board.draw(k, animate);
     counter.textContent = `${k} / ${moves.length}`;
-    for (const el of listEl.children) el.classList.toggle('on', +el.dataset.k === k);
   }
+  // The players take over one after the other: every play gets STEP_MS of its own, so that
+  // one play can be read before the next one comes. The space bar starts and stops it.
+  let playing = false;
+  let timer = null;
+  const playLabel = document.createTextNode(T('播放'));
+  const playBtn = h('button', { class: 'btn small', onclick: () => toggle() }, playLabel);
 
-  const listEl = h('div', { class: 'review-moves' });
-  moves.forEach((mv, i) => {
-    const el = h('div', { class: 'review-move', 'data-k': i + 1, onclick: () => { slider.value = i + 1; show(i + 1); } },
-      h('span', { class: 'dim' }, String(i + 1)),
-      h('span', {}, seatName(rec, mv.seat)),
-      h('span', { class: 'd' }, tr(mv.desc || '')));
-    listEl.appendChild(el);
-  });
-  if (!moves.length) listEl.appendChild(h('div', { class: 'muted' }, T('这个文件里没有出牌历史。')));
+  function schedule() {
+    if (!playing) return;
+    timer = setTimeout(() => {
+      timer = null;
+      if (!playing) return;
+      if (k >= moves.length) { setPlaying(false); return; }
+      show(k + 1, true);
+      schedule();
+    }, STEP_MS);
+  }
+  function setPlaying(on) {
+    playing = on;
+    if (!on && timer) { clearTimeout(timer); timer = null; }
+    playLabel.textContent = playing ? T('暂停') : T('播放');
+    playBtn.className = 'btn small' + (playing ? '' : ' primary');
+    if (on) schedule();
+  }
+  function toggle() {
+    if (playing) { setPlaying(false); return; }
+    if (k >= moves.length) show(0, false);   // play it again from the start
+    if (k < moves.length) show(k + 1, true);  // the first play comes right away ...
+    setPlaying(true);                         // ... the next ones keep their time
+  }
+  // a jump keeps the rhythm: the next play still comes after its time
+  function reschedule() {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (playing) schedule();
+  }
+  const next = () => { show(k + 1, true); reschedule(); };
+  const prev = () => { show(k - 1, false); reschedule(); };
+  const jump = (i) => { show(i, false); reschedule(); };
+  slider.oninput = () => jump(+slider.value);
 
   box.appendChild(h('div', { class: 'review-step' },
-    h('button', { class: 'btn small', onclick: () => { slider.value = Math.max(0, +slider.value - 1); show(+slider.value); } }, T('上一手')),
+    h('button', { class: 'btn small', onclick: prev }, T('上一步')),
     slider,
-    h('button', { class: 'btn small', onclick: () => { slider.value = Math.min(moves.length, +slider.value + 1); show(+slider.value); } }, T('下一手')),
+    h('button', { class: 'btn small', onclick: next }, T('下一步')),
+    playBtn,
     counter));
-  box.appendChild(moveEl);
-  box.appendChild(handsEl);
-  box.appendChild(h('div', { class: 'sub', style: { marginTop: '10px' } }, T('出牌历史（点一下可以跳过去）')));
-  box.appendChild(listEl);
+  box.appendChild(h('div', { class: 'review-hint' }, T('按空格键播放或暂停，每手牌之间会停一下')));
 
-  const m = modal(box, { onClose: () => {} });
+  // the space bar starts and stops the replay, the arrow keys go back and forth
+  const onKey = (e) => {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+    if (e.key === ' ' || e.code === 'Space') { e.preventDefault(); toggle(); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); next(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); prev(); }
+  };
+  const cleanup = () => {
+    document.removeEventListener('keydown', onKey);
+    setPlaying(false);
+  };
+  const m = modal(box, { onClose: cleanup });
   widen(m);
   box.appendChild(h('div', { class: 'actions' },
     opts.roomId ? h('button', { class: 'btn', onclick: () => { m.close(); playBackByRecord(rec, opts); } }, T('回放到牌桌')) : null,
     h('button', { class: 'btn primary', onclick: () => m.close() }, T('关闭'))));
-  show(0);
-}
-
-// the record windows need more room than the usual dialog
-function widen(m) {
-  const box = m.el && m.el.querySelector('.modal');
-  if (box) box.classList.add('wide');
+  document.addEventListener('keydown', onKey);
+  show(0, false);
 }
 
 // 把手里的记录放回牌桌（不经过服务器上的文件）
@@ -269,6 +478,12 @@ export async function historyPanel() {
     list.replaceChildren(h('div', { class: 'muted' }, T('还没有保存过牌局。在牌桌上点“保存对局”就会存到这里。')));
     return box;
   }
-  list.replaceChildren(...files.slice(0, 20).map((f) => historyRow(f, {})));
+  list.replaceChildren(pagedList(files, {}));
   return box;
+}
+
+// the record windows need more room than the usual dialog
+function widen(m) {
+  const box = m.el && m.el.querySelector('.modal');
+  if (box) box.classList.add('wide');
 }
