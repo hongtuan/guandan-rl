@@ -1,5 +1,5 @@
 import { cardEl, columns, withIds, sortCards, miniRow, cardName, RANKS, SUITS, rankOf, arrangeCandidates, arrangeWith, arrangedCards, cardCounter, straightFlushes, suitSvg } from './cards.js';
-import { openSaveDialog, openImportDialog } from './history.js';
+import { openSaveDialog, openImportDialog, openReview } from './history.js';
 import { sound } from './sound.js';
 import { api, toast, h, seatStore, modal, wsAuth } from './util.js';
 import { T, tr, isEn } from './i18n.js';
@@ -28,6 +28,7 @@ export function mountTable(app, roomId, watch) {
     planId: pref.get('arrangePlan', ''),
     held: null, heldTimer: null, offset: 0, lastTick: -1, raf: 0, busy: false,
     reviewKey: null, resultShown: null, modal: null, layout: null, lastTurnKey: null,
+    reviewModal: null,   // the 复盘 window of the round that just ended
   };
 
   // ------------------------------------------------------------ skeleton
@@ -201,6 +202,7 @@ export function mountTable(app, roomId, watch) {
       S.hints = null;
       S.held = null;
       if (S.modal) { S.modal.close(); S.modal = null; }
+      if (S.reviewModal) { S.reviewModal.close(); S.reviewModal = null; }
       S.resultShown = null;
     }
     if (isNew && prev && ev.type === 'play') S.sel.clear();
@@ -931,6 +933,7 @@ export function mountTable(app, roomId, watch) {
           you() >= 0 ? h('button', { class: 'btn primary', disabled: meReady, onclick: () => send({ action: 'ready' }) }, meReady ? T('已准备') : btnText) : null,
           (you() >= 0 || S.canManage) ? h('button', { class: 'btn', onclick: () => openSaveDialog(roomId, seat.token, { ended: true }) }, T('保存对局')) : null,
           canEnd() ? h('button', { class: 'btn danger', onclick: endTable }, T('结束牌桌')) : null,
+          canReview() ? h('button', { class: 'btn', onclick: () => reviewEnded() }, T('复盘')) : null,
           canReplay() ? h('button', { class: 'btn', onclick: () => replayRound(true) }, T('复盘重玩')) : null,
           h('button', { class: 'btn', onclick: leave }, T('离开'))),
         waiting.length && (meReady || you() < 0) ? h('div', { class: 'sub', style: { marginTop: '10px' } }, T('等待：{names}', { names: waiting.join(T('、')) })) : null,
@@ -1096,6 +1099,21 @@ export function mountTable(app, roomId, watch) {
         if (S.modal) { S.modal.close(); S.modal = null; }  // the result dialog makes way for the replay
         send({ action: 'replay', ended: !!ended });
       } }, T('复盘重玩'))));
+  }
+
+  // 复盘: look at the round that just ended — the hands at the start, every play of the
+  // round and the result (the same window as the saved rounds, but nothing is written
+  // to a file).
+  function canReview() { return you() >= 0 || !!S.canManage; }
+
+  async function reviewEnded() {
+    try {
+      const rec = await api.post('/api/room/review', { room: roomId, token: seat.token });
+      if (S.reviewModal) { S.reviewModal.close(); S.reviewModal = null; }
+      S.reviewModal = openReview(rec);
+    } catch (e) {
+      toast(tr(e.message), 'err');
+    }
   }
 
   // What an AI played and why: the button next to its avatar opens this.

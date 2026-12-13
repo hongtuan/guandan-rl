@@ -94,6 +94,8 @@ const CORE = {
   '观战时不能暂停牌桌': 'Spectators cannot pause the table',
   '只有桌上的玩家或房主可以保存对局': 'Only the players at the table or the host can save the round',
   '只有桌上的玩家或房主可以导入牌局': 'Only the players at the table or the host can load a recording',
+  '只有桌上的玩家或房主可以复盘': 'Only the players at the table or the host can review the round',
+  '还没有打完的一局牌': 'No round has finished yet',
   '密码错误次数太多，请 5 分钟后再试': 'Too many wrong passwords. Try again in 5 minutes',
   '房主还没有设置房主密码': 'The host has not set a host password',
   '房主密码不对': 'Wrong host password',

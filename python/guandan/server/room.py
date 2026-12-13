@@ -302,6 +302,16 @@ class Room:
             self.manual_note = note   # the automatic record of this round keeps it too
         return name, path
 
+    def ended_record(self) -> dict:
+        """The record of the round that just ended (the "复盘" button in the result dialog):
+        the four hands at the start, every move of the round and the result.
+
+        The round is not written to a file here: the button only looks at it."""
+        if self.ended_game is None:
+            raise ValueError("还没有打完的一局牌")
+        return history.build_record(self, include_history=True, source="review",
+                                    game=self.ended_game, score=self.ended_score)
+
     def load_record(self, rec: dict):
         """Put a recorded round on the table: the same hands and the same level, played
         back move by move (录像回放)."""

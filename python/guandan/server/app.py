@@ -473,6 +473,22 @@ def api_history():
     return {"dir": history.history_dir(), "files": history.list_records()}
 
 
+@app.post("/api/room/review")
+def api_room_review(body: dict, request: Request):
+    """The record of the round that just ended (the "复盘" button in the result dialog).
+
+    Nothing is written to a file here: the player only looks at the round."""
+    r = get_room(body.get("room"))
+    if r is None:
+        raise HTTPException(404, "这张牌桌不存在或已经关闭")
+    if r.seat_of_token(body.get("token")) is None and not r.can_manage(ident(request)):
+        raise HTTPException(403, "只有桌上的玩家或房主可以复盘")
+    try:
+        return r.ended_record()
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.get("/api/history/{name}")
 def api_history_file(name: str):
     """The record file itself (the browser downloads it)."""

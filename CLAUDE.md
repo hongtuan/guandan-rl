@@ -88,6 +88,9 @@ python -m maturin build --release --out dist
   开关（全局默认在房主权限设置里），每局结束时自动存一份，备注写级牌 + 最终排名。
 - 导入复盘：`POST /api/history/import`；**录像回放**：`POST /api/room/load` 把记录用
   `PyGame.set_view()` 摆回引擎，再把每一手当“磁带”交给牌桌播放（`Room.tape`）。
+- **结算弹窗里的「复盘」**：`POST /api/room/review` → `Room.ended_record()`，把刚打完的
+  这一局拼成记录（**不写文件**），用导入复盘那套只读窗口放出来。
+  ⚠️ 和顶栏的「复盘重玩」（⟲，`Room.do_replay`）**不是一回事**：那是把同一手牌再打一遍。
 - 核心代码 `python/guandan/server/history.py`，测试 `tests/test_history.py`（不依赖 torch）。
 
 ## ⚠️ 测试执行策略（继承工作区规矩）

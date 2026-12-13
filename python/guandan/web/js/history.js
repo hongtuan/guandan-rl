@@ -431,9 +431,9 @@ export function openReview(rec, opts = {}) {
   // the space bar starts and stops the replay, the arrow keys go back and forth
   const onKey = (e) => {
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
-    if (e.key === ' ' || e.code === 'Space') { e.preventDefault(); toggle(); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); next(); }
-    else if (e.key === 'ArrowLeft') { e.preventDefault(); prev(); }
+    if (e.key === ' ' || e.code === 'Space') { e.preventDefault(); e.stopPropagation(); toggle(); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); next(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); prev(); }
   };
   const cleanup = () => {
     document.removeEventListener('keydown', onKey);
@@ -446,6 +446,7 @@ export function openReview(rec, opts = {}) {
     h('button', { class: 'btn primary', onclick: () => m.close() }, T('关闭'))));
   document.addEventListener('keydown', onKey);
   show(0, false);
+  return m;   // the caller can close the window (the table closes it when the next round starts)
 }
 
 // 把手里的记录放回牌桌（不经过服务器上的文件）

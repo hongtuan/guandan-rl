@@ -300,6 +300,47 @@ def test_saving_the_running_round_saves_the_running_round():
     assert rec["move_count"] == len(r.game.history())
 
 
+# ------------------------------------------------------------------ 复盘: looking at the round that just ended
+def test_the_round_that_just_ended_can_be_reviewed():
+    """The 复盘 button in the result dialog shows the round that just ended."""
+    r = make_room()
+    assert play_the_round(r)
+    rec = r.ended_record()
+    assert rec["format"] == history.FORMAT
+    assert rec["source"] == "review"
+    assert rec["result"] is not None          # the round is over, the result is known
+    assert len(rec["result"]["order"]) == 4
+    assert rec["move_count"] > 0               # every move of the round is in there
+    assert len(rec["moves"]) == rec["move_count"]
+    for p in range(4):
+        assert len(rec["hands"][str(p)]) == 27
+    # the record can be looked at like any other one (the review window replays it)
+    g2 = history.rebuild_game(rec)
+    assert list(g2.history()) == list(r.ended_game.history())
+    # ... and looking at it does not write a file
+    assert history.list_records() == []
+
+
+def test_there_is_nothing_to_review_before_a_round_has_ended():
+    r = make_room()
+    play_a_few(r.game, 3)
+    with pytest.raises(ValueError):
+        r.ended_record()
+
+
+def test_the_round_that_is_reviewed_is_the_one_that_just_ended():
+    """The table moves on to the next round: the review still shows the round that ended."""
+    r = make_room()
+    assert play_the_round(r)
+    ended_level = r.game.level
+    ended_order = list(r.game.last_result()[0])
+    r.game = r.new_game()          # the table deals the next round
+    rec = r.ended_record()
+    assert rec["level"] == ended_level
+    assert list(rec["result"]["order"]) == ended_order
+    assert rec["move_count"] > 0
+
+
 def test_the_note_of_a_player_does_not_leak_into_the_next_round():
     """A note belongs to one round only."""
     r = make_room()
