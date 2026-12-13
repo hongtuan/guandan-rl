@@ -209,7 +209,7 @@ function closeTable(r, refresh) {
 
 // ---------------------------------------------------------------- setup
 async function viewSetup() {
-  const cfg = { think: 'fast', scoring: 'none', mode: 'real', length: 'quick', seats: ['human', 'ai', 'ai', 'ai'], model: '', seatModels: ['', '', '', ''], ai_speed: 1, name: nameStore.get() || T('房主'), hostPlays: true };
+  const cfg = { think: 'fast', scoring: 'none', mode: 'real', length: 'quick', seats: ['human', 'ai', 'ai', 'ai'], model: '', seatModels: ['', '', '', ''], ai_speed: 1, name: nameStore.get() || T('房主'), hostPlays: true, timeout: 0 };
   let models = [];
   let tables = { rooms: [], max: 8 };
   let info = {};
@@ -277,13 +277,23 @@ async function viewSetup() {
           h('div', { class: 'panel' }, h('h2', {}, T('模式')),
             crow({},
               choice(teach, T('教学模式'), T('你和三个 AI 对局。不限时，可以让 AI 给出出牌建议、点评你的出牌，也可以明牌查看所有人的手牌。'), () => { cfg.mode = 'teach'; render(); }),
-              choice(!teach, T('实战模式'), T('与 AI 或局域网玩家对局。每步限时 20 秒，超时随机出牌；看不到别人的牌，自己出完后可以看队友的牌。'), () => { cfg.mode = 'real'; render(); }),
+              choice(!teach, T('实战模式'), T('与 AI 或局域网玩家对局。出牌时限可设置（默认不限时）；看不到别人的牌，自己出完后可以看队友的牌。'), () => { cfg.mode = 'real'; render(); }),
             )),
           h('div', { class: 'panel' }, h('h2', {}, T('对局长度')),
             crow({},
               choice(cfg.length === 'quick', T('快速对局'), T('每局随机抽一个级牌，单局结算积分，不进贡。适合随时开打。'), () => { cfg.length = 'quick'; render(); }),
               choice(cfg.length === 'full', T('竞技模式'), T('从 2 打到 A：双上升三级、进贡还贡、抗贡、接风，过 A 才算赢。'), () => { cfg.length = 'full'; render(); }),
             )),
+          h('div', { class: 'panel' }, h('h2', {}, T('出牌时限')),
+            crow({ style: { gridTemplateColumns: '1fr 1fr 1fr' } },
+              choice(cfg.timeout === 0, T('不限时'), T('真人慢慢想，AI 一直等着。'), () => { cfg.timeout = 0; render(); }),
+              choice(cfg.timeout === 15, T('15 秒'), T('每步出牌限时 15 秒。'), () => { cfg.timeout = 15; render(); }),
+              choice(cfg.timeout === 20, T('20 秒'), T('每步出牌限时 20 秒。'), () => { cfg.timeout = 20; render(); }),
+              choice(cfg.timeout === 30, T('30 秒'), T('每步出牌限时 30 秒。'), () => { cfg.timeout = 30; render(); }),
+              choice(cfg.timeout === 60, T('60 秒'), T('每步出牌限时 60 秒。'), () => { cfg.timeout = 60; render(); }),
+            ),
+            h('p', { class: 'dim', style: { fontSize: '12.5px', margin: '10px 0 0' } },
+              T('不限时适合一个真人和三个 AI 一起玩；限时快到了时其他真人会收到提醒，超时后由系统代过牌（不会用 AI 替你出牌）。AI 自己最多想 30 秒。对局中房主也能随时改。'))),
           cfg.length === 'quick' ? h('div', { class: 'panel' }, h('h2', {}, T('计分')),
             crow({ style: { gridTemplateColumns: '1fr 1fr 1fr' } },
               choice(cfg.scoring === 'none', T('只算升级'), T('按升级数结算：双上 3、一三游 2、一四游 1。'), () => { cfg.scoring = 'none'; render(); }),
@@ -328,6 +338,7 @@ async function viewSetup() {
     try {
       const body = {
         mode: cfg.mode, length: cfg.length, think: cfg.think, scoring: cfg.scoring, model: cfg.model, ai_speed: cfg.ai_speed, name: cfg.name, host_plays: cfg.hostPlays,
+        timeout: cfg.timeout,
         seats: cfg.seats.map((k, i) => ({ kind: k, model: cfg.seatModels[i] || cfg.model })),
       };
       const r = await api.post('/api/room/create', body);

@@ -335,7 +335,8 @@ async fn api_room_create(State(ctx): C, ConnectInfo(a): ConnectInfo<SocketAddr>,
         let name: String = s["name"].as_str().unwrap_or("").chars().take(20).collect();
         seats.push((kind, model, name));
     }
-    let timeout = body["timeout"].as_u64().or_else(|| body["timeout"].as_f64().map(|x| x as u64)).unwrap_or(20).clamp(5, 600);
+    // 0 = no limit on the turn clock (the default: a human may take as long as they like)
+    let timeout = body["timeout"].as_u64().or_else(|| body["timeout"].as_f64().map(|x| x as u64)).unwrap_or(0);
     let ai_speed = body["ai_speed"].as_f64().unwrap_or(1.0);
     let first_human = seats[0].0 == "human";
     let any_human = seats.iter().any(|s| s.0 == "human");

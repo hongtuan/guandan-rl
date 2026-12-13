@@ -359,6 +359,14 @@ class GameAgent:
             lg = self.model.belief_logits(z)[0].float().cpu().numpy().tolist()
         return q, lg
 
+    def quick_move(self, game: "_core.Game"):
+        """The network's move without any search: one forward pass, milliseconds. It is the
+        fallback when the search does not finish in time (see room.AI_THINK_LIMIT)."""
+        moves, q, _ = self._forward(game, want_belief=False)
+        if not len(moves):
+            return (0, 0, [])
+        return moves[int(np.argmax(q))]
+
     def evaluate(self, game: "_core.Game"):
         """Returns [(move, q)] sorted by q descending, where move = (kind, key, cards).
         q is in units of 3 levels (multiply by 3 for expected level change)."""
@@ -469,15 +477,6 @@ class GameAgent:
             except Exception:
                 pass  # the network's move is always a safe fallback
         return moves[net]
-
-
-def random_move(game, allow_pass=False):
-    """Random legal move; used when a human player times out."""
-    moves = game.legal_moves()
-    plays = [m for m in moves if m[0] != 0]
-    if plays and not allow_pass:
-        return random.choice(plays)
-    return random.choice(moves)
 
 
 def rule_move(game):

@@ -40,6 +40,8 @@ const CORE = {
   '不出': 'Pass', '单张': 'Single', '对子': 'Pair', '三同张': 'Triple', '三张': 'Triple', '三带二': 'Full house',
   '顺子': 'Straight', '三连对': 'Tube', '钢板': 'Plate', '炸弹': 'Bomb', '同花顺': 'Straight flush',
   '天王炸': 'Joker bomb', '还贡': 'Return tribute', '配': 'Wild',
+  // the ways to arrange a hand (cards.js)
+  '牌型': 'By kind', '连牌': 'Chains', '大牌': 'Big cards', '花色': 'By suit',
   '小王': 'Small joker', '大王': 'Big joker',
   // scoring options (scoring.py / android room.rs)
   '标准倍数': 'Standard multiplier',
@@ -83,7 +85,9 @@ const CORE = {
   '你是首家，必须出牌': 'You lead, so you must play',
   '管不上上家的牌': 'That does not beat the last play',
   '不是有效牌型': 'Not a valid combination',
-  '实战模式不能使用 AI 提示': 'AI hints are not available in real mode',
+  '没有可用的 AI 模型': 'No AI model available',
+  '只有房主或开这张桌的人可以设置出牌时限': 'Only the host or whoever opened this table can set the turn clock',
+  '出牌时限填错了': 'Wrong turn clock',
   '还没轮到你': 'It is not your turn yet',
   '只有房主或开这张桌的人可以结束牌局': 'Only the host or whoever opened this table can end the game',
   '观战时不能暂停牌局': 'Spectators cannot pause the game',

@@ -82,6 +82,15 @@ fn round3(x: f32) -> f64 {
     ((x as f64) * 1000.0).round() / 1000.0
 }
 
+/// The AI must never keep the table waiting forever: if its search does not finish within this
+/// many seconds the network's quick (no-search) move is played instead.
+const AI_THINK_LIMIT: f64 = 30.0;
+/// How long before the deadline the other players are told that somebody is slow.
+const TIMEOUT_WARN_AT: f64 = 10.0;
+/// The limits a room's turn clock may be set to (0 = no limit).
+const TIMEOUT_MIN: u64 = 5;
+const TIMEOUT_MAX: u64 = 600;
+
 pub struct RoomOpts {
     pub mode: String,
     pub seats: Vec<(String, Option<String>, String)>, // kind, model, name
@@ -116,6 +125,7 @@ pub struct Room {
     event: Value,
     trick: BTreeMap<u8, Value>,
     deadline: Option<f64>,
+    turn_started: Option<f64>, // when the running human turn began
     pub closed: bool,
     created: f64,
     match_no: u32,
@@ -176,6 +186,7 @@ impl Room {
             event: json!({"type": "deal", "id": 0}),
             trick: BTreeMap::new(),
             deadline: None,
+            turn_started: None,
             closed: false,
             created: now(),
             match_no: 1,
@@ -292,7 +303,8 @@ impl Room {
             })
             .collect();
         let v = json!({"id": self.id, "mode": self.mode, "length": self.length, "think": self.think,
-                       "scoring": self.scoring, "status": self.status, "timeout": self.timeout, "seats": seats});
+                       "scoring": self.scoring, "status": self.status, "timeout": self.timeout,
+                       "unlimited": self.timeout == 0, "seats": seats});
         v.as_object().unwrap().clone()
     }
 
@@ -405,10 +417,12 @@ impl Room {
             "anti_tribute": g.anti_tribute,
             "deadline": self.deadline.map(|d| (d * 1000.0) as i64),
             "server_time": (now() * 1000.0) as i64,
-            "timeout": if self.mode == "real" { Some(self.timeout) } else { None },
+            "timeout": self.timeout,
+            "unlimited": self.timeout == 0,
+            "warn_at": TIMEOUT_WARN_AT,
             "event": self.event,
             "hands": {},
-            "hint_available": self.mode == "teach" && self.hint_model.is_some(),
+            "hint_available": self.hint_model.is_some(),
             "bombs": g.bombs,
             "multiplier": sc.as_ref().map(|s| s.multiplier(&g.bombs)).unwrap_or(1),
         });
@@ -461,6 +475,34 @@ impl Room {
     pub fn send(&self, cid: ConnId, msg: &Value) {
         if let Some(c) = self.conns.get(&cid) {
             let _ = c.tx.send(msg.to_string());
+        }
+    }
+
+    /// A short message to everybody at the table (not a full state): warnings and the like.
+    pub fn notify(&self, msg: &Value) {
+        let text = msg.to_string();
+        for s in &self.seats {
+            for c in &s.conns {
+                if let Some(conn) = self.conns.get(c) {
+                    let _ = conn.tx.send(text.clone());
+                }
+            }
+        }
+        for c in &self.spectators {
+            if let Some(conn) = self.conns.get(c) {
+                let _ = conn.tx.send(text.clone());
+            }
+        }
+    }
+
+    /// The turn clock of the room: 0 = no limit. A running turn keeps its start time, so a
+    /// shorter limit takes effect at once and a longer one gives the player the new time.
+    pub fn set_timeout(&mut self, seconds: u64) {
+        self.timeout = if seconds == 0 { 0 } else { seconds.clamp(TIMEOUT_MIN, TIMEOUT_MAX) };
+        if self.timeout == 0 {
+            self.deadline = None;
+        } else if let Some(start) = self.turn_started {
+            self.deadline = Some(start + self.timeout as f64);
         }
     }
 
@@ -645,16 +687,26 @@ async fn think<T: Send + 'static>(ctx: &Arc<Ctx>, f: impl FnOnce() -> T + Send +
     tokio::task::spawn_blocking(f).await.ok()
 }
 
-async fn ai_move(room: &RoomRef, ctx: &Arc<Ctx>) -> Move {
+async fn ai_move(room: &RoomRef, ctx: &Arc<Ctx>, p: usize) -> Move {
     let (g, deep) = {
         let r = lock(room);
         (r.game.clone(), r.think == "deep")
     };
     let net = ctx.net.clone();
     let g2 = g.clone();
-    match think(ctx, move || agent::choose(&net, &g2, deep)).await {
-        Some(m) => m,
-        None => agent::rule_move(&g),
+    // the quick move (no search) is the fallback if the search does not finish in time
+    let g3 = g2.clone();
+    let net2 = net.clone();
+    let quick = think(ctx, move || agent::choose_net(&net2, &g3)).await;
+    let search = think(ctx, move || agent::choose(&net, &g2, deep));
+    match tokio::time::timeout(Duration::from_secs_f64(AI_THINK_LIMIT), search).await {
+        Ok(Some(m)) => m,
+        Ok(None) => quick.unwrap_or_else(|| agent::rule_move(&g)),
+        Err(_) => {
+            // out of time: the quick move is played and the table is told
+            lock(room).notify(&json!({"type": "ai_timeout", "player": p, "limit": AI_THINK_LIMIT as u64}));
+            quick.unwrap_or_else(|| agent::rule_move(&g))
+        }
     }
 }
 
@@ -687,20 +739,28 @@ async fn hold(room: &RoomRef) {
 }
 
 async fn wait_continue(room: &RoomRef) {
-    let (humans, real) = {
+    let humans = {
         let mut r = lock(room);
         for s in r.seats.iter_mut() {
             s.ready = s.kind == "ai";
         }
         r.broadcast();
-        (r.has_humans(), r.mode == "real")
+        r.has_humans()
     };
     if !humans {
         sleep(5.0).await;
         hold(room).await;
         return;
     }
-    let wait = if real { 30.0 } else { 1e9 };
+    // how long the players may take to press "ready": the room's turn clock, or no limit
+    let wait = {
+        let r = lock(room);
+        if r.timeout > 0 {
+            r.timeout as f64
+        } else {
+            1e9
+        }
+    };
     let mut t_end = now() + wait;
     loop {
         let run = {
@@ -721,56 +781,61 @@ async fn wait_continue(room: &RoomRef) {
                 return;
             }
         }
-        if real && now() > t_end {
+        if now() > t_end {
             return;
         }
         sleep(0.2).await;
     }
 }
 
+/// The system's own move when a human's clock ran out: pass, or the smallest legal play when
+/// the player has to lead (the engine sorts the legal moves, so the first one is the smallest).
+/// The AI is never asked to play for a human.
+fn sys_move(g: &Game) -> (Move, &'static str) {
+    let moves = g.legal_moves();
+    let m = match moves.first() {
+        Some(m) => m.clone(),
+        None => return (Move::pass(), "sys_pass"),
+    };
+    let how = match m.kind {
+        Kind::Pass => "sys_pass",
+        Kind::Tribute => "sys_return",
+        _ => "sys_min",
+    };
+    (m, how)
+}
+
 /// (move, how) for a human seat, or None when the table should pause first.
+/// how: "normal" (the player played) or "sys_pass" / "sys_min" / "sys_return": the clock ran
+/// out and the system played for the player. The AI never plays for a human: a player who left
+/// is waited for.
 async fn human_turn(room: &RoomRef, ctx: &Arc<Ctx>, p: usize, rx: &mut mpsc::UnboundedReceiver<(Value, ConnId)>) -> Option<(Move, &'static str)> {
-    let connected = {
-        let r = lock(room);
+    let _ = ctx;
+    let started = {
+        let mut r = lock(room);
         if !r.can_run() {
             return None;
         }
-        r.seats[p].connected()
-    };
-    if !connected {
-        // the player left while others play on: the AI plays for them (托管)
-        let t0 = now();
-        let (g, delay, deep) = {
-            let r = lock(room);
-            (r.game.clone(), r.ai_delay(), r.think == "deep")
-        };
-        let net = ctx.net.clone();
-        let g2 = g.clone();
-        let mv = think(ctx, move || agent::choose(&net, &g2, deep)).await.unwrap_or_else(|| agent::rule_move(&g));
-        sleep(delay - (now() - t0)).await;
-        let r = lock(room);
-        if r.seats[p].connected() || !r.can_run() {
-            return None;
-        }
-        return Some((mv, "auto"));
-    }
-    let timed = {
-        let mut r = lock(room);
-        let timed = r.mode == "real";
-        r.deadline = if timed { Some(now() + r.timeout as f64) } else { None };
+        let started = now();
+        r.turn_started = Some(started);
+        r.deadline = if r.timeout > 0 { Some(started + r.timeout as f64) } else { None };
         while rx.try_recv().is_ok() {}
         r.broadcast();
-        timed
+        started
     };
+    let mut warned = false;
     loop {
         match tokio::time::timeout(Duration::from_millis(300), rx.recv()).await {
             Ok(Some((msg, cid))) => {
-                let r = lock(room);
+                let mut r = lock(room);
                 if r.closed {
                     return None;
                 }
                 match r.check_human(&msg) {
-                    Ok(Some(mv)) => return Some((mv, "normal")),
+                    Ok(Some(mv)) => {
+                        r.turn_started = None;
+                        return Some((mv, "normal"));
+                    }
                     Ok(None) => {}
                     Err(reply) => r.send(cid, &reply),
                 }
@@ -782,12 +847,26 @@ async fn human_turn(room: &RoomRef, ctx: &Arc<Ctx>, p: usize, rx: &mut mpsc::Unb
         if r.closed {
             return None;
         }
-        if !r.seats[p].connected() || r.manual_pause.is_some() {
+        if r.manual_pause.is_some() || !r.can_run() {
             r.deadline = None;
+            r.turn_started = None;
             return None;
         }
-        if timed && now() > r.deadline.unwrap_or(f64::MAX) + 0.3 {
-            return Some((agent::random_move(&r.game), "timeout"));
+        if r.timeout > 0 {
+            // the room's limit may have been changed while the turn was running
+            r.deadline = Some(started + r.timeout as f64);
+            let left = r.deadline.unwrap() - now();
+            if !warned && left <= TIMEOUT_WARN_AT {
+                warned = true;
+                r.notify(&json!({"type": "timeout_warn", "player": p, "remain": left.max(1.0).ceil() as u64}));
+            }
+            if now() > r.deadline.unwrap() + 0.3 {
+                let (mv, how) = sys_move(&r.game);
+                r.turn_started = None;
+                return Some((mv, how));
+            }
+        } else if r.deadline.is_some() {
+            r.deadline = None; // the limit was lifted
         }
     }
 }
@@ -898,7 +977,7 @@ async fn run(room: RoomRef, ctx: Arc<Ctx>, mut inbox: Vec<mpsc::UnboundedReceive
                 r.deadline = None;
                 r.ai_delay()
             };
-            let mv = ai_move(&room, &ctx).await;
+            let mv = ai_move(&room, &ctx, p).await;
             sleep(delay - (now() - t0)).await;
             let mut r = lock(&room);
             if !r.can_run() || r.closed {
@@ -946,8 +1025,9 @@ pub async fn handle(room: &RoomRef, ctx: &Arc<Ctx>, seat: i32, cid: ConnId, msg:
         "hint" => {
             let g = {
                 let r = lock(room);
-                if r.mode != "teach" || r.hint_model.is_none() || seat < 0 {
-                    r.send(cid, &json!({"type": "error", "message": "实战模式不能使用 AI 提示"}));
+                // a hint is only advice: it never plays for the player
+                if r.hint_model.is_none() || seat < 0 {
+                    r.send(cid, &json!({"type": "error", "message": "没有可用的 AI 模型"}));
                     return;
                 }
                 if r.game.current as i32 != seat || !matches!(r.game.phase, Phase::Play | Phase::Return) {
@@ -972,6 +1052,17 @@ pub async fn handle(room: &RoomRef, ctx: &Arc<Ctx>, seat: i32, cid: ConnId, msg:
             .unwrap_or_default();
             let r = lock(room);
             r.send(cid, &json!({"type": "hints", "hints": hs, "seq": r.seq}));
+        }
+        "set_timeout" => {
+            // the host, or the device that opened this table, sets the turn clock
+            let mut r = lock(room);
+            if !r.can_manage_conn(cid) {
+                r.send(cid, &json!({"type": "error", "message": "只有房主或开这张桌的人可以设置出牌时限"}));
+                return;
+            }
+            let seconds = msg["timeout"].as_u64().unwrap_or(0);
+            r.set_timeout(seconds);
+            r.broadcast();
         }
         "end" => {
             let mut r = lock(room);

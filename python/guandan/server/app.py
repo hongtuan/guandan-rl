@@ -17,6 +17,7 @@ from . import perm
 from ..proc import resource_limits
 from ..scoring import PRESETS as scoring_presets
 from .room import Room
+from . import room as room_mod
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 
@@ -348,7 +349,12 @@ def api_room_create(body: dict, request: Request):
             kind = "human" if i == 0 else "ai"
         m = resolve_model(s.get("model") or "") or model_default
         seats.append({"kind": kind, "model": m if kind == "ai" else None, "name": s.get("name", "")})
-    room = Room(mode, seats, hint_model=model_default, timeout=int(body.get("timeout", 20)),
+    try:
+        timeout = int(body.get("timeout") or 0)  # 0 = no limit on the turn clock
+    except (TypeError, ValueError):
+        timeout = 0
+    timeout = 0 if timeout <= 0 else max(room_mod.TIMEOUT_MIN, min(room_mod.TIMEOUT_MAX, timeout))
+    room = Room(mode, seats, hint_model=model_default, timeout=timeout,
                 ai_speed=float(body.get("ai_speed", 1.0)),
                 length="quick" if body.get("length") == "quick" else "full",
                 think="deep" if body.get("think") == "deep" else "fast",

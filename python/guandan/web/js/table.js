@@ -1,4 +1,4 @@
-import { cardEl, columns, withIds, sortCards, miniRow, cardName, RANKS, SUITS, rankOf, arrangeHand, cardCounter, straightFlushes, suitSvg } from './cards.js';
+import { cardEl, columns, withIds, sortCards, miniRow, cardName, RANKS, SUITS, rankOf, arrangeCandidates, arrangeWith, cardCounter, straightFlushes, suitSvg } from './cards.js';
 import { sound } from './sound.js';
 import { api, toast, h, seatStore, modal, wsAuth } from './util.js';
 import { T, tr, isEn } from './i18n.js';
@@ -24,6 +24,7 @@ export function mountTable(app, roomId, watch) {
     s: null, prev: null, ws: null, closed: false, retry: 0,
     sel: new Set(), desc: true, reveal: false, hints: null, hintsSeq: -1,
     arrange: pref.get('arrange', false), counter: pref.get('counter', false), custom: [], sfPick: {},
+    planId: pref.get('arrangePlan', ''),
     held: null, heldTimer: null, offset: 0, lastTick: -1, raf: 0, busy: false,
     reviewKey: null, resultShown: null, modal: null, layout: null, lastTurnKey: null,
   };
@@ -36,6 +37,8 @@ export function mountTable(app, roomId, watch) {
   const meta = h('div', { class: 'meta' });
   const helpBtn = h('button', { class: 'btn small icon', title: T('规则与操作'), 'aria-label': T('规则与操作'), onclick: showHelp }, '?');
   const pauseBtn = h('button', { class: 'btn small icon', title: T('暂停'), 'aria-label': T('暂停牌局'), onclick: () => send({ action: 'pause' }) }, '⏸');
+  // the host sets how long a human player may think (0 = no limit)
+  const timeoutBtn = h('button', { class: 'btn small icon', title: T('出牌时限'), 'aria-label': T('出牌时限'), onclick: showTimeoutDialog }, '⏱');
   // full screen hides the phone browser's address bar (more room for the table)
   // the Android app is fullscreen already (its WebView has no fullscreen API)
   const canFull = !/GuandanApp/.test(navigator.userAgent) && !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
@@ -53,7 +56,7 @@ export function mountTable(app, roomId, watch) {
     }).catch(() => {});
   }
   const counterEl = h('div', { class: 'counter', title: T('记牌器：其他三家手里还剩的牌（不含已出的牌和你的手牌）') });
-  const topbar = h('div', { class: 'topbar' }, backBtn, h('div', { class: 'grow' }, lvBox), meta, pauseBtn, fullBtn, helpBtn, soundBtn, counterEl);
+  const topbar = h('div', { class: 'topbar' }, backBtn, h('div', { class: 'grow' }, lvBox), meta, timeoutBtn, pauseBtn, fullBtn, helpBtn, soundBtn, counterEl);
   const board = h('div', { class: 'board' });
   const seatEls = DIR.map((d) => h('div', { class: `seat ${d}` }));
   const zoneEls = DIR.map((d) => h('div', { class: `zone ${d}` }));
@@ -120,6 +123,22 @@ export function mountTable(app, roomId, watch) {
     }
     if (m.type === 'choose') { S.busy = false; return chooseDialog(m.options); }
     if (m.type === 'hints') { S.hints = m.hints; S.hintsSeq = m.seq; return renderSide(); }
+    // somebody at the table is slow: the other players get a nudge
+    if (m.type === 'timeout_warn') {
+      if (you() >= 0 && m.player !== you()) {
+        toast(T('{name} 只剩 {n} 秒', { name: nameOf(m.player), n: m.remain }), 'err');
+        sound.tick();
+      }
+      return;
+    }
+    if (m.type === 'timeout') {
+      toast(T('{name} 超时，系统代过牌（未使用 AI 决策）', { name: nameOf(m.player) }), 'err');
+      return;
+    }
+    if (m.type === 'ai_timeout') {
+      toast(T('AI 思考超时，已按快速策略出牌'), 'err');
+      return;
+    }
   }
 
   // ------------------------------------------------------------ helpers
@@ -255,8 +274,14 @@ export function mountTable(app, roomId, watch) {
     const line2 = quick
       ? T('积分 {a} : {b}', { a: s.points[ot], b: s.points[1 - ot] })
       : T('第 {n} 场  胜场 {a} : {b}', { n: s.match_no, a: s.score[ot], b: s.score[1 - ot] }) + (scored ? T('  总分 {a} : {b}', { a: s.totals[ot], b: s.totals[1 - ot] }) : '');
-    meta.replaceChildren(h('div', {}, h('b', {}, modeName), T('  第 {n} 局', { n: s.round_no })), h('div', {}, line2 + (s.think === 'deep' ? T('  AI 推演搜索') : '')));
+    meta.replaceChildren(h('div', {}, h('b', {}, modeName), T('  第 {n} 局', { n: s.round_no })), h('div', {}, line2 + (s.think === 'deep' ? T('  AI 推演搜索') : '') + '  ' + limitText(s)));
+    // only the host may change the clock
+    timeoutBtn.style.display = (s.status === 'playing' && S.canManage) ? '' : 'none';
+    timeoutBtn.title = T('出牌时限：{x}', { x: limitText(s) });
   }
+
+  // How long a human player may think: "不限时" or the number of seconds.
+  const limitText = (s) => (s && s.timeout > 0 ? T('出牌 {n} 秒', { n: s.timeout }) : T('不限时'));
 
   function renderWaiting() {
     const s = S.s;
@@ -334,7 +359,7 @@ export function mountTable(app, roomId, watch) {
       const info = h('div', { class: 'info' },
         h('div', { class: 'nm', title: tr(st.name) }, tr(st.name) + (r === 0 && you() >= 0 && st.name !== '我' ? T('（你）') : '')),
         r === 0 ? null : inlineBadge ? badge : h('div', { class: 'count' + (cnt > 0 && cnt <= 6 ? ' low' : '') }, h('i', { class: 'cb' }), String(cnt)),
-        st.kind === 'human' && !st.connected ? h('div', { class: 'off' }, s.paused || s.status !== 'playing' ? T('离线') : T('离线 · AI 托管')) : null);
+        st.kind === 'human' && !st.connected ? h('div', { class: 'off' }, s.paused || s.status !== 'playing' ? T('离线') : T('离线 · 等待中')) : null);
       const kids = [av, info];
       const vis = s.hands[String(p)];
       const showHand = vis && r !== 0 && p !== mate && (s.mode !== 'teach' || S.reveal || you() < 0);
@@ -477,16 +502,18 @@ export function mountTable(app, roomId, watch) {
       const arranged = S.arrange;
       L.push(h('button', { class: 'btn small' + (arranged ? ' primary' : ''),
         onclick: () => { S.arrange = !arranged; pref.set('arrange', S.arrange); renderHand(); renderActions(); } }, arranged ? T('恢复') : T('一键理牌')));
-      if (!arranged) L.push(h('button', { class: 'btn small', onclick: () => { S.desc = !S.desc; renderHand(); renderActions(); } }, S.desc ? T('大→小') : T('小→大')));
+      if (arranged) L.push(...planButtons(cards, s.level));
+      else L.push(h('button', { class: 'btn small', onclick: () => { S.desc = !S.desc; renderHand(); renderActions(); } }, S.desc ? T('大→小') : T('小→大')));
       M.push(h('span', { class: 'mate-tag', role: 'status' }, h('i', { class: 'eye' }), T('正在查看队友 {name} 的手牌', { name: nameOf(mate) })));
     } else if (you() >= 0 && cards.length) {
       const arranged = S.arrange || S.custom.length;
-      L.push(h('button', { class: 'btn small' + (arranged ? ' primary' : ''), title: arranged ? T('恢复按点数排列') : T('把炸弹、同花顺、顺子、三带二等组合各放一列（双击一列可整列选中）'),
+      L.push(h('button', { class: 'btn small' + (arranged ? ' primary' : ''), title: arranged ? T('恢复按点数排列') : T('把炸弹、同花顺、顺子、三带二等组合各放一列（双击一列可整列选中），再可换一种理法'),
         onclick: () => {
           if (arranged) { S.arrange = false; S.custom = []; } else S.arrange = true;
           pref.set('arrange', S.arrange); S.sel.clear(); renderHand(); renderActions();
         } }, arranged ? T('恢复') : T('一键理牌')));
-      if (!arranged) L.push(h('button', { class: 'btn small', onclick: () => { S.desc = !S.desc; renderHand(); renderActions(); } }, S.desc ? T('大→小') : T('小→大')));
+      if (arranged) L.push(...planButtons(cards, s.level));
+      else L.push(h('button', { class: 'btn small', onclick: () => { S.desc = !S.desc; renderHand(); renderActions(); } }, S.desc ? T('大→小') : T('小→大')));
       const sf = h('span', { class: 'sfpick', title: T('选出这个花色的同花顺（再点换下一个）') }, h('span', { class: 'lab' }, isEn ? 'Str. flush' : '同花顺'));
       for (let su = 0; su < 4; su++) {
         const list = straightFlushes(cards, s.level, su);
@@ -508,6 +535,21 @@ export function mountTable(app, roomId, watch) {
     if (inBar) M.push(h('div', { class: 'play-group' }, ...playKids));
     toolsEl.replaceChildren(h('div', { class: 'g l' }, ...L), h('div', { class: 'g m' }, ...M), h('div', { class: 'g r' }, ...R));
     toolsEl.classList.toggle('blank', !(L.length || M.length || R.length));
+  }
+
+  // The layouts on offer for this hand: the three that fit it best. Switching only reorders the
+  // display; the cards the player has picked stay picked.
+  function planButtons(cards, level) {
+    const cands = arrangeCandidates(cards, level);
+    if (!cands.find((c) => c.id === S.planId) && cands.length) {
+      S.planId = cands[0].id;
+      pref.set('arrangePlan', S.planId);
+    }
+    return [h('span', { class: 'plans' }, ...cands.map((c) => h('button', {
+      class: 'btn small' + (c.id === S.planId ? ' primary' : ''),
+      title: T('换一种理牌方式'),
+      onclick: () => { S.planId = c.id; pref.set('arrangePlan', c.id); renderHand(); renderActions(); },
+    }, c.label)))];
   }
 
   function groupSelected() {
@@ -600,7 +642,7 @@ export function mountTable(app, roomId, watch) {
     const rest = [];
     for (const [t, k] of Object.entries(left)) for (let i = 0; i < k; i++) rest.push(+t);
     if (S.arrange) {
-      for (const g of arrangeHand(rest, s.level)) { cols.push(g.cards); kinds.push(g.cards.length > 1 ? T(g.kind) : null); }
+      for (const g of arrangeWith(S.planId, rest, s.level)) { cols.push(g.cards); kinds.push(g.cards.length > 1 ? T(g.kind) : null); }
     } else {
       for (const c of columns(rest, s.level, S.desc)) { cols.push(c); kinds.push(null); }
     }
@@ -897,14 +939,15 @@ export function mountTable(app, roomId, watch) {
         cardsEls.forEach((el, i) => el.animate([{ transform: `translate(${dx}px, ${dy}px) scale(.45)`, opacity: 0.2 }, { transform: 'none', opacity: 1 }], { duration: 360, delay: i * 18, easing: 'cubic-bezier(.2,.8,.3,1)', fill: 'backwards' }));
       }
       if (ev.bomb) boom(T(BOMB_WORD[ev.kind] || BOMB_WORD[8]));
-      if (ev.how === 'timeout') toast(T('{name} 超时，系统随机出牌', { name: nameOf(ev.player) }), 'err');
+      if (ev.how === 'sys_pass') toast(T('{name} 超时，系统代过牌（未使用 AI 决策）', { name: nameOf(ev.player) }), 'err');
+      else if (ev.how === 'sys_min') toast(T('{name} 超时，系统代出最小的一手牌（未使用 AI 决策）', { name: nameOf(ev.player) }), 'err');
       if (ev.finished) {
         const place = S.s.finished.indexOf(ev.player);
         if (place >= 0) toast(T('{name} 出完了：{place}', { name: nameOf(ev.player), place: T(PLACE[place]) }));
       }
     } else if (ev.type === 'pass') {
       sound.pass();
-      if (ev.how === 'timeout') toast(T('{name} 超时', { name: nameOf(ev.player) }), 'err');
+      if (ev.how === 'sys_pass') toast(T('{name} 超时，系统代过牌（未使用 AI 决策）', { name: nameOf(ev.player) }), 'err');
     } else if (ev.type === 'deal') {
       animateDeal();
     } else if (ev.type === 'tribute') {
@@ -913,7 +956,7 @@ export function mountTable(app, roomId, watch) {
       trib.forEach((t, i) => setTimeout(() => flyCard(t.card, t.from, t.to), i * 350));
     } else if (ev.type === 'return') {
       flyCard(ev.card, ev.from, ev.to);
-      if (ev.how === 'timeout') toast(T('{name} 超时，随机还贡', { name: nameOf(ev.from) }), 'err');
+      if (ev.how === 'sys_return') toast(T('{name} 超时，系统代还贡', { name: nameOf(ev.from) }), 'err');
     }
   }
 
@@ -965,7 +1008,7 @@ export function mountTable(app, roomId, watch) {
     if (!s || !s.deadline || s.phase >= 2) return;
     const now = Date.now() + S.offset;
     const remain = Math.max(0, (s.deadline - now) / 1000);
-    const total = s.timeout || 20;
+    const total = s.timeout > 0 ? s.timeout : 20;
     const ring = seatEls[relOf(s.current)].querySelector('.ring');
     if (ring) {
       const fg = ring.querySelector('.fg');
@@ -984,6 +1027,24 @@ export function mountTable(app, roomId, watch) {
   S.raf = requestAnimationFrame(tick);
 
   // ------------------------------------------------------------ misc
+  function showTimeoutDialog() {
+    const s = S.s;
+    const box = h('div', {},
+      h('h2', {}, T('出牌时限')),
+      h('div', { class: 'sub' }, T('真人玩家每次出牌的时限。不限时则一直等到玩家出牌；AI 永远最多想 30 秒。')));
+    const list = h('div', { class: 'result-list' });
+    const opts = [[0, T('不限时')], [15, T('15 秒')], [20, T('20 秒')], [30, T('30 秒')], [60, T('60 秒')]];
+    for (const [v, label] of opts) {
+      const on = s && s.timeout === v;
+      list.appendChild(h('button', {
+        class: 'btn', style: { width: '100%' + (on ? ';font-weight:700' : '') },
+        onclick: () => { m.close(); send({ action: 'set_timeout', timeout: v }); },
+      }, label));
+    }
+    box.append(list, h('div', { class: 'actions' }, h('button', { class: 'btn small', onclick: () => m.close() }, T('取消'))));
+    const m = modal(box, { onClose: () => {} });
+  }
+
   function showHelp() {
     const lv = S.s ? RANKS[S.s.level] : '2';
     const row = (a, b) => h('div', { class: 'result-row', style: { gridTemplateColumns: isEn ? '7.5em 1fr' : '6em 1fr' } }, h('span', { class: 'pl' }, a), h('span', { class: 'rd', style: { color: 'var(--text)' } }, b));
@@ -1000,7 +1061,8 @@ export function mountTable(app, roomId, watch) {
         row(T('接风'), T('出完最后一手牌没人要时，由队友接着出')),
         row(T('升级'), T('双上升 3 级，队友三游升 2 级，队友末游升 1 级'))),
       h('div', { class: 'sub', style: { marginTop: '14px', textAlign: 'left' } },
-        T('随打随停：离开牌桌（或手机切到后台几秒）牌局就暂停，回来从原处接着打；有别的玩家在时，轮到你由 AI 托管。也可以点 ⏸ 暂停。操作：点牌或按住拖动选牌（选中的牌变成金色），双击选中一整列，右键清空。回车出牌，空格不出，Esc 取消选择。选几张牌再点“理牌”，把它们放成一列；“一键理牌”自动把炸弹、同花顺、顺子、三带二等组合各放一列，“恢复”回到按点数排列；“同花顺 ♠♥♣♦”一键选出该花色的同花顺（含逢人配，再点换下一个）；“记牌器”显示其他三家还剩的各点数张数。')),
+        T('随打随停：离开牌桌（或手机切到后台几秒）牌局就暂停，回来从原处接着打；有别的玩家在时，牌局会等你回来，不会有人替你出牌。也可以点 ⏸ 暂停。操作：点牌或按住拖动选牌（选中的牌变成金色），双击选中一整列，右键清空。回车出牌，空格不出，Esc 取消选择。选几张牌再点“理牌”，把它们放成一列；“理牌”自动把炸弹、同花顺、顺子、三带二等组合各放一列，旁边三枚按钮可换理法（牌型 / 连牌 / 大牌 / 花色，按这手牌自动挑出最合适的三种），“恢复”回到按点数排列；“同花顺 ♠♥♣♦”一键选出该花色的同花顺（含逢人配，再点换下一个）；“记牌器”显示其他三家还剩的各点数张数。'),
+        T('出牌时限：房主可在顶栏 ⏱ 设置（不限时 / 15 / 20 / 30 / 60 秒）。限时快到了时，其他真人会收到提醒；超时后由系统代过牌（不会用 AI 替你出牌）。“提示”随时可用，AI 只给建议，出牌仍要你自己按。')),
       h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => m.close() }, T('知道了'))));
     const m = modal(box, { onClose: () => {} });
   }
@@ -1010,7 +1072,7 @@ export function mountTable(app, roomId, watch) {
     let sub = T('之后可以从首页回到这张牌桌。');
     if (s && you() >= 0 && s.status === 'playing') {
       const others = s.seats.some((st, i) => i !== you() && st.kind === 'human' && st.connected);
-      sub = others ? T('其他玩家会接着打，轮到你时由 AI 替你出牌（托管）。之后从首页“回到座位”接着打。')
+      sub = others ? T('其他玩家会接着打，轮到你时牌局会等你回来（不会有人替你出牌）。之后从首页“回到座位”接着打。')
         : T('牌局会暂停，之后从首页“回到座位”，从原处接着打。');
     } else if (s && you() < 0 && !s.seats.some((st) => st.kind === 'human')) {
       sub = T('没人观战时这桌会暂停，之后从首页“观战”接着看。');

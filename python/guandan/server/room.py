@@ -10,17 +10,27 @@ from concurrent.futures import ThreadPoolExecutor
 
 from .. import _core
 from .. import scoring
-from ..agents import GameAgent, random_move, ENDGAME_FAST, ENDGAME_DEEP
+from ..agents import GameAgent, ENDGAME_FAST, ENDGAME_DEEP
 
 PHASE_RETURN, PHASE_PLAY, PHASE_ROUND_OVER, PHASE_MATCH_OVER = 0, 1, 2, 3
 KIND_PASS, KIND_TRIBUTE = 0, 11
 BOMB_KINDS = (8, 9, 10)
 
-_executor = ThreadPoolExecutor(max_workers=2)
+_executor = ThreadPoolExecutor(max_workers=2)      # hints and reviews
+_ai_executor = ThreadPoolExecutor(max_workers=4)    # the AI's search (kept apart so that a
+#                                                    # hanging search cannot starve the hints)
 _agents: dict[tuple, GameAgent] = {}
 
 # "deep": the network proposes candidates and search tests them in sampled worlds
 SEARCH_SETTINGS = {"top_k": 5, "samples": 24, "depth": 14}
+
+# The AI must never keep the table waiting forever: if its search does not finish within this
+# many seconds the network's quick (no-search) move is played instead.
+AI_THINK_LIMIT = 30.0
+# How long before the deadline the other players are told that somebody is slow.
+TIMEOUT_WARN_AT = 10.0
+# The limits a room's turn clock may be set to (0 = no limit).
+TIMEOUT_MIN, TIMEOUT_MAX = 5, 600
 
 
 def get_agent(path: str, think: str = "fast") -> GameAgent:
@@ -67,7 +77,7 @@ class Room:
         # multipliers only apply to quick games (single deals); the AI plays the same either way
         self.scoring = scoring_name if (length == "quick" and scoring.get(scoring_name)) else "none"
         self.totals = [0, 0]  # accumulated scores per team when a scoring system is used
-        self.timeout = int(timeout)
+        self.timeout = max(0, int(timeout))  # 0 = no limit on the turn clock
         self.ai_speed = ai_speed
         self.hint_model = hint_model
         self.seats = [Seat(i, s["kind"], s.get("model"), s.get("name") or "") for i, s in enumerate(seats)]
@@ -85,6 +95,7 @@ class Room:
         self.event: dict = {"type": "deal", "id": 0}
         self.trick: dict[int, dict] = {}
         self.deadline: float | None = None
+        self.turn_started: float | None = None  # when the running human turn began
         self.inbox = [asyncio.Queue() for _ in range(4)]
         self.task: asyncio.Task | None = None
         self.closed = False
@@ -208,6 +219,7 @@ class Room:
             "scoring": self.scoring,
             "status": self.status,
             "timeout": self.timeout,
+            "unlimited": self.timeout <= 0,
             "seats": [{"index": s.index, "kind": s.kind, "name": s.name, "taken": s.taken,
                        "connected": s.connected,
                        "model": s.model.split("/")[-1].split("\\")[-1] if s.model else None}
@@ -286,10 +298,12 @@ class Room:
             "anti_tribute": g.anti_tribute,
             "deadline": int(self.deadline * 1000) if self.deadline else None,
             "server_time": int(time.time() * 1000),
-            "timeout": self.timeout if self.mode == "real" else None,
+            "timeout": self.timeout,
+            "unlimited": self.timeout <= 0,
+            "warn_at": TIMEOUT_WARN_AT,
             "event": self.event,
             "hands": {},
-            "hint_available": self.mode == "teach" and bool(self.hint_model),
+            "hint_available": bool(self.hint_model),
         }
         lm = g.last_move()
         st["last_move"] = dict(self.move_info(*lm), player=g.last_player) if lm else None
@@ -327,6 +341,17 @@ class Room:
             await ws.send_json(msg)
         except Exception:
             pass
+
+    async def notify(self, msg: dict):
+        """A short message to everybody at the table (not a full state): warnings and the like."""
+        jobs = []
+        for s in self.seats:
+            for ws in list(s.connections):
+                jobs.append(self.send(ws, msg))
+        for ws in list(self.spectators):
+            jobs.append(self.send(ws, msg))
+        if jobs:
+            await asyncio.gather(*jobs)
 
     async def broadcast(self):
         self.seq += 1
@@ -391,15 +416,28 @@ class Room:
             moves = g.legal_moves()
             return moves[g.rule_choice()]
 
-    def auto_move(self, p):
-        """A player who left while others play on: the AI plays for them (托管)."""
-        g = self.game.copy()
-        try:
-            if self.hint_model:
-                return get_agent(self.hint_model, self.think).choose(g)
-        except Exception:
-            traceback.print_exc()
-        return g.legal_moves()[g.rule_choice()]
+    def sys_move(self, g):
+        """The system's own move when a human's clock ran out: pass, or the smallest legal play
+        when the player has to lead (the engine sorts the legal moves, so the first one is the
+        smallest). The AI is never asked to play for a human."""
+        moves = g.legal_moves()
+        if not moves:
+            return None
+        kind = moves[0][0]
+        if kind == KIND_PASS:
+            return moves[0], "sys_pass"
+        if kind == KIND_TRIBUTE:
+            return moves[0], "sys_return"
+        return moves[0], "sys_min"
+
+    def set_timeout(self, seconds: int):
+        """The turn clock of the room: 0 = no limit. A running turn keeps its start time, so a
+        shorter limit takes effect at once and a longer one gives the player the new time."""
+        self.timeout = 0 if seconds <= 0 else max(TIMEOUT_MIN, min(TIMEOUT_MAX, int(seconds)))
+        if self.timeout <= 0:
+            self.deadline = None
+        elif self.turn_started is not None:
+            self.deadline = self.turn_started + self.timeout
 
     def hints(self, k=5):
         g = self.game.copy()
@@ -457,6 +495,11 @@ class Room:
                 continue
             return mv
 
+    def ready_limit(self) -> float:
+        """How long the players may take to press "ready" for the next round: the room's turn
+        clock, or no limit at all."""
+        return float(self.timeout) if self.timeout > 0 else 1e9
+
     async def wait_continue(self):
         for s in self.seats:
             s.ready = s.kind == "ai"
@@ -466,21 +509,43 @@ class Room:
             await asyncio.sleep(5)
             await self.hold()
             return
-        t_end = time.time() + (30 if self.mode == "real" else 1e9)
+        t_end = time.time() + self.ready_limit()
         while not self.closed:
             if not self.can_run():
                 await self.hold()
-                t_end = time.time() + (30 if self.mode == "real" else 1e9)
+                t_end = time.time() + self.ready_limit()
             # players who left do not hold up the others
             if all(s.ready or not s.connected for s in humans):
                 return
-            if self.mode == "real" and time.time() > t_end:
+            if time.time() > t_end:
                 return
             await asyncio.sleep(0.2)
 
     def ai_delay(self):
         base = 0.55 if self.mode == "teach" else 0.85
         return (base + random.random() * 0.5) / max(0.2, self.ai_speed)
+
+    async def ai_turn(self, p):
+        """The AI's move. The search must not keep the table waiting forever: when it does not
+        finish within AI_THINK_LIMIT seconds the network's quick (no-search) move is played."""
+        seat = self.seats[p]
+        g = self.game.copy()
+        try:
+            fallback = get_agent(seat.model, self.think).quick_move(g)
+        except Exception:
+            traceback.print_exc()
+            moves = g.legal_moves()
+            fallback = moves[0] if moves else None
+        loop = asyncio.get_running_loop()
+        fut = loop.run_in_executor(_ai_executor, self.ai_move, p)
+        done, _ = await asyncio.wait({fut}, timeout=AI_THINK_LIMIT)
+        if done:
+            return fut.result()
+        # the Rust search cannot be interrupted: the thread runs to the end on its own, but the
+        # table does not wait for it
+        fut.cancel()
+        await self.notify({"type": "ai_timeout", "player": p, "limit": int(AI_THINK_LIMIT)})
+        return fallback
 
     async def loop(self):
         loop = asyncio.get_event_loop()
@@ -523,7 +588,7 @@ class Room:
                 if seat.kind == "ai":
                     self.deadline = None
                     t_think = time.time()
-                    mv = await loop.run_in_executor(_executor, self.ai_move, p)
+                    mv = await self.ai_turn(p)
                     rest = self.ai_delay() - (time.time() - t_think)
                     if rest > 0:
                         await asyncio.sleep(rest)
@@ -550,40 +615,46 @@ class Room:
 
     async def human_turn(self, p):
         """(move, how) for a human seat, or (None, None) when the table should pause first.
-        how: "normal", "timeout" (real mode, random move) or "auto" (the player left while
-        others play on, so the AI plays for them)."""
-        loop = asyncio.get_event_loop()
+        how: "normal" (the player played) or "sys_pass" / "sys_min" / "sys_return": the clock
+        ran out and the system played for the player. The AI never plays for a human: a player
+        who left is waited for."""
         g = self.game
-        seat = self.seats[p]
         if not self.can_run():
             return None, None
-        if not seat.connected:
-            t0 = time.time()
-            mv = await loop.run_in_executor(_executor, self.auto_move, p)
-            rest = self.ai_delay() - (time.time() - t0)
-            if rest > 0:
-                await asyncio.sleep(rest)
-            if seat.connected or not self.can_run():  # came back meanwhile, everybody left, or paused
-                return None, None
-            return mv, "auto"
-        timed = self.mode == "real"
-        self.deadline = time.time() + self.timeout if timed else None
+        self.turn_started = time.time()
+        self.deadline = self.turn_started + self.timeout if self.timeout > 0 else None
         while not self.inbox[p].empty():
             self.inbox[p].get_nowait()
         await self.broadcast()
         waiter = asyncio.ensure_future(self.wait_human(p))
+        warned = False
         try:
             while not self.closed:
                 done, _ = await asyncio.wait({waiter}, timeout=0.3)
                 if done:
                     return waiter.result(), "normal"
-                if not seat.connected or self.manual_pause:  # left or paused during the turn
+                if self.manual_pause:  # paused during the turn
                     self.deadline = None
                     return None, None
-                if timed and time.time() > self.deadline + 0.3:
-                    return random_move(g), "timeout"
+                if not self.can_run():  # everybody left: the table pauses until they come back
+                    self.deadline = None
+                    return None, None
+                # the room's limit may have been changed while the turn was running
+                if self.timeout > 0:
+                    self.deadline = self.turn_started + self.timeout
+                    left = self.deadline - time.time()
+                    if not warned and left <= TIMEOUT_WARN_AT:
+                        warned = True
+                        await self.notify({"type": "timeout_warn", "player": p,
+                                           "remain": max(1, int(left + 0.999))})
+                    if time.time() > self.deadline + 0.3:
+                        mv = self.sys_move(g)
+                        return mv if mv else (None, None)
+                elif self.deadline is not None:
+                    self.deadline = None  # the limit was lifted
             return None, None
         finally:
+            self.turn_started = None
             if not waiter.done():
                 waiter.cancel()
 
@@ -615,14 +686,29 @@ class Room:
     async def handle(self, seat: int, ws, msg):
         act = msg.get("action")
         if act == "hint":
-            if self.mode != "teach" or not self.hint_model or seat < 0:
-                await self.send(ws, {"type": "error", "message": "实战模式不能使用 AI 提示"})
+            # a hint is only advice: it never plays for the player (the player still presses
+            # "出牌" themselves)
+            if not self.hint_model or seat < 0:
+                await self.send(ws, {"type": "error", "message": "没有可用的 AI 模型"})
                 return
             if self.game.current != seat or self.game.phase not in (PHASE_PLAY, PHASE_RETURN):
                 await self.send(ws, {"type": "error", "message": "还没轮到你"})
                 return
             hs = await asyncio.get_event_loop().run_in_executor(_executor, self.hints)
             await self.send(ws, {"type": "hints", "hints": hs, "seq": self.seq})
+            return
+        if act == "set_timeout":
+            # the host, or the device that opened this table, sets the turn clock
+            if not self.can_manage(self.idents.get(ws)):
+                await self.send(ws, {"type": "error", "message": "只有房主或开这张桌的人可以设置出牌时限"})
+                return
+            try:
+                seconds = int(msg.get("timeout"))
+            except (TypeError, ValueError):
+                await self.send(ws, {"type": "error", "message": "出牌时限填错了"})
+                return
+            self.set_timeout(seconds)
+            await self.broadcast()
             return
         if act == "end":
             # the host, or the device that opened this table

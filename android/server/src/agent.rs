@@ -6,7 +6,7 @@ use guandan_core::endgame::{endgame_choose_full, EndgameCfg};
 use guandan_core::fastnet::RolloutCfg;
 use guandan_core::features::{encode_action, encode_history, encode_state, ACTION_DIM, HIST_DIM, HIST_LEN, STATE_DIM};
 use guandan_core::game::{Game, Phase};
-use guandan_core::moves::{Kind, Move};
+use guandan_core::moves::Move;
 
 use crate::net::Net;
 
@@ -113,16 +113,4 @@ pub fn rule_move(g: &Game) -> Move {
     }
     let i = guandan_core::bot::rule_choose(g, &moves);
     moves.get(i).cloned().unwrap_or_else(Move::pass)
-}
-
-/// A random legal move; used when a human player times out (no pass if anything can be played).
-pub fn random_move(g: &Game) -> Move {
-    use rand::seq::SliceRandom;
-    let moves = g.legal_moves();
-    let plays: Vec<&Move> = moves.iter().filter(|m| m.kind != Kind::Pass).collect();
-    let mut r = rand::thread_rng();
-    if let Some(m) = plays.choose(&mut r) {
-        return (*m).clone();
-    }
-    moves.choose(&mut r).cloned().unwrap_or_else(Move::pass)
 }

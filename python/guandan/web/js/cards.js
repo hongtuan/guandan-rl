@@ -106,14 +106,12 @@ export function miniRow(cards, level, size = 'm', max = 30) {
   return row;
 }
 
-// ---------------------------------------------------------------- 理牌 (one-click arrange)
+// ---------------------------------------------------------------- 理牌 (arrange the hand)
 // Natural-order windows for straights: A-2-3-4-5 up to 10-J-Q-K-A (rank indices, '2' = 0, 'A' = 12).
 const WINDOWS = [[12, 0, 1, 2, 3], ...Array.from({ length: 9 }, (_, i) => [i, i + 1, i + 2, i + 3, i + 4])];
 
-// Group a hand into playable combinations, one column each: wild cards, 天王炸, bombs, 同花顺,
-// 钢板, 三连对, 顺子, 三带二, 三张, 对子, 单张. Greedy and deterministic; it only rearranges
-// the display, the player still chooses what to play.
-export function arrangeHand(cards, level) {
+// The cards of a hand, counted, with the helpers that take them out again.
+function handTools(cards, level) {
   const wild = level * 4 + 1;
   const cnt = new Array(54).fill(0);
   let wilds = 0;
@@ -129,15 +127,13 @@ export function arrangeHand(cards, level) {
     }
     return out;
   };
-  const str = (r) => strength(r, level);
-  const groups = [];
-  const add = (kind, cs, order) => groups.push({ kind, cards: cs, order });
-  if (wilds) add('配', Array(wilds).fill(wild), 0);
-  if (cnt[52] === 2 && cnt[53] === 2) add('天王炸', [take(53), take(53), take(52), take(52)], 1);
-  // bombs of 6+ outrank a straight flush: keep them whole
-  for (let r = 0; r < 13; r++) if (rankCount(r) >= 6) add('炸弹', takeRank(r, rankCount(r)), 2);
-  // straight flushes: cheapest first (the fewest pairs / triples / bombs broken; taking one card
-  // from a 5-card bomb still leaves a bomb)
+  return { cnt, wilds, wild, rankCount, take, takeRank };
+}
+
+// The straight flushes of a hand: cheapest first (the fewest pairs / triples / bombs broken;
+// taking one card from a 5-card bomb still leaves a bomb).
+function takeStraightFlushes(H, level, groups, add, order) {
+  const { cnt, rankCount, take } = H;
   const cost = (c) => (c >= 5 ? 0 : c === 4 ? 3 : c === 3 ? 2 : c === 2 ? 1 : 0);
   for (;;) {
     let best = null;
@@ -149,10 +145,14 @@ export function arrangeHand(cards, level) {
       }
     }
     if (!best || best.pen > 4) break;
-    add('同花顺', best.w.map((r) => take(r * 4 + best.s)), 3);
+    add('同花顺', best.w.map((r) => take(r * 4 + best.s)), order);
   }
-  for (let r = 0; r < 13; r++) if (rankCount(r) >= 4) add('炸弹', takeRank(r, rankCount(r)), 2);
-  // plain straights, only from cards that are not part of a pair or triple (at most one broken pair)
+}
+
+// The plain straights: only from cards that are not part of a pair or triple. `maxPenalty`
+// says how many pairs may be broken for them (1 = at most one broken pair).
+function takeStraights(H, level, groups, add, order, maxPenalty) {
+  const { cnt, rankCount, takeRank } = H;
   for (;;) {
     let best = null;
     for (const w of WINDOWS) {
@@ -160,9 +160,46 @@ export function arrangeHand(cards, level) {
       const pen = w.reduce((a, r) => a + (rankCount(r) === 1 ? 0 : rankCount(r) === 2 ? 1 : 3), 0);
       if (!best || pen < best.pen || (pen === best.pen && w[4] > best.w[4])) best = { w, pen };
     }
-    if (!best || best.pen > 1) break;
-    add('顺子', best.w.map((r) => takeRank(r, 1)[0]), 6);
+    if (!best || best.pen > maxPenalty) break;
+    add('顺子', best.w.map((r) => takeRank(r, 1)[0]), order);
   }
+}
+
+// The leftovers: 三带二, 三张, 对子, 单张.
+function takeRest(H, level, groups, add, orders) {
+  const { cnt, rankCount, take, takeRank } = H;
+  const str = (r) => strength(r, level);
+  const ranksWith = (n) => Array.from({ length: 13 }, (_, r) => r).filter((r) => rankCount(r) === n);
+  // 三带二: each triple takes the weakest remaining pair
+  const triples = ranksWith(3).sort((a, b) => str(b) - str(a));
+  const pairs = ranksWith(2).sort((a, b) => str(a) - str(b));
+  for (const r of triples) {
+    const p = pairs.shift();
+    if (p !== undefined) add('三带二', [...takeRank(r, 3), ...takeRank(p, 2)], orders.house);
+    else add('三张', takeRank(r, 3), orders.triple);
+  }
+  for (const r of ranksWith(2)) add('对子', takeRank(r, 2), orders.pair);
+  for (const t of [53, 52]) if (cnt[t] === 2) add('对子', [take(t), take(t)], orders.pair);
+  for (let r = 0; r < 13; r++) while (rankCount(r) > 0) add('单张', takeRank(r, 1), orders.single);
+  for (const t of [53, 52]) while (cnt[t] > 0) add('单张', [take(t)], orders.single);
+}
+
+// Group a hand into playable combinations, one column each: wild cards, 天王炸, bombs, 同花顺,
+// 钢板, 三连对, 顺子, 三带二, 三张, 对子, 单张. Greedy and deterministic; it only rearranges
+// the display, the player still chooses what to play.
+export function arrangeHand(cards, level) {
+  const H = handTools(cards, level);
+  const { cnt, wilds, rankCount, take, takeRank } = H;
+  const str = (r) => strength(r, level);
+  const groups = [];
+  const add = (kind, cs, order) => groups.push({ kind, cards: cs, order });
+  if (wilds) add('配', Array(wilds).fill(H.wild), 0);
+  if (cnt[52] === 2 && cnt[53] === 2) add('天王炸', [take(53), take(53), take(52), take(52)], 1);
+  // bombs of 6+ outrank a straight flush: keep them whole
+  for (let r = 0; r < 13; r++) if (rankCount(r) >= 6) add('炸弹', takeRank(r, rankCount(r)), 2);
+  takeStraightFlushes(H, level, groups, add, 3);
+  for (let r = 0; r < 13; r++) if (rankCount(r) >= 4) add('炸弹', takeRank(r, rankCount(r)), 2);
+  takeStraights(H, level, groups, add, 6, 1);
   const ranksWith = (n) => Array.from({ length: 13 }, (_, r) => r).filter((r) => rankCount(r) === n);
   // 钢板: two triples of consecutive natural ranks (A can follow K or precede 2)
   const next = (r) => (r === 12 ? 0 : r + 1);
@@ -178,22 +215,152 @@ export function arrangeHand(cards, level) {
       add('三连对', [...takeRank(r, 2), ...takeRank(r2, 2), ...takeRank(r3, 2)], 5);
     }
   }
-  // 三带二: each triple takes the weakest remaining pair
-  const triples = ranksWith(3).sort((a, b) => str(b) - str(a));
-  const pairs = ranksWith(2).sort((a, b) => str(a) - str(b));
-  for (const r of triples) {
-    const p = pairs.shift();
-    if (p !== undefined) add('三带二', [...takeRank(r, 3), ...takeRank(p, 2)], 7);
-    else add('三张', takeRank(r, 3), 8);
-  }
-  for (const r of ranksWith(2)) add('对子', takeRank(r, 2), 9);
-  for (const t of [53, 52]) if (cnt[t] === 2) add('对子', [take(t), take(t)], 9);
-  for (let r = 0; r < 13; r++) while (rankCount(r) > 0) add('单张', takeRank(r, 1), 10);
-  for (const t of [53, 52]) while (cnt[t] > 0) add('单张', [take(t)], 10);
+  takeRest(H, level, groups, add, { house: 7, triple: 8, pair: 9, single: 10 });
   // display order: by kind, then strongest first
   const top = (g) => Math.max(...g.cards.map((t) => (t >= 52 ? t - 52 + 14 : str(rankOf(t)))));
   groups.sort((a, b) => a.order - b.order || b.cards.length - a.cards.length || top(b) - top(a));
   return groups;
+}
+
+// The same combinations, but the runs (同花顺, 顺子, 三连对, 钢板) come out first: a pair may be
+// broken for them, so that a long run of cards can be played in one go.
+function arrangeChains(cards, level) {
+  const H = handTools(cards, level);
+  const { cnt, wilds, rankCount, take, takeRank } = H;
+  const str = (r) => strength(r, level);
+  const groups = [];
+  const add = (kind, cs, order) => groups.push({ kind, cards: cs, order });
+  if (wilds) add('配', Array(wilds).fill(H.wild), 0);
+  if (cnt[52] === 2 && cnt[53] === 2) add('天王炸', [take(53), take(53), take(52), take(52)], 1);
+  takeStraightFlushes(H, level, groups, add, 3);
+  takeStraights(H, level, groups, add, 4, 2);
+  const ranksWith = (n) => Array.from({ length: 13 }, (_, r) => r).filter((r) => rankCount(r) === n);
+  const next = (r) => (r === 12 ? 0 : r + 1);
+  for (const r of ranksWith(3)) {
+    const r2 = next(r);
+    if (rankCount(r) === 3 && rankCount(r2) === 3) add('钢板', [...takeRank(r, 3), ...takeRank(r2, 3)], 5);
+  }
+  for (const r of ranksWith(2)) {
+    if (r === 11) continue;
+    const r2 = next(r), r3 = next(r2);
+    if (rankCount(r) === 2 && rankCount(r2) === 2 && rankCount(r3) === 2) {
+      add('三连对', [...takeRank(r, 2), ...takeRank(r2, 2), ...takeRank(r3, 2)], 4);
+    }
+  }
+  for (let r = 0; r < 13; r++) if (rankCount(r) >= 4) add('炸弹', takeRank(r, rankCount(r)), 6);
+  takeRest(H, level, groups, add, { house: 7, triple: 8, pair: 9, single: 10 });
+  const top = (g) => Math.max(...g.cards.map((t) => (t >= 52 ? t - 52 + 14 : str(rankOf(t)))));
+  groups.sort((a, b) => a.order - b.order || b.cards.length - a.cards.length || top(b) - top(a));
+  return groups;
+}
+
+// The combinations of "牌型分组", but the big cards (K and up, the level card and the jokers)
+// are gathered in front, so that the player's weapons are together.
+function arrangeBig(cards, level) {
+  const groups = arrangeHand(cards, level);
+  const isBig = (t) => strength(rankOf(t), level) >= 11;
+  const singles = [];
+  const out = [];
+  for (const g of groups) {
+    if (g.kind === '单张' && g.cards.every(isBig)) singles.push(...g.cards);
+    else out.push(g);
+  }
+  if (singles.length) {
+    out.unshift({ kind: '大牌', cards: sortCards(singles, level, true), order: 0 });
+  }
+  return out;
+}
+
+// One column per suit: the straight flushes of that suit are what the player looks for here.
+function arrangeSuit(cards, level) {
+  const groups = [];
+  for (let s = 0; s < 4; s++) {
+    const col = cards.filter((t) => t < 52 && suitOf(t) === s);
+    if (!col.length) continue;
+    const flushes = straightFlushes(col, level, s).length;
+    groups.push({ kind: '花色', cards: sortCards(col, level, true), order: 9, bonus: 1 + 2 * flushes });
+  }
+  const jokers = cards.filter((t) => t >= 52);
+  if (jokers.length) {
+    groups.push({
+      kind: jokers.length >= 4 ? '天王炸' : jokers.length === 2 ? '对子' : '单张',
+      cards: sortCards(jokers, level, true),
+      order: 1,
+      bonus: jokers.length >= 4 ? 2 : 1,
+    });
+  }
+  return groups;
+}
+
+// What a complete combination is worth in a layout.
+const GROUP_VALUE = {
+  '天王炸': 8, '炸弹': 6, '同花顺': 6, '顺子': 5, '钢板': 5, '三连对': 5,
+  '三带二': 3, '三张': 2, '对子': 2, '单张': 0.4, '配': 0.2, '花色': 0.5, '大牌': 0.4,
+};
+
+// How many ranks of n cards are spread over more than one column: a pair or a triple that the
+// layout breaks up is a loss.
+function splitCount(groups, level, n) {
+  const wild = level * 4 + 1;
+  const perRank = new Map();
+  for (const g of groups) {
+    const here = new Set();
+    for (const t of g.cards) {
+      if (t >= 52 || t === wild) continue;
+      here.add(rankOf(t));
+    }
+    for (const r of here) {
+      const e = perRank.get(r) || { cols: 0, count: 0 };
+      e.cols++;
+      perRank.set(r, e);
+    }
+    for (const t of g.cards) {
+      if (t >= 52 || t === wild) continue;
+      const r = rankOf(t);
+      perRank.get(r).count++;
+    }
+  }
+  let out = 0;
+  for (const e of perRank.values()) if (e.count >= n && e.cols > 1) out++;
+  return out;
+}
+
+// How good a layout is: the complete combinations it shows, minus what it breaks up.
+function scoreLayout(groups, level) {
+  let s = 0;
+  for (const g of groups) s += (GROUP_VALUE[g.kind] ?? 0.4) * (g.bonus || 1);
+  s -= 2 * splitCount(groups, level, 2);
+  s -= 3 * splitCount(groups, level, 3);
+  return s;
+}
+
+// The ways to arrange a hand on offer. Each one lays the cards out differently.
+const ARRANGE_PLANS = [
+  { id: 'groups', label: '牌型', run: arrangeHand },
+  { id: 'chains', label: '连牌', run: arrangeChains },
+  { id: 'big', label: '大牌', run: arrangeBig },
+  { id: 'suit', label: '花色', run: arrangeSuit },
+];
+
+// The best layouts for this hand: the three that show the most complete combinations.
+export function arrangeCandidates(cards, level) {
+  const out = [];
+  const seen = new Set();
+  for (const plan of ARRANGE_PLANS) {
+    const groups = plan.run(cards, level);
+    const sig = groups.map((g) => g.kind + ':' + [...g.cards].sort((a, b) => a - b).join(',')).join('|');
+    if (seen.has(sig)) continue;  // the same layout twice is no use
+    seen.add(sig);
+    out.push({ id: plan.id, label: plan.label, groups, score: scoreLayout(groups, level) });
+  }
+  out.sort((a, b) => b.score - a.score);
+  return out.slice(0, 3);
+}
+
+// One layout in a given way (the plan the player picked).
+export function arrangeWith(planId, cards, level) {
+  const plan = ARRANGE_PLANS.find((p) => p.id === planId) || ARRANGE_PLANS[0];
+  return plan.run(cards, level);
 }
 
 // Cards of every rank not yet seen by this player (not in their hand and not played this round).
