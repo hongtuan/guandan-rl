@@ -153,6 +153,67 @@ async def main():
         info = get(base + "/api/room?id=" + room2)
         check(info.get("timeout") == 0, "the host lifted the clock")
 
+    # ---- open cards: the viewer sees every hand, and only that viewer
+    r4 = post(base + "/api/room/create", {
+        "mode": "real", "length": "quick", "model": "", "ai_speed": 3, "timeout": 0,
+        "seats": [{"kind": "human"}, {"kind": "ai"}, {"kind": "ai"}, {"kind": "ai"}],
+        "name": "smoke4", "host_plays": True,
+    })
+    room4, token4 = r4["room"], r4["token"]
+    async with connect(f"{base.replace('http', 'ws')}/ws?room={room4}&token={token4}") as ws:
+        await asyncio.sleep(0.5)
+        await ws.send(json.dumps({"action": "reveal", "on": True}))
+        revealed_state = None
+        t0 = time.time()
+        while time.time() - t0 < 10:
+            m = json.loads(await asyncio.wait_for(ws.recv(), timeout=5))
+            if m.get("type") == "state" and m.get("revealed"):
+                revealed_state = m
+                break
+        check(revealed_state is not None, "the open-cards mode turned on")
+        if revealed_state:
+            check(len(revealed_state["hands"]) == 3, "every other hand is visible (the three AIs)")
+            check("0" not in revealed_state["hands"], "the viewer still gets their own hand separately")
+        await ws.send(json.dumps({"action": "reveal", "on": False}))
+        plain_state = None
+        t0 = time.time()
+        while time.time() - t0 < 10:
+            m = json.loads(await asyncio.wait_for(ws.recv(), timeout=5))
+            if m.get("type") == "state" and not m.get("revealed"):
+                plain_state = m
+                break
+        check(plain_state is not None, "the open-cards mode turned off")
+        if plain_state:
+            check(len(plain_state["hands"]) == 0, "the other hands are hidden again")
+
+    # ---- deal again at the same level
+    r5 = post(base + "/api/room/create", {
+        "mode": "real", "length": "quick", "model": "", "ai_speed": 3, "timeout": 0,
+        "seats": [{"kind": "human"}, {"kind": "ai"}, {"kind": "ai"}, {"kind": "ai"}],
+        "name": "smoke5", "host_plays": True,
+    })
+    room5, token5 = r5["room"], r5["token"]
+    async with connect(f"{base.replace('http', 'ws')}/ws?room={room5}&token={token5}") as ws:
+        before = None
+        t0 = time.time()
+        while time.time() - t0 < 15 and before is None:
+            m = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+            if m.get("type") == "state" and m.get("status") == "playing":
+                before = m
+        check(before is not None, "the table is playing")
+        await ws.send(json.dumps({"action": "redeal"}))
+        after = None
+        t0 = time.time()
+        while time.time() - t0 < 15 and after is None:
+            m = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+            if m.get("type") == "state" and (m.get("event") or {}).get("redeal"):
+                after = m
+        check(after is not None, "the table was dealt again")
+        if before and after:
+            check(after["level"] == before["level"], "the level card is the same")
+            check(after["hand"] != before["hand"], "the cards are new")
+            check(len(after["hand"]) == len(before["hand"]), "the hand has the same size")
+
     # ---- two humans and a clock: the slow one is warned, the system plays for them
     r3 = post(base + "/api/room/create", {
         "mode": "real", "length": "quick", "model": "", "ai_speed": 3, "timeout": 5,

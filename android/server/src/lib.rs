@@ -4,6 +4,9 @@
 //! (python/guandan/server), for playing only: tables with AI and LAN players, permissions,
 //! hints and reviews. Training needs PyTorch and stays on the computer version.
 
+// the json! macro in room.rs is one big literal; a few more keys in it needs more room
+#![recursion_limit = "512"]
+
 pub mod agent;
 pub mod app;
 pub mod net;

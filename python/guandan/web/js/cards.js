@@ -110,11 +110,38 @@ export function miniRow(cards, level, size = 'm', max = 30) {
 // Natural-order windows for straights: A-2-3-4-5 up to 10-J-Q-K-A (rank indices, '2' = 0, 'A' = 12).
 const WINDOWS = [[12, 0, 1, 2, 3], ...Array.from({ length: 9 }, (_, i) => [i, i + 1, i + 2, i + 3, i + 4])];
 
+// A card that stands alone is the worst kind of card: it is the hardest to get rid of. The score
+// of a layout counts the complete combinations and takes the lone cards off.
+const SINGLE_COST = 1;
+
+// The next natural rank (A follows K, or precedes 2).
+const nextRank = (r) => (r === 12 ? 0 : r + 1);
+// The windows of n consecutive ranks: 3 for three pairs in a row, 2 for two triples in a row.
+function runWindows(n) {
+  const out = [];
+  for (let r = 0; r < 13; r++) {
+    if (n === 3 && r === 11) continue;   // K-A-2 does not wrap
+    const w = [r];
+    for (let i = 1; i < n; i++) w.push(nextRank(w[w.length - 1]));
+    out.push(w);
+  }
+  return out;
+}
+const TUBE_WINDOWS = runWindows(3);
+const PLATE_WINDOWS = runWindows(2);
+
+// Where each kind of combination sits in a layout (the display order).
+const ORDERS = {
+  groups: { bomb: 2, flush: 3, plate: 4, tube: 5, straight: 6, house: 7, triple: 8, pair: 9, single: 10 },
+  chains: { bomb: 6, flush: 3, straight: 4, tube: 4, plate: 5, house: 7, triple: 8, pair: 9, single: 10 },
+  few: { bomb: 2, flush: 3, straight: 4, tube: 5, plate: 6, house: 7, triple: 8, pair: 9, single: 10 },
+};
+
 // The cards of a hand, counted, with the helpers that take them out again.
 // `as` is the card the wild card (the ♥ of the level rank) stands in for: the wild then counts
 // as that card, so the extraction below forms exactly the combination the engine would allow
 // (three of a kind plus the wild is a bomb, four in a row of one suit plus the wild is a
-// straight flush).
+// straight flush, four in a row plus the wild is a straight).
 function handTools(cards, level, as) {
   const wild = level * 4 + 1;
   const cnt = new Array(54).fill(0);
@@ -137,8 +164,9 @@ function handTools(cards, level, as) {
   return { cnt, wilds, wild, as, fix, rankCount, take, takeRank };
 }
 
-// The ways the wild card can be used: keep it as a spare card, complete a bomb with it, or
-// complete a straight flush. There is only one wild card in a hand, so the choices are few.
+// The ways the wild card can be used: keep it as a spare card, complete a bomb with it, a
+// straight flush with it, or a run with it. There is only one wild card in a hand, so the
+// choices are few.
 function wildUses(cards, level) {
   const wild = level * 4 + 1;
   const out = [{ id: 'keep', label: '', as: null }];
@@ -152,7 +180,7 @@ function wildUses(cards, level) {
   for (let r = 0; r < 13 && bombs < 2; r++) {
     if (rankCount(r) !== 3) continue;
     for (let s = 0; s < 4; s++) {
-      if (cnt[r * 4 + s] === 0) { out.push({ id: 'bomb' + bombs, label: '·炸', as: r * 4 + s }); bombs++; break; }
+      if (cnt[r * 4 + s] === 0) { out.push({ id: 'bomb' + bombs, label: '·炸弹', as: r * 4 + s }); bombs++; break; }
     }
   }
   // a straight flush: four in a row of one suit plus the wild fills the gap
@@ -161,25 +189,79 @@ function wildUses(cards, level) {
     for (const w of WINDOWS) {
       const missing = w.filter((r) => cnt[r * 4 + s] === 0);
       if (missing.length !== 1) continue;
-      out.push({ id: 'flush' + flushes, label: '·顺', as: missing[0] * 4 + s, window: w });
+      out.push({ id: 'flush' + flushes, label: '·同花顺', as: missing[0] * 4 + s, window: w });
       flushes++;
       break;
     }
+  }
+  // a run: four in a row plus the wild fills the gap of a straight
+  let runs = 0;
+  for (const w of WINDOWS) {
+    const missing = w.filter((r) => rankCount(r) === 0);
+    if (missing.length !== 1) continue;
+    out.push({ id: 'run' + runs, label: '·顺子', as: missing[0] * 4, window: w });
+    runs++;
+    if (runs >= 3) break;
   }
   return out;
 }
 
 // The group the wild card was asked to complete. It comes out before everything else, so the
 // wild really is used for that and not for something else.
-function takeWildGroup(H, level, use, add) {
+function takeWildGroup(H, level, use, add, orders) {
   if (!use || use.as == null) return;
   const { take, takeRank, rankCount } = H;
   if (use.id.startsWith('bomb')) {
     const r = use.as >> 2;
-    if (rankCount(r) >= 4) add('炸弹', takeRank(r, rankCount(r)), 2);
+    if (rankCount(r) >= 4) add('炸弹', takeRank(r, rankCount(r)), orders.bomb);
   } else if (use.id.startsWith('flush') && use.window) {
     const s = use.as & 3;
-    add('同花顺', use.window.map((r) => take(r * 4 + s)), 3);
+    add('同花顺', use.window.map((r) => take(r * 4 + s)), orders.flush);
+  } else if (use.id.startsWith('run') && use.window) {
+    // the wild fills the gap of a straight: the other cards may be of any suit
+    add('顺子', use.window.map((r) => {
+      for (let s = 0; s < 4; s++) if (H.cnt[r * 4 + s] > 0) return take(r * 4 + s);
+      return use.as;
+    }), orders.straight);
+  }
+}
+
+// What it costs to take n cards of a rank for a run: how many lone cards that leaves behind.
+// Negative is good: fewer lone cards on the table.
+function runCost(count, n) {
+  if (count < n) return 99;
+  const left = count - n;
+  const before = count === 1 ? 1 : 0;   // a lone card
+  const after = left === 1 ? 1 : 0;
+  return (after - before) * SINGLE_COST;
+}
+
+// The runs of a hand: a straight, three pairs in a row, two triples in a row or a straight
+// flush. They are chosen to take as many lone cards off the table as possible: a pair may be
+// broken (that leaves one lone card) and a bomb may be broken (that leaves a triple), but only
+// when the run really takes more lone cards off than it puts on.
+function takeRunsFew(H, level, groups, add, orders) {
+  const { rankCount, take, takeRank } = H;
+  for (;;) {
+    let best = null;
+    const consider = (kind, w, n, order, suit) => {
+      const have = suit == null ? w.every((r) => rankCount(r) >= n) : w.every((r) => H.cnt[r * 4 + suit] > 0);
+      if (!have) return;
+      const cost = w.reduce((a, r) => a + runCost(rankCount(r), n), 0);
+      // a bomb is only broken for a run that takes lone cards off the table
+      const breaks = w.some((r) => rankCount(r) >= 4 && rankCount(r) - n < 4);
+      if (breaks && cost >= 0) return;
+      if (!best || cost < best.cost) best = { kind, w, n, order, suit, cost };
+    };
+    for (let s = 0; s < 4; s++) for (const w of WINDOWS) consider('同花顺', w, 1, orders.flush, s);
+    for (const w of WINDOWS) consider('顺子', w, 1, orders.straight, null);
+    for (const w of TUBE_WINDOWS) consider('三连对', w, 2, orders.tube, null);
+    for (const w of PLATE_WINDOWS) consider('钢板', w, 3, orders.plate, null);
+    if (!best || best.cost > 0) break;   // only worth it when it does not add lone cards
+    const cards = best.suit == null
+      ? best.w.flatMap((r) => takeRank(r, best.n))
+      : best.w.map((r) => take(r * 4 + best.suit));
+    add(best.kind, cards, best.order);
   }
 }
 
@@ -244,33 +326,35 @@ export function arrangeHand(cards, level, use) {
   const H = handTools(cards, level, use && use.as != null ? use.as : null);
   const { cnt, wilds, rankCount, take, takeRank } = H;
   const str = (r) => strength(r, level);
+  const o = ORDERS.groups;
   const groups = [];
   const add = (kind, cs, order) => groups.push({ kind, cards: H.fix(cs), order });
-  // the wild card is used for its own group (a bomb or a straight flush), so it is not a spare
+  // the wild card is used for its own group (a bomb, a straight flush or a run), so it is not a
+  // spare card any more
   if (wilds && H.as == null) add('配', Array(wilds).fill(H.wild), 0);
   if (cnt[52] === 2 && cnt[53] === 2) add('天王炸', [take(53), take(53), take(52), take(52)], 1);
-  takeWildGroup(H, level, use, add);
+  takeWildGroup(H, level, use, add, o);
   // bombs of 6+ outrank a straight flush: keep them whole
-  for (let r = 0; r < 13; r++) if (rankCount(r) >= 6) add('炸弹', takeRank(r, rankCount(r)), 2);
-  takeStraightFlushes(H, level, groups, add, 3);
-  for (let r = 0; r < 13; r++) if (rankCount(r) >= 4) add('炸弹', takeRank(r, rankCount(r)), 2);
-  takeStraights(H, level, groups, add, 6, 1);
+  for (let r = 0; r < 13; r++) if (rankCount(r) >= 6) add('炸弹', takeRank(r, rankCount(r)), o.bomb);
+  takeStraightFlushes(H, level, groups, add, o.flush);
+  for (let r = 0; r < 13; r++) if (rankCount(r) >= 4) add('炸弹', takeRank(r, rankCount(r)), o.bomb);
+  takeStraights(H, level, groups, add, o.straight, 1);
   const ranksWith = (n) => Array.from({ length: 13 }, (_, r) => r).filter((r) => rankCount(r) === n);
   // 钢板: two triples of consecutive natural ranks (A can follow K or precede 2)
   const next = (r) => (r === 12 ? 0 : r + 1);
   for (const r of ranksWith(3)) {
     const r2 = next(r);
-    if (rankCount(r) === 3 && rankCount(r2) === 3) add('钢板', [...takeRank(r, 3), ...takeRank(r2, 3)], 4);
+    if (rankCount(r) === 3 && rankCount(r2) === 3) add('钢板', [...takeRank(r, 3), ...takeRank(r2, 3)], o.plate);
   }
   // 三连对: three pairs of consecutive natural ranks (A-2-3 up to Q-K-A; K-A-2 does not wrap)
   for (const r of ranksWith(2)) {
     if (r === 11) continue;
     const r2 = next(r), r3 = next(r2);
     if (rankCount(r) === 2 && rankCount(r2) === 2 && rankCount(r3) === 2) {
-      add('三连对', [...takeRank(r, 2), ...takeRank(r2, 2), ...takeRank(r3, 2)], 5);
+      add('三连对', [...takeRank(r, 2), ...takeRank(r2, 2), ...takeRank(r3, 2)], o.tube);
     }
   }
-  takeRest(H, level, groups, add, { house: 7, triple: 8, pair: 9, single: 10 });
+  takeRest(H, level, groups, add, o);
   // display order: by kind, then strongest first
   const top = (g) => Math.max(...g.cards.map((t) => (t >= 52 ? t - 52 + 14 : str(rankOf(t)))));
   groups.sort((a, b) => a.order - b.order || b.cards.length - a.cards.length || top(b) - top(a));
@@ -283,28 +367,51 @@ function arrangeChains(cards, level, use) {
   const H = handTools(cards, level, use && use.as != null ? use.as : null);
   const { cnt, wilds, rankCount, take, takeRank } = H;
   const str = (r) => strength(r, level);
+  const o = ORDERS.chains;
   const groups = [];
   const add = (kind, cs, order) => groups.push({ kind, cards: H.fix(cs), order });
   if (wilds && H.as == null) add('配', Array(wilds).fill(H.wild), 0);
   if (cnt[52] === 2 && cnt[53] === 2) add('天王炸', [take(53), take(53), take(52), take(52)], 1);
-  takeWildGroup(H, level, use, add);
-  takeStraightFlushes(H, level, groups, add, 3);
-  takeStraights(H, level, groups, add, 4, 2);
+  takeWildGroup(H, level, use, add, o);
+  takeStraightFlushes(H, level, groups, add, o.flush);
+  takeStraights(H, level, groups, add, o.straight, 2);
   const ranksWith = (n) => Array.from({ length: 13 }, (_, r) => r).filter((r) => rankCount(r) === n);
   const next = (r) => (r === 12 ? 0 : r + 1);
   for (const r of ranksWith(3)) {
     const r2 = next(r);
-    if (rankCount(r) === 3 && rankCount(r2) === 3) add('钢板', [...takeRank(r, 3), ...takeRank(r2, 3)], 5);
+    if (rankCount(r) === 3 && rankCount(r2) === 3) add('钢板', [...takeRank(r, 3), ...takeRank(r2, 3)], o.plate);
   }
   for (const r of ranksWith(2)) {
     if (r === 11) continue;
     const r2 = next(r), r3 = next(r2);
     if (rankCount(r) === 2 && rankCount(r2) === 2 && rankCount(r3) === 2) {
-      add('三连对', [...takeRank(r, 2), ...takeRank(r2, 2), ...takeRank(r3, 2)], 4);
+      add('三连对', [...takeRank(r, 2), ...takeRank(r2, 2), ...takeRank(r3, 2)], o.tube);
     }
   }
-  for (let r = 0; r < 13; r++) if (rankCount(r) >= 4) add('炸弹', takeRank(r, rankCount(r)), 6);
-  takeRest(H, level, groups, add, { house: 7, triple: 8, pair: 9, single: 10 });
+  for (let r = 0; r < 13; r++) if (rankCount(r) >= 4) add('炸弹', takeRank(r, rankCount(r)), o.bomb);
+  takeRest(H, level, groups, add, o);
+  const top = (g) => Math.max(...g.cards.map((t) => (t >= 52 ? t - 52 + 14 : str(rankOf(t)))));
+  groups.sort((a, b) => a.order - b.order || b.cards.length - a.cards.length || top(b) - top(a));
+  return groups;
+}
+
+// The runs come first, and they are picked to take as many lone cards off the table as possible:
+// a pair may be broken (that leaves one lone card) and a bomb may be broken (that leaves a
+// triple), and the wild card may complete a run. This is the layout that leaves the fewest
+// single cards.
+function arrangeFew(cards, level, use) {
+  const H = handTools(cards, level, use && use.as != null ? use.as : null);
+  const { cnt, wilds, rankCount, take, takeRank } = H;
+  const o = ORDERS.few;
+  const groups = [];
+  const add = (kind, cs, order) => groups.push({ kind, cards: H.fix(cs), order });
+  if (wilds && H.as == null) add('配', Array(wilds).fill(H.wild), 0);
+  if (cnt[52] === 2 && cnt[53] === 2) add('天王炸', [take(53), take(53), take(52), take(52)], 1);
+  takeWildGroup(H, level, use, add, o);
+  takeRunsFew(H, level, groups, add, o);
+  for (let r = 0; r < 13; r++) if (rankCount(r) >= 4) add('炸弹', takeRank(r, rankCount(r)), o.bomb);
+  takeRest(H, level, groups, add, o);
+  const str = (r) => strength(r, level);
   const top = (g) => Math.max(...g.cards.map((t) => (t >= 52 ? t - 52 + 14 : str(rankOf(t)))));
   groups.sort((a, b) => a.order - b.order || b.cards.length - a.cards.length || top(b) - top(a));
   return groups;
@@ -331,17 +438,31 @@ function arrangeBig(cards, level, use) {
 function arrangeSuit(cards, level, use) {
   const H = handTools(cards, level, use && use.as != null ? use.as : null);
   const { cnt, wilds, wild } = H;
+  const o = ORDERS.few;
   const groups = [];
   const add = (kind, cs, order) => groups.push({ kind, cards: H.fix(cs), order });
-  takeWildGroup(H, level, use, add);
+  takeWildGroup(H, level, use, add, o);
   for (let s = 0; s < 4; s++) {
-    const col = [];
+    let col = [];
     for (let r = 0; r < 13; r++) for (let k = 0; k < cnt[r * 4 + s]; k++) col.push(r * 4 + s);
     // the wild card is a heart, and it is only here when it is not used for its own group
     if (wilds && H.as == null && s === 1) col.push(wild);
     if (!col.length) continue;
-    const flushes = straightFlushes(col, level, s).length;
-    groups.push({ kind: '花色', cards: sortCards(col, level, true), order: 9, bonus: 1 + 2 * flushes });
+    // the straight flush of this suit is a play of its own: it comes out of the column
+    const flushes = straightFlushes(col, level, s);
+    if (flushes.length) {
+      const f = flushes[0];
+      add('同花顺', f, o.flush);
+      const used = new Map();
+      for (const t of f) used.set(t, (used.get(t) || 0) + 1);
+      col = col.filter((t) => {
+        const n = used.get(t) || 0;
+        if (n) { used.set(t, n - 1); return false; }
+        return true;
+      });
+    }
+    if (!col.length) continue;
+    groups.push({ kind: '花色', cards: sortCards(col, level, true), order: 9, bonus: 1 });
   }
   const jokers = [];
   for (let t = 52; t < 54; t++) for (let k = 0; k < cnt[t]; k++) jokers.push(t);
@@ -362,39 +483,45 @@ const GROUP_VALUE = {
   '三带二': 3, '三张': 2, '对子': 2, '单张': 0.4, '配': 0.2, '花色': 0.5, '大牌': 0.4,
 };
 
-// How many ranks of n cards are spread over more than one column: a pair or a triple that the
-// layout breaks up is a loss.
-function splitCount(groups, level, n) {
+// The cards that stand alone in a layout: the ones that sit in a column which is not a play
+// of its own, and that have no partner in their rank. Those are the cards the player cannot
+// get rid of, and the fewer of them the better.
+function strandedCards(groups, level) {
   const wild = level * 4 + 1;
-  const perRank = new Map();
+  const total = new Map();
   for (const g of groups) {
-    const here = new Set();
     for (const t of g.cards) {
-      if (t >= 52 || t === wild) continue;
-      here.add(rankOf(t));
-    }
-    for (const r of here) {
-      const e = perRank.get(r) || { cols: 0, count: 0 };
-      e.cols++;
-      perRank.set(r, e);
-    }
-    for (const t of g.cards) {
-      if (t >= 52 || t === wild) continue;
-      const r = rankOf(t);
-      perRank.get(r).count++;
+      if (t === wild) continue;
+      const r = t >= 52 ? t : rankOf(t);
+      total.set(r, (total.get(r) || 0) + 1);
     }
   }
-  let out = 0;
-  for (const e of perRank.values()) if (e.count >= n && e.cols > 1) out++;
-  return out;
+  let n = 0;
+  for (const g of groups) {
+    if (g.kind === '单张' || g.kind === '配' || g.kind === '大牌') {
+      n += g.cards.length;   // a column of loose cards
+      continue;
+    }
+    if (g.kind === '花色') {
+      // inside a suit column, a rank that appears once and has no partner anywhere is loose
+      const perRank = new Map();
+      for (const t of g.cards) {
+        const r = t >= 52 ? t : rankOf(t);
+        perRank.set(r, (perRank.get(r) || 0) + 1);
+      }
+      for (const [r, c] of perRank) if (c === 1 && total.get(r) === 1) n += 1;
+    }
+  }
+  return n;
 }
 
-// How good a layout is: the complete combinations it shows, minus what it breaks up.
+// How good a layout is: the complete combinations it shows, minus the cards that stand alone.
+// (A pair or a triple that is broken up already shows up here: the card that is left on its
+// own cannot be played with anything.)
 function scoreLayout(groups, level) {
   let s = 0;
   for (const g of groups) s += (GROUP_VALUE[g.kind] ?? 0.4) * (g.bonus || 1);
-  s -= 2 * splitCount(groups, level, 2);
-  s -= 3 * splitCount(groups, level, 3);
+  s -= SINGLE_COST * strandedCards(groups, level);
   return s;
 }
 
@@ -402,14 +529,15 @@ function scoreLayout(groups, level) {
 const ARRANGE_PLANS = [
   { id: 'groups', label: '牌型', run: arrangeHand },
   { id: 'chains', label: '连牌', run: arrangeChains },
+  { id: 'few', label: '少单张', run: arrangeFew },
   { id: 'big', label: '大牌', run: arrangeBig },
   { id: 'suit', label: '花色', run: arrangeSuit },
 ];
 
 // The best layouts for this hand: the three that show the most complete combinations.
 // Every way of using the wild card is tried for every plan, and the best one for each plan
-// wins; the score decides, so whether the wild completes a bomb or a straight flush depends
-// on the hand.
+// wins; the score decides, so whether the wild completes a bomb, a straight flush or a run
+// depends on the hand.
 export function arrangeCandidates(cards, level) {
   const uses = wildUses(cards, level);
   const byPlan = new Map();

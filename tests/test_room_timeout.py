@@ -219,6 +219,103 @@ def test_a_guest_cannot_change_the_turn_clock(model):
     assert guest.of("error")
 
 
+# ------------------------------------------------------------------ deal again
+def test_the_table_can_be_dealt_again_at_the_same_level(model):
+    """The host deals the four hands again at the level of the running round."""
+    room, p = make_room(model, timeout=0)
+    ws = FakeWS()
+    room.seats[p].connections.add(ws)
+    g = room.game
+    level = g.level
+    hands = [list(g.hand(i)) for i in range(4)]
+    mv = g.legal_moves()[0]
+    room._apply(p, mv)
+    assert room.trick                     # a card was played
+
+    asyncio.run(room.do_redeal())
+
+    assert room.game.level == level                  # the level card is the same
+    assert [list(room.game.hand(i)) for i in range(4)] != hands   # but the cards are new
+    assert [len(room.game.hand(i)) for i in range(4)] == [27] * 4
+    assert room.trick == {}                           # the trick is cleared
+    assert room.review is None
+    assert room.event["type"] == "deal" and room.event["redeal"] is True
+    assert room.pending_redeal is False
+    # the round that is thrown away does not count
+    room.base_totals = [1, 2]
+    room.base_points = [3, 4]
+    room.totals = [9, 9]
+    room.points = [8, 8]
+    asyncio.run(room.do_redeal())
+    assert room.totals == [1, 2] and room.points == [3, 4]
+
+
+def test_a_pending_deal_again_interrupts_the_turn(model):
+    room, p = make_room(model, timeout=0)
+    ws = FakeWS()
+    room.seats[p].connections.add(ws)
+    room.pending_redeal = True
+    mv, how = asyncio.run(room.human_turn(p))
+    assert mv is None and how is None      # the turn gives up, the table is dealt again
+
+
+def test_only_the_host_may_deal_again(model):
+    room, p = make_room(model, timeout=0)
+    guest = FakeWS()
+    asyncio.run(room.handle(p, guest, {"action": "redeal"}))
+    assert room.pending_redeal is False
+    assert guest.of("error")
+
+    host = FakeWS()
+    room.idents[host] = {"admin": True, "device": "host"}
+    asyncio.run(room.handle(p, host, {"action": "redeal"}))
+    assert room.pending_redeal is True
+
+
+# ------------------------------------------------------------------ open cards (明牌)
+def test_open_cards_only_changes_what_the_viewer_sees(model):
+    """The open-cards mode shows every hand to that one viewer. The game itself must not
+    change: the AI still encodes only the hand of the player to move."""
+    room, p = make_room(model, timeout=0)
+    plain = room.view(p)
+    full = room.view(p, True)
+
+    assert plain["revealed"] is False
+    assert full["revealed"] is True
+    assert set(full["hands"]) == {"0", "1", "2", "3"} - {str(p)}   # every other hand
+    assert set(plain["hands"]) <= set(full["hands"])
+    # nothing else about the table changes
+    for k in plain:
+        if k in ("hands", "revealed"):
+            continue
+        assert plain[k] == full[k], k
+
+
+def test_open_cards_is_per_viewer(model):
+    """One viewer turning it on does not turn it on for the others."""
+    room, p = make_room(model, timeout=0)
+    watcher = FakeWS()
+    other = FakeWS()
+    room.seats[p].connections.add(watcher)
+    room.seats[(p + 1) % 4].connections.add(other)
+
+    asyncio.run(room.handle(p, watcher, {"action": "reveal", "on": True}))
+    assert watcher in room.reveal
+    assert other not in room.reveal
+
+    asyncio.run(room.broadcast())
+    seen_watcher = [m for m in watcher.sent if m.get("type") == "state"]
+    seen_other = [m for m in other.sent if m.get("type") == "state"]
+    assert seen_watcher and seen_other
+    assert seen_watcher[-1]["revealed"] is True
+    assert len(seen_watcher[-1]["hands"]) == 3          # every other hand
+    assert seen_other[-1]["revealed"] is False
+    assert len(seen_other[-1]["hands"]) == 0           # nothing of the others
+
+    asyncio.run(room.handle(p, watcher, {"action": "reveal", "on": False}))
+    assert watcher not in room.reveal
+
+
 # ------------------------------------------------------------------ hints are advice only
 def test_hints_work_in_a_real_game(model):
     room, p = make_room(model, timeout=0)

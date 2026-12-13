@@ -515,6 +515,7 @@ async fn ws_session(ctx: Arc<Ctx>, socket: WebSocket, q: std::collections::HashM
     {
         let mut g = lock(&r);
         g.conns.remove(&cid);
+        g.reveal.remove(&cid);
         if seat >= 0 {
             g.seats[seat as usize].conns.remove(&cid);
         } else {

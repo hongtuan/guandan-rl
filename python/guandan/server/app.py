@@ -459,6 +459,7 @@ async def ws_endpoint(ws: WebSocket):
         pass
     finally:
         r.idents.pop(ws, None)
+        r.reveal.discard(ws)
         if seat >= 0:
             r.seats[seat].connections.discard(ws)
         else:

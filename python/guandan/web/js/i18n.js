@@ -41,8 +41,8 @@ const CORE = {
   '顺子': 'Straight', '三连对': 'Tube', '钢板': 'Plate', '炸弹': 'Bomb', '同花顺': 'Straight flush',
   '天王炸': 'Joker bomb', '还贡': 'Return tribute', '配': 'Wild',
   // the ways to arrange a hand (cards.js)
-  '牌型': 'By kind', '连牌': 'Chains', '大牌': 'Big cards', '花色': 'By suit',
-  '·炸': '·bomb', '·顺': '·flush',
+  '牌型': 'By kind', '连牌': 'Chains', '少单张': 'Few singles', '大牌': 'Big cards', '花色': 'By suit',
+  '·炸弹': '·bomb', '·同花顺': '·flush', '·顺子': '·run',
   '小王': 'Small joker', '大王': 'Big joker',
   // scoring options (scoring.py / android room.rs)
   '标准倍数': 'Standard multiplier',

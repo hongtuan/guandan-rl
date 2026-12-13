@@ -169,6 +169,15 @@ impl Game {
         self.banker = banker;
     }
 
+    /// Deal the four hands again at the same level: the same banker, the same tribute of this
+    /// round and the same round number, but a new deal.
+    pub fn redeal(&mut self) {
+        let no = self.round_no;
+        self.start_round();
+        self.round_no = no;
+        self.last_result = None;
+    }
+
     pub fn start_round(&mut self) {
         self.round_no += 1;
         self.level = if self.banker < 0 { self.team_level[0] } else { self.team_level[self.banker as usize] };

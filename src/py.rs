@@ -514,6 +514,10 @@ impl PyGame {
             self.g.start_round();
         }
     }
+    /// Deal the four hands again at the same level (the same banker and the same tribute).
+    fn redeal(&mut self) {
+        self.g.redeal();
+    }
     fn rule_choice(&self) -> usize {
         let mv = self.g.legal_moves();
         crate::bot::rule_choose(&self.g, &mv)

@@ -114,6 +114,14 @@ pub struct Room {
     pub hint_model: Option<String>,
     pub seats: Vec<Seat>,
     pub spectators: HashSet<ConnId>,
+    // the connections that asked to see every hand (open cards); the AI never sees more than
+    // its own, this only changes what a human is shown
+    pub reveal: HashSet<ConnId>,
+    // the host asked for a new deal at the same level
+    pub pending_redeal: bool,
+    // the score before the running round (a re-deal throws the round away)
+    base_totals: [i64; 2],
+    base_points: [i64; 2],
     pub conns: HashMap<ConnId, Conn>,
     rng: StdRng,
     points: [i64; 2],
@@ -175,6 +183,10 @@ impl Room {
             hint_model: o.hint_model,
             seats,
             spectators: HashSet::new(),
+            reveal: HashSet::new(),
+            pending_redeal: false,
+            base_totals: [0, 0],
+            base_points: [0, 0],
             conns: HashMap::new(),
             rng,
             points: [0, 0],
@@ -251,6 +263,21 @@ impl Room {
 
     pub fn can_run(&self) -> bool {
         self.manual_pause.is_none() && self.someone_here()
+    }
+
+    /// Deal the four hands again at the level of the running round (the same banker, the same
+    /// tribute, the same round number) and put the table back to the start.
+    pub fn do_redeal(&mut self) {
+        self.pending_redeal = false;
+        self.game.redeal();
+        self.totals = self.base_totals;   // the round that is thrown away does not count
+        self.points = self.base_points;
+        self.trick.clear();
+        self.review = None;
+        self.deadline = None;
+        self.turn_started = None;
+        self.new_event(json!({"type": "deal", "redeal": true}));
+        self.broadcast();
     }
 
     pub fn set_pause(&mut self, on: bool, by: &str) {
@@ -365,7 +392,10 @@ impl Room {
         json!({"kind": m.kind as u8, "key": m.key, "cards": m.cards, "desc": desc})
     }
 
-    pub fn view(&self, v: i32) -> Value {
+    /// The state one viewer gets. `all_hands` is that viewer's open-cards mode: it shows every
+    /// hand on the table. It says nothing about the AI, which still only ever sees its own
+    /// cards (the engine encodes the hand of the player to move).
+    pub fn view(&self, v: i32, all_hands: bool) -> Value {
         let g = &self.game;
         let counts: Vec<u32> = (0..4).map(|p| hand_count(&g.hands[p])).collect();
         let finished = g.finished.clone();
@@ -422,6 +452,7 @@ impl Room {
             "warn_at": TIMEOUT_WARN_AT,
             "event": self.event,
             "hands": {},
+            "revealed": all_hands,
             "hint_available": self.hint_model.is_some(),
             "bombs": g.bombs,
             "multiplier": sc.as_ref().map(|s| s.multiplier(&g.bombs)).unwrap_or(1),
@@ -439,7 +470,7 @@ impl Room {
         }
         st["played"] = json!((0..4).map(|p| hand_to_vec(&g.played[p])).collect::<Vec<_>>());
         let mut visible: Vec<usize> = vec![];
-        if (v < 0 && !self.has_humans()) || self.mode == "teach" {
+        if all_hands || (v < 0 && !self.has_humans()) || self.mode == "teach" {
             visible = vec![0, 1, 2, 3];
         } else if v >= 0 && g.finished.contains(&(v as u8)) {
             visible = vec![((v + 2) % 4) as usize];
@@ -512,16 +543,28 @@ impl Room {
             if s.conns.is_empty() {
                 continue;
             }
-            let m = self.view(s.index as i32).to_string();
+            let mut plain: Option<String> = None;
+            let mut full: Option<String> = None;
             for c in &s.conns {
+                let m = if self.reveal.contains(c) {
+                    full.get_or_insert_with(|| self.view(s.index as i32, true).to_string())
+                } else {
+                    plain.get_or_insert_with(|| self.view(s.index as i32, false).to_string())
+                };
                 if let Some(conn) = self.conns.get(c) {
                     let _ = conn.tx.send(m.clone());
                 }
             }
         }
         if !self.spectators.is_empty() {
-            let m = self.view(-1).to_string();
+            let mut plain: Option<String> = None;
+            let mut full: Option<String> = None;
             for c in &self.spectators {
+                let m = if self.reveal.contains(c) {
+                    full.get_or_insert_with(|| self.view(-1, true).to_string())
+                } else {
+                    plain.get_or_insert_with(|| self.view(-1, false).to_string())
+                };
                 if let Some(conn) = self.conns.get(c) {
                     let _ = conn.tx.send(m.clone());
                 }
@@ -763,6 +806,9 @@ async fn wait_continue(room: &RoomRef) {
     };
     let mut t_end = now() + wait;
     loop {
+        if lock(room).pending_redeal {
+            return;
+        }
         let run = {
             let r = lock(room);
             if r.closed {
@@ -866,6 +912,11 @@ async fn human_turn(room: &RoomRef, ctx: &Arc<Ctx>, p: usize, rx: &mut mpsc::Unb
         if r.closed {
             return None;
         }
+        if r.pending_redeal {
+            r.deadline = None;
+            r.turn_started = None;
+            return None;
+        }
         if r.manual_pause.is_some() || !r.can_run() {
             r.deadline = None;
             r.turn_started = None;
@@ -935,6 +986,10 @@ async fn run(room: RoomRef, ctx: Arc<Ctx>, mut inbox: Vec<mpsc::UnboundedReceive
         sleep(1.0).await;
     }
     loop {
+        if lock(&room).pending_redeal {
+            lock(&room).do_redeal();
+            continue;
+        }
         let over = {
             let r = lock(&room);
             if r.closed {
@@ -962,6 +1017,8 @@ async fn run(room: RoomRef, ctx: Arc<Ctx>, mut inbox: Vec<mpsc::UnboundedReceive
                 }
                 r.trick.clear();
                 r.review = None;
+                r.base_totals = r.totals;
+                r.base_points = r.points;
                 r.new_event(json!({"type": "deal"}));
                 r.broadcast();
             }
@@ -1002,6 +1059,9 @@ async fn run(room: RoomRef, ctx: Arc<Ctx>, mut inbox: Vec<mpsc::UnboundedReceive
             if !r.can_run() || r.closed {
                 continue; // everybody left (or paused) while the AI was thinking
             }
+            if r.pending_redeal {
+                continue; // the table was dealt again: the move is dropped
+            }
             r.apply(p as u8, &mv, "normal");
         } else {
             let Some((mv, how)) = human_turn(&room, &ctx, p, &mut inbox[p]).await else {
@@ -1041,6 +1101,34 @@ async fn run(room: RoomRef, ctx: Arc<Ctx>, mut inbox: Vec<mpsc::UnboundedReceive
 pub async fn handle(room: &RoomRef, ctx: &Arc<Ctx>, seat: i32, cid: ConnId, msg: Value) {
     let act = msg["action"].as_str().unwrap_or("").to_string();
     match act.as_str() {
+        "redeal" => {
+            // the host, or the device that opened this table, deals again at the same level
+            let mut r = lock(room);
+            if !r.can_manage_conn(cid) {
+                r.send(cid, &json!({"type": "error", "message": "只有房主或开这张桌的人可以重新发牌"}));
+                return;
+            }
+            r.pending_redeal = true;
+            let msg = json!({"type": "redeal"});
+            for s in &r.seats {
+                for c in &s.conns {
+                    if let Some(conn) = r.conns.get(c) {
+                        let _ = conn.tx.send(msg.to_string());
+                    }
+                }
+            }
+        }
+        "reveal" => {
+            // open cards: this viewer sees every hand. The AI is not affected in any way.
+            let on = msg["on"].as_bool().unwrap_or(false);
+            let mut r = lock(room);
+            if on {
+                r.reveal.insert(cid);
+            } else {
+                r.reveal.remove(&cid);
+            }
+            r.broadcast();
+        }
         "hint" => {
             let g = {
                 let r = lock(room);

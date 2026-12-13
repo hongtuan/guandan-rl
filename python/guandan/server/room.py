@@ -85,6 +85,9 @@ class Room:
             if s.kind == "ai" and not s.name:
                 s.name = f"AI {'南东北西'[s.index]}"
         self.spectators: set = set()
+        # the connections that asked to see every hand (open cards); the AI never sees more
+        # than its own, this only changes what a human is shown
+        self.reveal: set = set()
         self.rng = random.Random(seed)
         self.points = [0, 0]  # quick mode: accumulated points per team
         self.deals = 1
@@ -109,6 +112,9 @@ class Room:
         self.owner = ""  # device id of the browser that opened the table (may manage it like the host)
         self.idents: dict = {}  # websocket -> who it is (see app.ident)
         self.last_active = time.time()
+        self.pending_redeal = False  # the host asked for a new deal at the same level
+        self.base_totals = [0, 0]   # the score before the running round (a re-deal undoes it)
+        self.base_points = [0, 0]
 
     def new_event(self, ev: dict):
         self.event_no += 1
@@ -158,6 +164,20 @@ class Room:
         self.paused = False
         await self.broadcast()
         await asyncio.sleep(0.8)  # let the returning player see the table before play goes on
+
+    async def do_redeal(self):
+        """Deal the four hands again at the level of the running round (the same banker, the
+        same tribute, the same round number) and put the table back to the start."""
+        self.pending_redeal = False
+        self.game.redeal()
+        self.totals = list(self.base_totals)   # the round that is thrown away does not count
+        self.points = list(self.base_points)
+        self.trick = {}
+        self.review = None
+        self.deadline = None
+        self.turn_started = None
+        self.new_event({"type": "deal", "redeal": True})
+        await self.broadcast()
 
     def set_pause(self, on: bool, by: str = ""):
         self.manual_pause = (by or "有人") if on else None
@@ -258,7 +278,10 @@ class Room:
         return {"kind": kind, "key": key, "cards": cards,
                 "desc": self.game.describe(kind, key, cards) if kind != KIND_PASS else "不出"}
 
-    def view(self, v: int):
+    def view(self, v: int, all_hands: bool = False):
+        """The state one viewer gets. `all_hands` is that viewer's open-cards mode: it shows
+        every hand on the table. It says nothing about the AI, which still only ever sees its
+        own cards (the engine encodes the hand of the player to move)."""
         g = self.game
         counts = list(g.hand_counts())
         finished = list(g.finished)
@@ -303,6 +326,7 @@ class Room:
             "warn_at": TIMEOUT_WARN_AT,
             "event": self.event,
             "hands": {},
+            "revealed": bool(all_hands),
             "hint_available": bool(self.hint_model),
         }
         lm = g.last_move()
@@ -312,7 +336,7 @@ class Room:
         # cards played this round by each player (public; used by the card counter)
         st["played"] = [list(g.played(p)) for p in range(4)]
         visible = set()
-        if (v < 0 and not self.human_seats()) or self.mode == "teach":
+        if all_hands or (v < 0 and not self.human_seats()) or self.mode == "teach":
             visible = {0, 1, 2, 3}
         elif v in finished:
             visible = {(v + 2) % 4}
@@ -357,10 +381,22 @@ class Room:
         self.seq += 1
         jobs = []
         for s in self.seats:
+            plain = full = None
             for ws in list(s.connections):
-                jobs.append(self.send(ws, self.view(s.index)))
+                if ws in self.reveal:
+                    if full is None:
+                        full = self.view(s.index, True)
+                    msg = full
+                else:
+                    if plain is None:
+                        plain = self.view(s.index, False)
+                    msg = plain
+                jobs.append(self.send(ws, msg))
         for ws in list(self.spectators):
-            jobs.append(self.send(ws, self.view(-1)))
+            if ws in self.reveal:
+                jobs.append(self.send(ws, self.view(-1, True)))
+            else:
+                jobs.append(self.send(ws, self.view(-1, False)))
         if jobs:
             await asyncio.gather(*jobs)
 
@@ -511,6 +547,8 @@ class Room:
             return
         t_end = time.time() + self.ready_limit()
         while not self.closed:
+            if self.pending_redeal:
+                return
             if not self.can_run():
                 await self.hold()
                 t_end = time.time() + self.ready_limit()
@@ -558,6 +596,9 @@ class Room:
                 await self.broadcast()
                 await asyncio.sleep(1.0)
             while not self.closed:
+                if self.pending_redeal:
+                    await self.do_redeal()
+                    continue
                 if g.phase in (PHASE_ROUND_OVER, PHASE_MATCH_OVER):
                     self.deadline = None
                     await self.wait_continue()
@@ -572,6 +613,8 @@ class Room:
                         g.next_round()
                     self.trick = {}
                     self.review = None
+                    self.base_totals = list(self.totals)
+                    self.base_points = list(self.points)
                     self.new_event({"type": "deal"})
                     await self.broadcast()
                     await asyncio.sleep(1.4)
@@ -593,6 +636,8 @@ class Room:
                     if rest > 0:
                         await asyncio.sleep(rest)
                     if not self.can_run():  # everybody left (or paused) while the AI was thinking
+                        continue
+                    if self.pending_redeal:  # the table was dealt again: the move is dropped
                         continue
                     self._apply(p, mv)
                 else:
@@ -641,6 +686,9 @@ class Room:
                 done, _ = await asyncio.wait({waiter}, timeout=0.3)
                 if done:
                     return waiter.result(), "normal"
+                if self.pending_redeal:  # the table is dealt again
+                    self.deadline = None
+                    return None, None
                 if self.manual_pause:  # paused during the turn
                     self.deadline = None
                     return None, None
@@ -704,6 +752,22 @@ class Room:
                 return
             hs = await asyncio.get_event_loop().run_in_executor(_executor, self.hints)
             await self.send(ws, {"type": "hints", "hints": hs, "seq": self.seq})
+            return
+        if act == "redeal":
+            # the host, or the device that opened this table, deals again at the same level
+            if not self.can_manage(self.idents.get(ws)):
+                await self.send(ws, {"type": "error", "message": "只有房主或开这张桌的人可以重新发牌"})
+                return
+            self.pending_redeal = True
+            await self.notify({"type": "redeal"})
+            return
+        if act == "reveal":
+            # open cards: this viewer sees every hand. The AI is not affected in any way.
+            if msg.get("on"):
+                self.reveal.add(ws)
+            else:
+                self.reveal.discard(ws)
+            await self.broadcast()
             return
         if act == "set_timeout":
             # the host, or the device that opened this table, sets the turn clock

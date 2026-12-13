@@ -39,6 +39,8 @@ export function mountTable(app, roomId, watch) {
   const pauseBtn = h('button', { class: 'btn small icon', title: T('暂停'), 'aria-label': T('暂停牌局'), onclick: () => send({ action: 'pause' }) }, '⏸');
   // the host sets how long a human player may think (0 = no limit)
   const timeoutBtn = h('button', { class: 'btn small icon', title: T('出牌时限'), 'aria-label': T('出牌时限'), onclick: showTimeoutDialog }, '⏱');
+  // the host deals again at the same level
+  const redealBtn = h('button', { class: 'btn small icon', title: T('重新发牌'), 'aria-label': T('重新发牌'), onclick: redealTable }, '↻');
   // full screen hides the phone browser's address bar (more room for the table)
   // the Android app is fullscreen already (its WebView has no fullscreen API)
   const canFull = !/GuandanApp/.test(navigator.userAgent) && !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
@@ -56,7 +58,7 @@ export function mountTable(app, roomId, watch) {
     }).catch(() => {});
   }
   const counterEl = h('div', { class: 'counter', title: T('记牌器：其他三家手里还剩的牌（不含已出的牌和你的手牌）') });
-  const topbar = h('div', { class: 'topbar' }, backBtn, h('div', { class: 'grow' }, lvBox), meta, timeoutBtn, pauseBtn, fullBtn, helpBtn, soundBtn, counterEl);
+  const topbar = h('div', { class: 'topbar' }, backBtn, h('div', { class: 'grow' }, lvBox), meta, timeoutBtn, redealBtn, pauseBtn, fullBtn, helpBtn, soundBtn, counterEl);
   const board = h('div', { class: 'board' });
   const seatEls = DIR.map((d) => h('div', { class: `seat ${d}` }));
   const zoneEls = DIR.map((d) => h('div', { class: `zone ${d}` }));
@@ -135,6 +137,10 @@ export function mountTable(app, roomId, watch) {
       toast(T('{name} 超时，系统代过牌（未使用 AI 决策）', { name: nameOf(m.player) }), 'err');
       return;
     }
+    if (m.type === 'redeal') {
+      toast(T('重新发牌中…'), '');
+      return;
+    }
     if (m.type === 'ai_timeout') {
       toast(T('AI 思考超时，已按快速策略出牌'), 'err');
       return;
@@ -172,7 +178,7 @@ export function mountTable(app, roomId, watch) {
     const isNew = !prev || (s.seq !== prev.seq && (ev.id == null || !prev.event || prev.event.id !== ev.id));
     let flyFrom = null;
     if (isNew && prev && ev.type === 'play' && ev.player === you()) flyFrom = captureHandRects(ev.cards);
-    const newRound = !prev || prev.round_no !== s.round_no || prev.match_no !== s.match_no || (prev.phase >= 2 && s.phase < 2);
+    const newRound = !prev || prev.round_no !== s.round_no || prev.match_no !== s.match_no || (prev.phase >= 2 && s.phase < 2) || (isNew && ev.redeal);
     S.prev = prev;
     S.s = s;
     if (newRound) {
@@ -275,8 +281,9 @@ export function mountTable(app, roomId, watch) {
       ? T('积分 {a} : {b}', { a: s.points[ot], b: s.points[1 - ot] })
       : T('第 {n} 场  胜场 {a} : {b}', { n: s.match_no, a: s.score[ot], b: s.score[1 - ot] }) + (scored ? T('  总分 {a} : {b}', { a: s.totals[ot], b: s.totals[1 - ot] }) : '');
     meta.replaceChildren(h('div', {}, h('b', {}, modeName), T('  第 {n} 局', { n: s.round_no })), h('div', {}, line2 + (s.think === 'deep' ? T('  AI 推演搜索') : '') + '  ' + limitText(s)));
-    // only the host may change the clock
+    // only the host may change the clock or deal again
     timeoutBtn.style.display = (s.status === 'playing' && S.canManage) ? '' : 'none';
+    redealBtn.style.display = (s.status === 'playing' && S.canManage) ? '' : 'none';
     timeoutBtn.title = T('出牌时限：{x}', { x: limitText(s) });
   }
 
@@ -529,8 +536,22 @@ export function mountTable(app, roomId, watch) {
       R.push(h('button', { class: 'btn small' + (S.counter ? ' primary' : ''), title: T('显示其他三家还剩哪些牌'),
         onclick: () => { S.counter = !S.counter; pref.set('counter', S.counter); renderCounter(); renderActions(); } }, T('记牌器')));
     }
-    if (s.mode === 'teach' && you() >= 0) {
-      R.push(h('button', { class: 'btn small' + (S.reveal ? ' primary' : ''), onclick: () => { S.reveal = !S.reveal; renderSeats(); renderActions(); renderHand(); } }, S.reveal ? T('盖牌') : T('明牌')));
+    // 明牌：教学模式里服务端本来就发全牌，这里是本地开关；实战模式由服务端按连接发牌
+    // （只影响这个观看者，AI 始终只看到自己的牌）
+    if (!(s.mode === 'teach' && you() < 0)) {
+      const on = s.mode === 'teach' ? S.reveal : !!s.revealed;
+      R.push(h('button', {
+        class: 'btn small' + (on ? ' primary' : ''),
+        title: T('明牌：显示所有玩家手里的牌，方便观察 AI 的理牌与出牌（AI 仍然看不到别人的牌）'),
+        onclick: () => {
+          if (s.mode === 'teach') {
+            S.reveal = !on;
+            renderSeats(); renderActions(); renderHand();
+          } else {
+            send({ action: 'reveal', on: !on });
+          }
+        },
+      }, on ? T('盖牌') : T('明牌')));
     }
     if (inBar) M.push(h('div', { class: 'play-group' }, ...playKids));
     toolsEl.replaceChildren(h('div', { class: 'g l' }, ...L), h('div', { class: 'g m' }, ...M), h('div', { class: 'g r' }, ...R));
@@ -1028,6 +1049,14 @@ export function mountTable(app, roomId, watch) {
   S.raf = requestAnimationFrame(tick);
 
   // ------------------------------------------------------------ misc
+  function redealTable() {
+    const box = h('div', {}, h('h2', {}, T('重新发牌？')), h('div', { class: 'sub' }, T('按当前级牌重新给四家发牌，这一局的手牌和进度都作废。')));
+    const m = modal(box, { onClose: () => {} });
+    box.appendChild(h('div', { class: 'actions' },
+      h('button', { class: 'btn', onclick: () => m.close() }, T('取消')),
+      h('button', { class: 'btn primary', onclick: () => { m.close(); send({ action: 'redeal' }); } }, T('重新发牌'))));
+  }
+
   function showTimeoutDialog() {
     const s = S.s;
     const box = h('div', {},

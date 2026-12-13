@@ -71,12 +71,14 @@ for (let h = 0; h < 300; h++) {
 }
 
 // The wild card (the ♥ of the level rank) fills a gap: three of a kind plus it is a bomb,
-// four in a row of one suit plus it is a straight flush.
+// four in a row of one suit plus it is a straight flush, four in a row plus it is a straight.
 const wildLevel = 0;
 const wildCard = wildLevel * 4 + 1;
 const CASES = [
   { name: 'three of a kind plus the wild', cards: [28, 29, 30, wildCard, 12, 13, 20, 21, 40, 41], kind: '炸弹' },
   { name: 'four in a row of one suit plus the wild', cards: [4, 8, 12, 16, wildCard, 24, 25, 32, 33], kind: '同花顺' },
+  // ♠3♠4♠5 + ♥6 + the wild: a straight of 3-7, but no straight flush (no ♠6 or ♠7)
+  { name: 'four in a row plus the wild', cards: [4, 8, 12, 17, wildCard, 24, 25, 32, 33], kind: '顺子' },
 ];
 for (const c of CASES) {
   const cands = mod.arrangeCandidates(c.cards, wildLevel);
@@ -84,6 +86,43 @@ for (const c of CASES) {
   if (!hit) {
     problems.push('the wild card does not complete a ' + c.kind + ' (' + c.name + ')');
     console.log('  ' + c.name + ':', JSON.stringify(cands.map((x) => x.groups.map((g) => g.kind))));
+  }
+}
+
+// The runs: the layout that leaves the fewest single cards may break a pair or a bomb for it.
+const RUN_CASES = [
+  {
+    // ♠3 and then three cards each of the ranks 4, 5, 6, 7: the lone ♠3 goes into a run
+    name: 'a run takes the lone cards',
+    cards: [4, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22],
+  },
+  {
+    // a bomb of 3s and the four spades 4-7: the bomb may be broken for the run
+    name: 'a bomb is broken for a run',
+    cards: [4, 5, 6, 7, 8, 12, 16, 20, 24, 25, 32, 33, 40],
+  },
+];
+// a run is a straight or a straight flush (the same cards, a stronger play)
+const isRun = (g) => g.kind === '顺子' || g.kind === '同花顺';
+const loneCards = (groups) => groups.filter((g) => g.kind === '单张').reduce((a, g) => a + g.cards.length, 0);
+for (const c of RUN_CASES) {
+  // the layout that is out for the lone cards ("少单张")
+  const few = mod.arrangeWith('few:keep', c.cards, wildLevel);
+  const classic = mod.arrangeWith('groups:keep', c.cards, wildLevel);
+  if (!few.some(isRun)) {
+    problems.push('no run in ' + c.name);
+    console.log('  ' + c.name + ':', few.map((g) => g.kind).join(','));
+  }
+  // it must not leave more single cards than the classic layout
+  if (loneCards(few) > loneCards(classic)) {
+    problems.push('the run layout leaves more single cards than the classic one (' + c.name + ')');
+    console.log('  ' + c.name + ':', few.map((g) => g.kind).join(','), 'vs', classic.map((g) => g.kind).join(','));
+  }
+  // and the layout with the fewest single cards has to be among the ones on offer
+  const cands = mod.arrangeCandidates(c.cards, wildLevel);
+  const best = Math.min(...cands.map((x) => loneCards(x.groups)));
+  if (best < loneCards(few) && !cands.some((x) => loneCards(x.groups) === best)) {
+    problems.push('no layout with the fewest single cards is on offer (' + c.name + ')');
   }
 }
 console.log(JSON.stringify({ problems: problems.slice(0, 8), n: problems.length, seen }));
