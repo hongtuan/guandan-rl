@@ -1,4 +1,4 @@
-import { cardEl, columns, withIds, sortCards, miniRow, cardName, RANKS, SUITS, rankOf, arrangeCandidates, arrangeWith, arrangedCards, cardCounter, straightFlushes, suitSvg } from './cards.js';
+import { cardEl, columns, withIds, sortCards, miniRow, cardName, RANKS, SUITS, rankOf, arrangeCandidates, arrangeWith, arrangedCards, cardCounter, straightFlushes, suitSvg, PLAY_COLUMNS, playedKinds } from './cards.js';
 import { openSaveDialog, openImportDialog, openReview } from './history.js';
 import { sound } from './sound.js';
 import { api, toast, h, seatStore, modal, wsAuth } from './util.js';
@@ -618,7 +618,7 @@ export function mountTable(app, roomId, watch) {
       }
     }
     if (you() >= 0 && s.played) {
-      R.push(h('button', { class: 'btn small' + (S.counter ? ' primary' : ''), title: T('显示其他三家还剩哪些牌'),
+      R.push(h('button', { class: 'btn small' + (S.counter ? ' primary' : ''), title: T('显示其他三家还剩哪些牌，以及每家领出几次、出过哪些牌型'),
         onclick: () => { S.counter = !S.counter; pref.set('counter', S.counter); renderCounter(); renderActions(); } }, T('记牌器')));
     }
     // 明牌：教学模式里服务端本来就发全牌，这里是本地开关；实战模式由服务端按连接发牌
@@ -894,26 +894,62 @@ export function mountTable(app, roomId, watch) {
 
   // ------------------------------------------------------------ side panel (hints)
   function renderSide() {
-    if (!S.hints || !myTurn()) { side.replaceChildren(); return; }
-    const s = S.s;
-    const box = h('div', { class: 'hints' }, h('h3', {}, h('span', {}, S.s && S.s.think === 'deep' ? T('AI 建议（推演后的期望升级数）') : T('AI 建议（期望升级数）')), h('button', { class: 'btn small', onclick: () => { S.hints = null; renderSide(); } }, T('收起'))));
-    S.hints.forEach((m, i) => {
-      const v = Math.max(-3, Math.min(3, m.q));
-      const w = Math.abs(v) / 3 * 50;
-      const bar = h('i', { style: { width: `${w}%`, left: v >= 0 ? '50%' : `${50 - w}%`, background: v >= 0 ? 'var(--brass)' : 'var(--cinnabar-hi)' } });
-      const mini = h('div', { class: 'mini' });
-      for (const c of sortCards(m.cards, s.level)) mini.appendChild(cardEl(c, { level: s.level, size: 'm' }));
-      box.appendChild(h('div', { class: 'hint-row' + (i === 0 ? ' best' : ''), onclick: () => (m.kind === 0 ? doPass() : selectCards(m.cards)) },
-        h('span', { class: 'd' }, tr(m.desc)), h('span', { class: 'v' }, (m.q >= 0 ? '+' : '') + m.q.toFixed(2)),
-        m.cards.length ? mini : null, h('div', { class: 'bar' }, bar)));
-    });
+    const tbl = (S.counter && you() >= 0) ? playTable() : null;
+    let hints = null;
+    if (S.hints && myTurn()) {
+      const s = S.s;
+      const box = h('div', { class: 'hints' }, h('h3', {}, h('span', {}, S.s && S.s.think === 'deep' ? T('AI 建议（推演后的期望升级数）') : T('AI 建议（期望升级数）')), h('button', { class: 'btn small', onclick: () => { S.hints = null; renderSide(); } }, T('收起'))));
+      S.hints.forEach((m, i) => {
+        const v = Math.max(-3, Math.min(3, m.q));
+        const w = Math.abs(v) / 3 * 50;
+        const bar = h('i', { style: { width: `${w}%`, left: v >= 0 ? '50%' : `${50 - w}%`, background: v >= 0 ? 'var(--brass)' : 'var(--cinnabar-hi)' } });
+        const mini = h('div', { class: 'mini' });
+        for (const c of sortCards(m.cards, s.level)) mini.appendChild(cardEl(c, { level: s.level, size: 'm' }));
+        box.appendChild(h('div', { class: 'hint-row' + (i === 0 ? ' best' : ''), onclick: () => (m.kind === 0 ? doPass() : selectCards(m.cards)) },
+          h('span', { class: 'd' }, tr(m.desc)), h('span', { class: 'v' }, (m.q >= 0 ? '+' : '') + m.q.toFixed(2)),
+          m.cards.length ? mini : null, h('div', { class: 'bar' }, bar)));
+      });
+      const below = handWrap.offsetHeight + toolsEl.offsetHeight + 8;
+      // never taller than the space between the top bar and the hand (short phone screens: a
+      // compact list that scrolls)
+      box.style.maxHeight = `${Math.max(72, Math.min(board.offsetHeight + 40, window.innerHeight - below - topbar.offsetHeight - 4))}px`;
+      box.style.overflow = 'auto';
+      hints = box;
+    }
+    if (!tbl && !hints) { side.replaceChildren(); side.style.bottom = ''; return; }
     const below = handWrap.offsetHeight + toolsEl.offsetHeight + 8;
     side.style.bottom = `${below}px`;
-    // never taller than the space between the top bar and the hand (short phone screens: a
-    // compact list that scrolls)
-    box.style.maxHeight = `${Math.max(72, Math.min(board.offsetHeight + 40, window.innerHeight - below - topbar.offsetHeight - 4))}px`;
-    box.style.overflow = 'auto';
-    side.replaceChildren(box);
+    side.replaceChildren(...(tbl ? [tbl] : []), ...(hints ? [hints] : []));
+    // the table takes its room from the hints, not the other way round
+    if (tbl && hints) {
+      const room = Math.max(72, Math.min(board.offsetHeight + 40, window.innerHeight - below - topbar.offsetHeight - 4));
+      hints.style.maxHeight = `${Math.max(72, room - tbl.offsetHeight)}px`;
+    }
+  }
+
+  // The card counter's table: how many times each player led this round and how many
+  // combinations of each kind they played. The rows are in the order of the seats on the
+  // table (下 / 右 / 上 / 左 from where you sit), so a row is a seat.
+  function playTable() {
+    const s = S.s;
+    if (!s || !s.leads || !s.kind_counts || s.status !== 'playing') return null;
+    const head = h('tr', {},
+      h('th', { class: 'corner', title: T('玩家') }),      // the corner: the player names sit here
+      h('th', { title: T('领出次数：这一局里第一个出牌的人') }, T('领出')),
+      ...PLAY_COLUMNS.map((c) => h('th', {}, T(c.label))));
+    const rows = [];
+    for (let r = 0; r < 4; r++) {
+      const p = (base() + r) % 4;
+      const mine = r === 0 && you() >= 0;
+      const nums = playedKinds(s.kind_counts[p]);
+      rows.push(h('tr', { class: mine ? 'ours' : '' },
+        h('th', { title: nameOf(p) }, nameOf(p)),
+        h('td', { class: 'lead' }, String(s.leads[p] || 0)),
+        ...nums.map((n) => h('td', {}, n ? String(n) : ''))));
+    }
+    return h('div', { class: 'plays' },
+      h('h3', {}, h('span', {}, T('出牌统计'))),
+      h('table', {}, h('thead', {}, head), h('tbody', {}, ...rows)));
   }
 
   function showReview(rv) {
@@ -1271,7 +1307,7 @@ export function mountTable(app, roomId, watch) {
         row(T('排大小'), T('按牌力分三档：大牌、中牌、小牌，档内从大到小（只是看牌，不是出牌）')),
         row(T('排花色'), T('按花色分列：一门花色一列，该花色的同花顺抽出来'))),
       h('div', { class: 'sub', style: { marginTop: '14px', textAlign: 'left' } },
-        T('随打随停：离开牌桌（或手机切到后台几秒）牌桌就暂停，回来从原处接着打；有别的玩家在时，牌桌会等你回来，不会有人替你出牌。也可以点 ⏸ 暂停。操作：点牌或按住拖动选牌（选中的牌变成金色），双击选中一整列，右键清空。回车出牌，空格不出，Esc 取消选择。选几张牌再点“理牌”，把它们放成一列；“理牌”自动把炸弹、同花顺、顺子、三带二等组合各放一列，旁边一排按钮可换理法（多炸弹 / 多同花 / 多牌型 / 少单张 / 排大小 / 排花色，点一下就换一种排法），默认是这手牌最合适的那一种，“恢复”回到按点数排列；“同花顺 ♠♥♣♦”一键选出该花色的同花顺（含逢人配，再点换下一个）；“记牌器”显示其他三家还剩的各点数张数。'),
+        T('随打随停：离开牌桌（或手机切到后台几秒）牌桌就暂停，回来从原处接着打；有别的玩家在时，牌桌会等你回来，不会有人替你出牌。也可以点 ⏸ 暂停。操作：点牌或按住拖动选牌（选中的牌变成金色），双击选中一整列，右键清空。回车出牌，空格不出，Esc 取消选择。选几张牌再点“理牌”，把它们放成一列；“理牌”自动把炸弹、同花顺、顺子、三带二等组合各放一列，旁边一排按钮可换理法（多炸弹 / 多同花 / 多牌型 / 少单张 / 排大小 / 排花色，点一下就换一种排法），默认是这手牌最合适的那一种，“恢复”回到按点数排列；“同花顺 ♠♥♣♦”一键选出该花色的同花顺（含逢人配，再点换下一个）；“记牌器”显示其他三家还剩的各点数张数，并列出每家这一局的领出次数和出过的各牌型。'),
         T('出牌时限：房主可在顶栏 ⏱ 设置（不限时 / 15 / 20 / 30 / 60 秒）。限时快到了时，其他真人会收到提醒；超时后由系统代过牌（不会用 AI 替你出牌）。“提示”随时可用，AI 只给建议，出牌仍要你自己按。')),
       h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => m.close() }, T('知道了'))));
     const m = modal(box, { onClose: () => {} });

@@ -686,6 +686,27 @@ export function arrangedCards(cards, level) {
   return out;
 }
 
+// The combinations the card counter counts, in the order the table shows them. The numbers
+// are the engine's kinds (src/moves.rs): 1 single, 2 pair, 3 triple, 4 full house, 5 straight,
+// 6 tube, 7 plate, 8 bomb, 9 straight flush, 10 joker bomb. The joker bomb counts as a bomb.
+export const PLAY_COLUMNS = [
+  { label: '炸弹', kinds: [8, 10] },
+  { label: '同花顺', kinds: [9] },
+  { label: '三带二', kinds: [4] },
+  { label: '三连对', kinds: [6] },
+  { label: '钢板', kinds: [7] },
+  { label: '顺子', kinds: [5] },
+  { label: '三张', kinds: [3] },
+  { label: '对子', kinds: [2] },
+  { label: '单张', kinds: [1] },
+];
+
+// How many combinations of each kind a player has played, in the order of PLAY_COLUMNS.
+export function playedKinds(counts) {
+  if (!counts) return [];
+  return PLAY_COLUMNS.map((col) => col.kinds.reduce((n, k) => n + (counts[k] || 0), 0));
+}
+
 // Cards of every rank not yet seen by this player (not in their hand and not played this round).
 // Returns [{label, left, total, level}] from 大王 down to 2, the level rank right after the jokers.
 export function cardCounter(hand, played, level) {

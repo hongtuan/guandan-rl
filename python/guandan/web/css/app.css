@@ -414,7 +414,18 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .hand .card.dealing { animation: deal 0.5s cubic-bezier(.2, .8, .3, 1) both; }
 @keyframes deal { from { transform: translate(var(--dx), var(--dy)) rotate(-12deg) scale(0.6); opacity: 0; } }
 
-.side-panel { position: absolute; right: 10px; bottom: 8px; width: min(340px, 92vw); z-index: 8; }
+.side-panel { position: absolute; right: 10px; bottom: 8px; width: min(340px, 92vw); z-index: 8; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+/* the card counter's table: how many times each player led and what they played */
+.plays { background: rgba(8, 30, 24, 0.95); border: 1px solid var(--line-2); border-radius: 12px; padding: 8px 10px 9px; box-shadow: var(--shadow); }
+.plays h3 { margin: 0 0 5px; font-size: 13px; font-family: var(--serif); }
+.plays table { border-collapse: collapse; }
+.plays th, .plays td { padding: 1px 3px; text-align: center; font-weight: 400; white-space: nowrap; }
+.plays thead th { color: var(--text-2); font-size: 10px; font-family: var(--serif); font-weight: 700; }
+.plays tbody th { color: var(--text); text-align: left; padding-right: 7px; font-size: 11.5px; max-width: 5em; overflow: hidden; text-overflow: ellipsis; }
+.plays tbody td { color: var(--text); font-family: var(--num, inherit); font-size: 12px; }
+.plays tbody td.lead { color: var(--brass-hi); }
+.plays tbody tr.ours th { color: var(--brass-hi); }
+
 .hints { background: rgba(8, 30, 24, 0.95); border: 1px solid var(--line-2); border-radius: 12px; padding: 10px; box-shadow: var(--shadow); animation: slideup 0.22s ease-out both; }
 @keyframes slideup { from { transform: translateY(12px); opacity: 0; } }
 .hints h3 { margin: 0 0 8px; font-size: 14px; font-family: var(--serif); display: flex; justify-content: space-between; align-items: center; }

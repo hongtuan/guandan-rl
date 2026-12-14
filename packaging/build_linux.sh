@@ -41,6 +41,7 @@ ONEFILE=0
 WITH_TORCH=0
 RUN_SMOKE=1
 CLEAN=0
+PREBUILT_ENGINE=0
 PYINSTALLER_LOG_LEVEL="WARN"
 
 usage() {
@@ -56,6 +57,8 @@ usage() {
   --onefile          打单文件版（一个可执行文件）而不是目录版
   --with-torch       把 PyTorch 也打进去（能训练，包会大到几个 GB）
   --no-smoke         跳过打包后的自检和冒烟测试
+  --prebuilt-engine  不编 Rust 引擎，直接用 python/guandan/_core.abi3.so 那个已经编好的
+                     （机器上没有 cargo 时用；那个 .so 必须和 src/ 对得上）
   --clean            清掉构建缓存（虚拟环境、cargo 产物）重新来过
   -h, --help         显示这个帮助
 EOF
@@ -72,6 +75,7 @@ while [ $# -gt 0 ]; do
     --onefile)      ONEFILE=1; shift ;;
     --with-torch)   WITH_TORCH=1; shift ;;
     --no-smoke)     RUN_SMOKE=0; shift ;;
+    --prebuilt-engine) PREBUILT_ENGINE=1; shift ;;
     --clean)        CLEAN=1; shift ;;
     -h | --help)    usage; exit 0 ;;
     *)              echo "不认识的选项 / unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -101,12 +105,15 @@ RELEASE="$BUILD/release/$RELEASE_NAME"
 log "预检 / preflight"
 
 # cargo 不在默认 PATH 里（rustup 装的） / cargo is often not on the PATH (rustup)
-if ! command -v cargo >/dev/null 2>&1; then
-  for d in "$HOME/.cargo/bin" /usr/local/cargo/bin /opt/rust/bin; do
-    if [ -x "$d/cargo" ]; then PATH="$d:$PATH"; export PATH; break; fi
-  done
+# 用现成的引擎（--prebuilt-engine）时不需要 cargo / no cargo needed with --prebuilt-engine
+if [ "$PREBUILT_ENGINE" = 0 ]; then
+  if ! command -v cargo >/dev/null 2>&1; then
+    for d in "$HOME/.cargo/bin" /usr/local/cargo/bin /opt/rust/bin; do
+      if [ -x "$d/cargo" ]; then PATH="$d:$PATH"; export PATH; break; fi
+    done
+  fi
+  command -v cargo >/dev/null 2>&1 || die "找不到 cargo，先装 Rust：https://rustup.rs / cargo not found, install Rust first"
 fi
-command -v cargo >/dev/null 2>&1 || die "找不到 cargo，先装 Rust：https://rustup.rs / cargo not found, install Rust first"
 
 # 选一个用来建构建环境的 Python：
 #   auto -> 有 uv 就用 uv 的独立 Python（glibc 基线 2.17，能跑在 CentOS 7 上），
@@ -163,19 +170,39 @@ esac
 ok "构建用的 python / build python: $VENV_PY (Python $PY_VER)"
 
 log "装构建依赖 / installing the build dependencies (maturin, pyinstaller, runtime libs)"
-"${PIP[@]}" maturin "pyinstaller>=6.0" numpy fastapi "uvicorn[standard]" qrcode >/dev/null
+DEPS=("pyinstaller>=6.0" numpy fastapi "uvicorn[standard]" qrcode)
+[ "$PREBUILT_ENGINE" = 0 ] && DEPS+=(maturin)
+"${PIP[@]}" "${DEPS[@]}" >/dev/null
 ok "构建依赖就绪 / build dependencies ready"
 
 # ------------------------------------------------------- Rust 引擎 / the engine
-log "编 Rust 引擎 / building the Rust engine (maturin build --release)"
-rm -f "$WHEELS"/*.whl
-"$VENV_PY" -m maturin build --release --interpreter "$VENV_PY" --out "$WHEELS" 2>&1 | tail -5
-WHEEL="$(ls -1 "$WHEELS"/*.whl 2>/dev/null | head -1)"
-[ -n "$WHEEL" ] || die "maturin 没产出 wheel / maturin produced no wheel"
-ok "引擎编好了 / engine built: $(basename "$WHEEL")"
+if [ "$PREBUILT_ENGINE" = 1 ]; then
+  # 机器上没有 cargo：用 python/guandan/ 里那个已经编好的扩展（必须和 src/ 对得上）
+  # No cargo on this machine: use the extension that is already built (it must match src/)
+  log "用现成的 Rust 引擎 / using the prebuilt Rust engine"
+  SO="$REPO_ROOT/python/guandan/_core.abi3.so"
+  [ -f "$SO" ] || die "没有 $SO，先在有 cargo 的机器上 maturin build 一次 / no prebuilt engine at $SO"
+  SITE="$("$VENV_PY" -c 'import site; print(site.getsitepackages()[0])')"
+  rm -rf "$SITE/guandan"
+  mkdir -p "$SITE/guandan"
+  ( cd "$REPO_ROOT/python/guandan" && find . -name '__pycache__' -prune -o -type f -print0 \
+      | while IFS= read -r -d '' f; do
+          mkdir -p "$SITE/guandan/$(dirname "$f")"
+          cp -a "$f" "$SITE/guandan/$f"
+        done )
+  [ -f "$SITE/guandan/_core.abi3.so" ] || die "引擎没装进构建环境 / the engine did not make it into the build venv"
+  ok "引擎就位 / engine in place: $SO"
+else
+  log "编 Rust 引擎 / building the Rust engine (maturin build --release)"
+  rm -f "$WHEELS"/*.whl
+  "$VENV_PY" -m maturin build --release --interpreter "$VENV_PY" --out "$WHEELS" 2>&1 | tail -5
+  WHEEL="$(ls -1 "$WHEELS"/*.whl 2>/dev/null | head -1)"
+  [ -n "$WHEEL" ] || die "maturin 没产出 wheel / maturin produced no wheel"
+  ok "引擎编好了 / engine built: $(basename "$WHEEL")"
 
-log "把引擎装进构建环境 / installing the engine into the build venv"
-"${PIP[@]}" --no-deps "$WHEEL" >/dev/null
+  log "把引擎装进构建环境 / installing the engine into the build venv"
+  "${PIP[@]}" --no-deps "$WHEEL" >/dev/null
+fi
 
 if [ "$WITH_TORCH" = 1 ]; then
   log "装 PyTorch（包会大到几个 GB） / installing PyTorch (the package will be huge)"

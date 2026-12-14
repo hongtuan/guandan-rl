@@ -37,7 +37,10 @@ def running_guandan(port):
 
 
 def port_free(port):
+    # SO_REUSEADDR like the server itself uses: without it a port that still has a socket in
+    # TIME_WAIT (right after a restart) looks busy, and the app would move to another port
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         s.bind(("0.0.0.0", port))
         return True

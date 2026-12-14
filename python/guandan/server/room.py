@@ -15,6 +15,8 @@ from . import history
 
 PHASE_RETURN, PHASE_PLAY, PHASE_ROUND_OVER, PHASE_MATCH_OVER = 0, 1, 2, 3
 KIND_PASS, KIND_TRIBUTE = 0, 11
+# how many kinds of combination the engine knows (see src/moves.rs)
+NUM_KINDS = 12
 BOMB_KINDS = (8, 9, 10)
 
 _executor = ThreadPoolExecutor(max_workers=2)      # hints and reviews
@@ -101,6 +103,9 @@ class Room:
         self.event_no = 0
         self.event: dict = {"type": "deal", "id": 0}
         self.trick: dict[int, dict] = {}
+        # what each player has led and played this round (the card counter shows it)
+        self.leads = [0, 0, 0, 0]
+        self.kind_counts = [[0] * NUM_KINDS for _ in range(4)]
         self.deadline: float | None = None
         self.turn_started: float | None = None  # when the running human turn began
         self.inbox = [asyncio.Queue() for _ in range(4)]
@@ -200,6 +205,7 @@ class Room:
         self.totals = list(self.base_totals)   # the round that is thrown away does not count
         self.points = list(self.base_points)
         self.trick = {}
+        self.reset_play_counts()
         self.review = None
         self.deadline = None
         self.turn_started = None
@@ -209,6 +215,12 @@ class Room:
         self.ended_start = None  # the round that was thrown away is not replayable any more
         self.new_event({"type": "deal", "redeal": True})
         await self.broadcast()
+
+    def reset_play_counts(self):
+        """The card counter describes one round: the leads and the combinations played this
+        round start from zero whenever a new round begins."""
+        self.leads = [0, 0, 0, 0]
+        self.kind_counts = [[0] * NUM_KINDS for _ in range(4)]
 
     def snapshot_round(self):
         """Remember the state of the running round, so that it can be played again later."""
@@ -252,6 +264,7 @@ class Room:
         self.points = list(base[1])
         self.score = list(base[2])
         self.trick = {}
+        self.reset_play_counts()
         self.review = None
         self.deadline = None
         self.turn_started = None
@@ -505,6 +518,10 @@ class Room:
             st["hand"] = list(g.hand(v))
         # cards played this round by each player (public; used by the card counter)
         st["played"] = [list(g.played(p)) for p in range(4)]
+        # how many times each player led this round, and how many combinations of each kind
+        # they played (the card counter shows both)
+        st["leads"] = list(self.leads)
+        st["kind_counts"] = [list(self.kind_counts[p]) for p in range(4)]
         visible = set()
         if all_hands or (v < 0 and not self.human_seats()) or self.mode == "teach":
             visible = {0, 1, 2, 3}
@@ -585,6 +602,13 @@ class Room:
                 self.trick = {}
             return
         info = self.move_info(kind, key, cards)
+        # the first play of a trick is the lead: the player who makes it leads the next one.
+        # That is how a player comes by the lead — the random one at the start of a round,
+        # the one the tribute gives, the one won in a trick and the one after a 接风.
+        if kind != KIND_PASS and not self.trick:
+            self.leads[p] += 1
+        if kind != KIND_PASS and kind < NUM_KINDS:
+            self.kind_counts[p][kind] += 1
         self.trick[p] = dict(info, pass_=kind == KIND_PASS)
         self.new_event(dict(info, type="pass" if kind == KIND_PASS else "play", player=p, how=how,
                             bomb=kind in BOMB_KINDS, finished=p in g.finished and kind != KIND_PASS))
@@ -828,6 +852,7 @@ class Room:
                         g.next_round()
                     self.replay_rec = None    # the next round is an ordinary one
                     self.trick = {}
+                    self.reset_play_counts()
                     self.review = None
                     self.base_totals = list(self.totals)
                     self.base_points = list(self.points)

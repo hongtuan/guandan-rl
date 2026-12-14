@@ -8,7 +8,7 @@
 
 ### Linux 免安装版（只打牌，服务器部署）
 
-自建包：`packaging/build_linux.sh`，产物 `guandan-linux-<arch>-v<版本>.tar.gz`。解压即用，**目标服务器不需要 Python、不需要 pip**（包里自带解释器、Rust 引擎和全部依赖）。`./bin/start.sh` 启动、`./bin/stop.sh` 停止，包内自带 `etc/guandan.service` 可装成 systemd 服务。不能训练。
+自建包：`packaging/build_linux.sh`，产物 `guandan-linux-<arch>-v<版本>.tar.gz`（机器上没有 cargo 时加 `--prebuilt-engine`：不编 Rust 引擎，用 `python/guandan/_core.abi3.so` 那个已经编好的）。解压即用，**目标服务器不需要 Python、不需要 pip**（包里自带解释器、Rust 引擎和全部依赖）。`./bin/start.sh` 启动、`./bin/stop.sh` 停止，包内自带 `etc/guandan.service` 可装成 systemd 服务。不能训练。
 
 ### 安卓手机（只打牌）
 
@@ -34,8 +34,10 @@ Linux / macOS：下载对应平台的 `.whl`，`pip install torch guandan_rl-*.w
 
   默认选中的是这手牌最合适的那一种；按钮位置固定，点过几次就记住了。
 - **红心配（逢人配）的用法按排法走**：多炸弹优先拿配凑炸弹，多同花优先拿配凑同花顺，排花色把配留在红桃那一列。以前配在每种排法里都去凑炸弹（炸弹和同花顺同分，炸弹排在前面），于是「多同花」和「多炸弹」排出来一模一样。现在两者的雷同率从 90.9% 降到 35.6%（剩下的都是配凑不成任何东西的手牌）。
+- **记牌器多了一张表**：手牌上方那排“每个点数还剩几张”旁边，现在还写着**每家这一局的领出次数**（“领出”就是第一个出牌 —— 开局随机给的出牌权、进贡或抗贡定下的出牌权、赢下一墩拿到的出牌权、接风后接到的出牌权）和**每家出过的各牌型个数**（炸弹、同花顺、三带二、三连对、钢板、顺子、三张、对子、单张，没出过的留空）。这两项由服务端统计，每局清零。
 - **明牌按钮收进隐藏入口**：牌桌上的「明牌 / 盖牌」按钮不再显示，功能保留 —— 电脑上按 `Alt + R`，手机上**双指长按牌桌桌面 0.8 秒**（手机上没有键盘，用组合手势代替；切换时手机会轻震一下）。这个入口没有写在帮助里，用到时会有提示。
 - **每局结束可以复盘**：结算弹窗里多一个「复盘」按钮，点一下立刻回看刚打完的这一局 —— 开局四家的手牌、逐手出牌、最后名次。桌面上的「复盘重玩」（⟲）是另一回事：那是把同一手牌再打一遍。
+- **刚重启不会再乱跳端口**：以前停掉服务马上再起，端口还挂在 TIME_WAIT 上，程序会以为 8000 被占着，自己跑到 8001 去（nginx 指着 8000，站点就断了）。现在端口的判断和服务器本身一样，刚停就起也还在 8000。
 - AI 和模型与 v1.16.1 相同。
 
 **English.** The hand can now be arranged in six ways: by kind of combination (the old layout), with as few single cards left as possible, by rank with the bombs on top, by straight flush, by size (big / middle / small) and by suit. The wild card is now spent the way each layout is named after — a bomb for “more bombs”, a straight flush for “more flushes” — so those two no longer give the same layout whenever the hand holds the wild card. The “show hands” button is gone from the table; the feature moved to a hidden entry (Alt+R on a computer, a two-finger hold on the felt for 0.8 s on a phone). After a round the result dialog offers a review of the round that just ended, next to the existing “play it again”.
