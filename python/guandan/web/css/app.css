@@ -461,6 +461,8 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .modal.wide { width: min(760px, 100%); }
 .modal .note { width: 100%; min-height: 88px; resize: vertical; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line-2); background: rgba(0, 0, 0, 0.28); color: var(--text); font: inherit; font-size: 14px; line-height: 1.5; }
 .modal .note:focus { outline: 1px solid var(--brass); }
+/* the 点评 button under the textarea in the result dialog */
+.modal .field .actions { margin-top: 2px; justify-content: flex-start; }
 .home-history { max-width: 620px; margin: 18px auto 0; text-align: left; }
 .home-history .panel { margin: 0; }
 .hist-row { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center; padding: 9px 12px; border-radius: 10px; background: rgba(0, 0, 0, 0.2); border: 1px solid transparent; }
@@ -495,22 +497,32 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .rv-seat .badge { position: static; transform: none; font-size: 11px; padding: 0 5px; border-radius: 4px; }
 /* the cards a player still holds: next to his picture */
 .rv-hand { display: flex; align-items: flex-start; }
+/* the cards stand in one row, evenly spaced: every card lies over the next one a little
+   (the margin sits on the card before the gap, so that the spacing is the same everywhere) */
 .rv-hand .card { margin-right: calc(var(--mcw) * -0.45); }
 .rv-hand .card:last-child { margin-right: 0; }
+/* the first card of a new kind of combination stands a little further away from the cards
+   before it, so that the kinds can be told apart */
+.rv-hand .card.gap { margin-left: 3px; }
 /* the cards of the east and west players stand on their side, stacked tight so that they
    take little room up and down */
-.rv-seat.left .rv-hand, .rv-seat.right .rv-hand { align-items: center; }
+.rv-seat.left .rv-hand, .rv-seat.right .rv-hand { align-items: flex-start; }
 .rv-seat.left .rv-hand .card, .rv-seat.right .rv-hand .card { margin-right: 0; }
+/* the cards stand in a column: the extra room between two kinds goes up and down, never
+   sideways, so that the column stays straight */
+.rv-seat.left .rv-hand .card.gap, .rv-seat.right .rv-hand .card.gap { margin-left: 0; }
 /* west: the cards are turned 90 degrees, so their numbers are at the top: they are stacked
    downwards and every card shows its top */
 .rv-seat.left .rv-hand { flex-direction: column; }
 .rv-seat.left .rv-hand .card { margin-bottom: calc(var(--mcw) * -0.78); }
 .rv-seat.left .rv-hand .card:last-child { margin-bottom: 0; }
+.rv-seat.left .rv-hand .card.gap { margin-top: 3px; }
 /* east: the cards are turned 270 degrees, so their numbers are at the bottom: they are
    stacked upwards, otherwise the numbers would be hidden under the next card */
 .rv-seat.right .rv-hand { flex-direction: column-reverse; }
 .rv-seat.right .rv-hand .card { margin-top: calc(var(--mcw) * -0.78); }
 .rv-seat.right .rv-hand .card:last-child { margin-top: 0; }
+.rv-seat.right .rv-hand .card.gap { margin-top: calc(var(--mcw) * -0.78 + 3px); }
 .rv-seat.left .rv-hand .card { transform: rotate(90deg); }
 .rv-seat.right .rv-hand .card { transform: rotate(270deg); }
 .rv-zone { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 3px; z-index: 2; pointer-events: none; }

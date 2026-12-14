@@ -1,0 +1,227 @@
+"""The 复盘 window: the cards a player still holds must be the ones the count says.
+
+掼蛋 is played with two decks, so the same card (the same rank and suit) can be in a hand
+twice. The replay used to look at the cards as a set ("is this card still there?"), so a
+card that had been played stayed on the table as long as its twin was still held — the
+hand showed one card too many.
+"""
+import json
+import os
+import shutil
+import subprocess
+
+import pytest
+
+JS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                      "python", "guandan", "web", "js")
+
+node = shutil.which("node") or shutil.which("nodejs")
+pytestmark = pytest.mark.skipif(not node, reason="node is not installed")
+
+# a DOM stub with enough for the review window (util.js's h() and modal())
+STUB = """
+class N {
+  constructor(tag) { this.tagName = String(tag).toUpperCase(); this.children = []; this.attrs = {};
+                      this.className = ''; this.text = ''; this.style = {}; this.dataset = {};
+                      this.classList = {
+                        add: (c) => { if (!this.className.split(' ').includes(c)) this.className = (this.className + ' ' + c).trim(); },
+                        remove: (c) => { this.className = this.className.split(' ').filter((x) => x !== c).join(' '); },
+                      };
+                      this.listeners = {}; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  getAttribute(k) { return this.attrs[k]; }
+  appendChild(c) { this.children.push(c); return c; }
+  append(...nodes) { for (const n of nodes) if (n) this.children.push(n); }
+  replaceChildren(...nodes) { this.children = nodes.filter(Boolean); }
+  querySelector(sel) {
+    const want = String(sel).replace(/^[.]/, '');
+    let found = null;
+    const walk = (n) => {
+      if (found) return;
+      if (String(n.className || '').split(' ').includes(want)) { found = n; return; }
+      for (const c of n.children || []) walk(c);
+    };
+    for (const c of this.children || []) walk(c);
+    return found;
+  }
+  addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); }
+  remove() {}
+  set innerHTML(v) { this.html = v; }
+  get textContent() { return this.text; }
+  set textContent(v) { this.text = String(v); }
+  focus() {}
+  setSelectionRange() {}
+}
+globalThis.Element = class Element { };
+globalThis.Node = N;
+globalThis.document = {
+  createElement: (t) => new N(t),
+  createTextNode: (t) => { const n = new N('#text'); n.text = String(t); return n; },
+  getElementById: () => ({ children: [], appendChild() {}, firstChild: { remove() {} } }),
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  body: new N('body'),
+};
+globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+globalThis.window = { matchMedia: () => ({ matches: false, addEventListener: () => {} }) };
+"""
+
+# the review window of a record whose seat 2 holds two copies of the 2 of diamonds (id 3)
+# and plays one of them
+CHECK = """
+const { openReview } = await import(process.argv[2]);
+const cardsMod = await import(process.argv[3]);
+
+const hands = {
+  '0': [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32, 33, 34],
+  '1': [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32, 33, 34],
+  '2': [3, 3, 12, 13, 14, 15, 8, 9, 10, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32, 33, 34, 36, 52, 53],
+  '3': [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32, 33, 34],
+};
+const rec = {
+  format: 'guandan-round-record', version: 1, level: 0, level_name: '2', match_no: 1, round_no: 1,
+  created_at: '2026-12-14T17:51:31',
+  seats: [{ seat: 0, name: '玩家' }, { seat: 1, name: 'AI 东' }, { seat: 2, name: 'AI 北' }, { seat: 3, name: 'AI 西' }],
+  hands,
+  moves: [
+    { seat: 2, kind: 1, cards: [3], desc: '单张 2', pass: false, trick: 0 },
+    { seat: 0, kind: 0, cards: [], desc: '不出', pass: true, trick: 0 },
+  ],
+};
+
+openReview(rec);
+
+// jump to the step after the play (the slider drives the replay)
+function sliderOf() {
+  let found = null;
+  const walk = (n) => {
+    if (found) return;
+    if (n.attrs && n.attrs.type === 'range') { found = n; return; }
+    for (const c of n.children || []) walk(c);
+  };
+  walk(globalThis.document.body);
+  return found;
+}
+const slider = sliderOf();
+slider.value = 1;
+slider.oninput();
+
+// walk the DOM: the seat with dataset.p and its cards
+function seat(p) {
+  let found = null;
+  const walk = (el) => {
+    if (el.dataset && el.dataset.p !== undefined && String(el.dataset.p) === String(p)) found = el;
+    for (const c of el.children || []) walk(c);
+  };
+  walk(globalThis.document.body);
+  return found;
+}
+function cardsOf(el) {
+  const out = [];
+  const walk = (n) => {
+    if (n.classList && n.className && String(n.className).includes('card') && n.dataset && n.dataset.t !== undefined) {
+      out.push(n);
+    }
+    for (const c of n.children || []) walk(c);
+  };
+  walk(el);
+  return out;
+}
+function countOf(el) {
+  let out = '';
+  const walk = (n) => {
+    if (n.className === 'count') out = n.text;
+    for (const c of n.children || []) walk(c);
+  };
+  walk(el);
+  return out;
+}
+
+const s2 = seat(2);
+const cards = cardsOf(s2);
+const visible = cards.filter((c) => c.style.display !== 'none');
+
+// the cards in the order they are shown, and which of them start a new kind
+const shown = [];
+{
+  const walk = (n) => {
+    if (String(n.className || '').includes('card') && n.dataset && n.dataset.t !== undefined) {
+      shown.push({ t: +n.dataset.t, gap: String(n.className || '').split(' ').includes('gap') });
+      return;
+    }
+    for (const c of n.children || []) walk(c);
+  };
+  walk(s2);
+}
+// what the arrangement says: the same order, and the same cards start a new kind
+const left = rec.hands['2'].slice();
+left.splice(left.indexOf(3), 1);          // seat 2 played one 3 of diamonds
+const groups = cardsMod.arrangeHand(left, rec.level).filter((g) => g.cards && g.cards.length);
+const expect = [];
+groups.forEach((g, gi) => {
+  const before = groups[gi - 1];
+  g.cards.forEach((t, i) => {
+    expect.push({ t, gap: i === 0 && !!before && before.kind !== g.kind });
+  });
+});
+console.log(JSON.stringify({
+  drawn: cards.length, visible: visible.length, count: countOf(s2),
+  types: visible.map((c) => c.dataset.t),
+  shown, expect,
+}));
+"""
+
+RECORD = """
+  '2': [3, 3, 12, 13, 14, 15, 8, 9, 10, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32, 33, 34, 36, 52, 53],
+"""
+
+
+def run(tmp_path):
+    util = tmp_path / "util.mjs"
+    src = open(os.path.join(JS_DIR, "util.js"), encoding="utf-8").read()
+    util.write_text(src.replace("import { T, tr } from './i18n.js';",
+                                "const T = (s) => s; const tr = (s) => s;"))
+    cards = tmp_path / "cards.mjs"
+    csrc = open(os.path.join(JS_DIR, "cards.js"), encoding="utf-8").read()
+    cards.write_text(csrc.replace("import { T, isEn } from './i18n.js';",
+                                  "const T = (s) => s; const isEn = false;"))
+    history = tmp_path / "history.mjs"
+    hsrc = open(os.path.join(JS_DIR, "history.js"), encoding="utf-8").read()
+    history.write_text(hsrc.replace("import { T, tr } from './i18n.js';",
+                                    "const T = (s) => s; const tr = (s) => s;")
+                            .replace("import { cardEl, sortCards, arrangeHand } from './cards.js';",
+                                     "import { cardEl, sortCards, arrangeHand } from './cards.mjs';")
+                            .replace("import { api, toast, h, modal } from './util.js';",
+                                     "import { api, toast, h, modal } from './util.mjs';"))
+    script = tmp_path / "check.mjs"
+    script.write_text(STUB + CHECK)
+    res = subprocess.run([node, str(script), str(history), str(cards)],
+                         capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, res.stdout + res.stderr
+    return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+def test_the_cards_are_shown_by_the_kind_of_combination(tmp_path):
+    """The cards of a player stand in the order of the kinds: a bomb together, then a
+    full house, and the first card of a new kind a little further away."""
+    got = run(tmp_path)
+    shown = got["shown"]
+    expect = got["expect"]
+    assert shown, got
+    # the cards are in the order of the arrangement
+    assert [c["t"] for c in shown] == [c["t"] for c in expect], shown
+    # and the same cards start a new kind of combination
+    assert [c["gap"] for c in shown] == [c["gap"] for c in expect], shown
+    # the four 5s are a bomb and stand together
+    types = [c["t"] for c in shown]
+    assert 12 in types and 13 in types and 14 in types and 15 in types, types
+    i = types.index(12)
+    assert types[i:i + 4] == [12, 13, 14, 15], types
+
+
+def test_the_hand_shows_as_many_cards_as_the_count_says(tmp_path):
+    """One copy of the 2 of diamonds was played: only one copy may stay on the table."""
+    got = run(tmp_path)
+    assert got["count"] == "26", got          # 27 cards, one played
+    assert got["visible"] == 26, got          # and 26 cards are drawn
+    assert got["drawn"] == 26, got            # only the cards that are left are drawn

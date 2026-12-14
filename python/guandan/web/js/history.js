@@ -2,7 +2,7 @@
 // 也可以把录像放回牌桌重放一遍。
 import { api, toast, h, modal } from './util.js';
 import { T, tr } from './i18n.js';
-import { cardEl, sortCards } from './cards.js';
+import { cardEl, sortCards, arrangeHand } from './cards.js';
 
 const PLACES = ['头游', '二游', '三游', '末游'];
 // the seat a player sits at: the table is seen from the south
@@ -238,6 +238,29 @@ function reviewSteps(rec, moves) {
   return steps;
 }
 
+// The cards a player holds, arranged the way the owner would arrange them: the classic
+// layout of cards.js (a bomb, a straight flush, a tube, a plate, a straight, a full house,
+// a triple, a pair and the single cards, in that order).
+//
+// The cards lie in one row (or one column), the way they always did — the spacing between
+// them is the same everywhere. Only the first card of a new kind stands a little further
+// away from the cards before it, so that the kinds can be told apart.
+function arrangedCards(cards, level) {
+  if (!cards || !cards.length) return [];
+  const groups = arrangeHand(cards, level).filter((g) => g.cards && g.cards.length);
+  const out = [];
+  groups.forEach((g, gi) => {
+    const before = groups[gi - 1];
+    g.cards.forEach((t, i) => {
+      const el = cardEl(t, { level, size: 'm' });
+      // the first card of a new kind stands a little further away from the cards before it
+      if (i === 0 && before && before.kind !== g.kind) el.classList.add('gap');
+      out.push(el);
+    });
+  });
+  return out;
+}
+
 // The four seats and the four places where the cards are played, seen from the south.
 function reviewBoard(rec, steps, moves) {
   const level = rec.level || 0;
@@ -245,7 +268,6 @@ function reviewBoard(rec, steps, moves) {
   const seats = {};
   const zones = {};
   const parts = {};   // the pieces of every seat, so they can be changed in place
-  const handCards = {};  // the cards every player holds at the start (the played ones are hidden)
   const shown = {};   // what every place of the table shows at the moment
   const center = h('div', { class: 'rv-center' });
   for (let r = 0; r < 4; r++) {
@@ -259,16 +281,10 @@ function reviewBoard(rec, steps, moves) {
     const count = h('span', { class: 'count' });
     const badge = h('span', { class: 'badge' });
     badge.style.display = 'none';
-    // the cards the player holds: they lie next to the picture (up and down, or on the side)
+    // the cards the player holds: they lie next to the picture (up and down, or on the side),
+    // the cards that are left, arranged by the kind of combination (see arrangedCards)
     const hand = h('div', { class: 'rv-hand' });
-    const cards = sortCards((rec.hands || {})[String(p)] || [], level)
-      .map((t) => {
-        const c = cardEl(t, { level, size: 'm' });
-        hand.appendChild(c);
-        return { t, el: c };
-      });
-    handCards[p] = cards;
-    parts[p] = { av, count, badge, hand, ai: isAiSeat(rec, p) };
+    parts[p] = { av, count, badge, hand, ai: isAiSeat(rec, p), key: '' };
     // the picture says who it is (the name or AI, and the seat), so only the number of cards
     // is written next to it
     seats[p].replaceChildren(h('div', { class: 'rv-who' }, av, h('div', { class: 'info' }, count, badge)), hand);
@@ -287,9 +303,15 @@ function reviewBoard(rec, steps, moves) {
     s.badge.textContent = place !== undefined ? T(PLACES[place]) : '';
     s.badge.style.display = place !== undefined ? '' : 'none';
     s.av.className = 'avatar' + (s.ai ? ' ai' : '') + (p === st.current ? ' turn' : '');
-    // the cards that are already played simply disappear
-    const left = new Set(st.hands[p]);
-    for (const c of handCards[p]) c.el.style.display = left.has(c.t) ? '' : 'none';
+    // the cards that are left, arranged the way their owner would arrange them: a bomb in
+    // one group, a straight in the next, and so on. Only the player who just played has a
+    // different hand, so the other three keep the layout they have.
+    const cards = st.hands[p];
+    const key = cards.join(',');
+    if (key !== s.key) {
+      s.key = key;
+      s.hand.replaceChildren(...arrangedCards(cards, level));
+    }
   }
 
   function drawZone(p, st, animate) {

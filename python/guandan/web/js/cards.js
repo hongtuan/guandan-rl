@@ -150,6 +150,9 @@ function handTools(cards, level, as) {
   for (const t of cards) { if (t === wild) wilds++; else cnt[t]++; }
   if (as != null && wilds) cnt[as]++;
   const rankCount = (r) => cnt[r * 4] + cnt[r * 4 + 1] + cnt[r * 4 + 2] + cnt[r * 4 + 3];
+  // Two decks are played with, so a hand can hold two wild cards. One of them may be used
+  // for the group the player asked for; the others stay wild.
+  const spareWilds = Math.max(0, wilds - (as != null && wilds ? 1 : 0));
   const take = (t) => { cnt[t]--; return t; };
   const takeRank = (r, n) => {  // n cards of rank r, preferring suits that are not needed elsewhere
     const out = [];
@@ -162,7 +165,7 @@ function handTools(cards, level, as) {
   };
   // the card the wild stood in for is the wild again in the finished group
   const fix = (cs) => (as == null ? cs : cs.map((t) => (t === as ? wild : t)));
-  return { cnt, wilds, wild, as, fix, rankCount, take, takeRank };
+  return { cnt, wilds, spareWilds, wild, as, fix, rankCount, take, takeRank };
 }
 
 // The ways the wild card can be used: keep it as a spare card, complete a bomb with it, a
@@ -332,7 +335,7 @@ export function arrangeHand(cards, level, use) {
   const add = (kind, cs, order) => groups.push({ kind, cards: H.fix(cs), order });
   // the wild card is used for its own group (a bomb, a straight flush or a run), so it is not a
   // spare card any more
-  if (wilds && H.as == null) add('配', Array(wilds).fill(H.wild), 0);
+  if (H.spareWilds) add('配', Array(H.spareWilds).fill(H.wild), 0);
   if (cnt[52] === 2 && cnt[53] === 2) add('天王炸', [take(53), take(53), take(52), take(52)], 1);
   takeWildGroup(H, level, use, add, o);
   // bombs of 6+ outrank a straight flush: keep them whole
@@ -372,7 +375,7 @@ function arrangeFew(cards, level, use) {
   const o = ORDERS.few;
   const groups = [];
   const add = (kind, cs, order) => groups.push({ kind, cards: H.fix(cs), order });
-  if (wilds && H.as == null) add('配', Array(wilds).fill(H.wild), 0);
+  if (H.spareWilds) add('配', Array(H.spareWilds).fill(H.wild), 0);
   if (cnt[52] === 2 && cnt[53] === 2) add('天王炸', [take(53), take(53), take(52), take(52)], 1);
   takeWildGroup(H, level, use, add, o);
   takeRunsFew(H, level, groups, add, o);
@@ -392,7 +395,7 @@ function arrangeBomb(cards, level, use) {
   const o = ORDERS.bomb;
   const groups = [];
   const add = (kind, cs, order, bonus) => groups.push({ kind, cards: H.fix(cs), order, bonus });
-  if (wilds && H.as == null) add('配', Array(wilds).fill(H.wild), 0);
+  if (H.spareWilds) add('配', Array(H.spareWilds).fill(H.wild), 0);
   if (cnt[52] === 2 && cnt[53] === 2) add('天王炸', [take(53), take(53), take(52), take(52)], 1);
   takeWildGroup(H, level, use, add, o);
   const ranks = [];
@@ -420,11 +423,12 @@ function arrangeFlush(cards, level, use) {
   const o = ORDERS.flush;
   const groups = [];
   const add = (kind, cs, order, bonus) => groups.push({ kind, cards: H.fix(cs), order, bonus });
-  let wildFree = wilds;
-  if (wilds && H.as == null) add('配', Array(wilds).fill(H.wild), 0);
+  // the wild cards that are not used for their own group are hearts: they go into the heart
+  // column, where they may still complete a straight flush. The ones that are left after
+  // that stand in a column of their own.
+  let wildFree = H.spareWilds;
   if (cnt[52] === 2 && cnt[53] === 2) add('天王炸', [take(53), take(53), take(52), take(52)], 1);
   takeWildGroup(H, level, use, add, o);
-  if (H.as != null) wildFree = 0;   // the wild is already part of its own group
   for (let s = 0; s < 4; s++) {
     const col = [];
     for (let r = 0; r < 13; r++) for (let k = 0; k < cnt[r * 4 + s]; k++) col.push(r * 4 + s);
@@ -441,6 +445,7 @@ function arrangeFlush(cards, level, use) {
       else cnt[t] -= n;
     }
   }
+  if (wildFree) add('配', Array(wildFree).fill(H.wild), 0);
   // what is left, by rank
   const ranks = [];
   for (let r = 0; r < 13; r++) if (rankCount(r)) ranks.push(r);
@@ -502,8 +507,8 @@ function arrangeSuit(cards, level, use) {
   for (let s = 0; s < 4; s++) {
     let col = [];
     for (let r = 0; r < 13; r++) for (let k = 0; k < cnt[r * 4 + s]; k++) col.push(r * 4 + s);
-    // the wild card is a heart, and it is only here when it is not used for its own group
-    if (wilds && H.as == null && s === 1) col.push(wild);
+    // the wild cards are hearts, and they are only here when they are not used for their own group
+    if (H.spareWilds && s === 1) for (let k = 0; k < H.spareWilds; k++) col.push(wild);
     if (!col.length) continue;
     // the straight flush of this suit is a play of its own: it comes out of the column
     const flushes = straightFlushes(col, level, s);
@@ -680,10 +685,19 @@ export function arrangedCards(cards, level) {
   const cands = arrangeCandidates(cards, level);
   if (!cands.length) return [...cards];
   const out = [];
-  const seen = new Set();
-  for (const g of cands[0].groups) for (const t of g.cards) { out.push(t); seen.add(t); }
-  for (const t of cards) if (!seen.has(t)) out.push(t);
-  return out;
+  const used = new Map();   // how many copies of a card the columns took
+  for (const g of cands[0].groups) {
+    for (const t of g.cards) { out.push(t); used.set(t, (used.get(t) || 0) + 1); }
+  }
+  // the cards that no column took: counted one by one, because the same card (the same rank
+  // and suit) can be in a hand twice — two decks are played with
+  const left = [];
+  for (const t of cards) {
+    const n = used.get(t) || 0;
+    if (n > 0) { used.set(t, n - 1); continue; }   // this copy is in a column
+    left.push(t);
+  }
+  return out.concat(left);
 }
 
 // The combinations the card counter counts, in the order the table shows them. The numbers
@@ -709,8 +723,7 @@ export function playedKinds(counts) {
 
 // Cards of every rank not yet seen by this player (not in their hand and not played this round).
 // Returns [{label, left, total, level}] from 大王 down to 2, the level rank right after the jokers.
-export function cardCounter(hand, played, level) {
-  const seen = new Array(15).fill(0);
+export function cardCounter(hand, played, level) {  const seen = new Array(15).fill(0);
   for (const t of hand) seen[rankOf(t)]++;
   for (const list of played) for (const t of list) seen[rankOf(t)]++;
   const out = [{ label: isEn ? 'BJ' : '大', r: 14 }, { label: isEn ? 'SJ' : '小', r: 13 }, { label: RANKS[level], r: level, level: true }];
@@ -718,6 +731,23 @@ export function cardCounter(hand, played, level) {
   return out.map((c) => {
     const total = c.r >= 13 ? 2 : 8;
     return { ...c, total, left: Math.max(0, total - seen[c.r]) };
+  });
+}
+
+// Which cards of a hand are still there, in the order of the hand.
+//
+// The game is played with two decks, so the same card (the same rank and suit) can be in
+// a hand twice: what matters is how many copies are left, not whether the card is there
+// at all. `hand` is the hand as it was at the start, `left` the cards that are left now.
+// Returns [{t, shown}] for every card of the hand.
+export function remainingCards(hand, left) {
+  const counts = new Map();
+  for (const t of left || []) counts.set(t, (counts.get(t) || 0) + 1);
+  const drawn = new Map();
+  return (hand || []).map((t) => {
+    const n = drawn.get(t) || 0;
+    drawn.set(t, n + 1);
+    return { t, shown: n < (counts.get(t) || 0) };
   });
 }
 

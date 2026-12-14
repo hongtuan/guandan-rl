@@ -3,6 +3,7 @@ import { openSaveDialog, openImportDialog, openReview } from './history.js';
 import { sound } from './sound.js';
 import { api, toast, h, seatStore, modal, wsAuth } from './util.js';
 import { isRevealHotkey, twoFingerHold } from './reveal.js';
+import { createCommentBox } from './comment.js';
 import { T, tr, isEn } from './i18n.js';
 
 const PLACE = ['头游', '二游', '三游', '末游'];
@@ -35,6 +36,7 @@ export function mountTable(app, roomId, watch) {
     held: null, heldTimer: null, offset: 0, lastTick: -1, raf: 0, busy: false,
     reviewKey: null, resultShown: null, modal: null, layout: null, lastTurnKey: null,
     reviewModal: null,   // the 复盘 window of the round that just ended
+    commentBox: null,   // the comment the player writes on the round that ended
   };
 
   // ------------------------------------------------------------ skeleton
@@ -241,6 +243,7 @@ export function mountTable(app, roomId, watch) {
       const key = `${s.match_no}-${s.round_no}-${s.phase}`;
       if (S.resultShown !== key) {
         S.resultShown = key;
+        if (S.commentBox) S.commentBox.text = '';   // every round gets its own comment
         setTimeout(() => { if (S.s && S.s.phase >= 2) showResult(); }, isNew && prev ? 1300 : 100);
       } else if (S.modal && S.modal.update) S.modal.update();
     }
@@ -753,6 +756,16 @@ export function mountTable(app, roomId, watch) {
     for (const [t, k] of Object.entries(left)) for (let i = 0; i < k; i++) rest.push(+t);
     if (S.arrange) {
       for (const g of arrangeWith(S.planId, rest, s.level)) { cols.push(g.cards); kinds.push(g.cards.length > 1 ? T(g.kind) : null); }
+      // the cards that no column took are shown anyway: the hand must show every card
+      const taken = new Map();
+      for (const c of cols) for (const t of c) taken.set(t, (taken.get(t) || 0) + 1);
+      const miss = [];
+      for (const t of rest) {
+        const n = taken.get(t) || 0;
+        if (n > 0) { taken.set(t, n - 1); continue; }
+        miss.push(t);
+      }
+      if (miss.length) { cols.push(sortCards(miss, s.level, true)); kinds.push(null); }
     } else {
       for (const c of columns(rest, s.level, S.desc)) { cols.push(c); kinds.push(null); }
     }
@@ -985,6 +998,12 @@ export function mountTable(app, roomId, watch) {
     const ot = ourTeam();
     const weWin = r.win_team === ot;
     const box = h('div');
+    // the comment on this round. The same box every time the dialog is rebuilt, so that
+    // what is typed is not thrown away when a new state comes in.
+    if (!S.commentBox) {
+      S.commentBox = createCommentBox({ room: roomId, token: seat.token });
+    }
+    const ta = S.commentBox.ta;
     const fill = () => {
       const s2 = S.s;
       const rr = s2.result || r;
@@ -1022,11 +1041,15 @@ export function mountTable(app, roomId, watch) {
       const waiting = readyHumans.filter((x) => !x.ready).map((x) => tr(x.name));
       const meReady = you() >= 0 && s2.seats[you()].ready;
       const btnText = rr.match_over && s2.length === 'full' ? T('再来一场') : T('下一局');
+      // the dialog is rebuilt on every state change: remember whether the player was
+      // typing, so that the caret stays where it was
+      const hadFocus = document.activeElement === ta;
       box.replaceChildren(...[
         rr.match_over && s2.length === 'full' ? h('div', { class: 'win-banner' }, weWin ? T('胜') : T('负')) : null,
         h('h2', {}, title),
         h('div', { class: 'sub' }, T('本局打 {r}', { r: RANKS[s2.level] })),
         rows, change,
+        (you() >= 0 || S.canManage) ? S.commentBox.el : null,
         h('div', { class: 'actions' },
           you() >= 0 ? h('button', { class: 'btn primary', disabled: meReady, onclick: () => send({ action: 'ready' }) }, meReady ? T('已准备') : btnText) : null,
           (you() >= 0 || S.canManage) ? h('button', { class: 'btn', onclick: () => openSaveDialog(roomId, seat.token, { ended: true }) }, T('保存对局')) : null,
@@ -1036,6 +1059,7 @@ export function mountTable(app, roomId, watch) {
           h('button', { class: 'btn', onclick: leave }, T('离开'))),
         waiting.length && (meReady || you() < 0) ? h('div', { class: 'sub', style: { marginTop: '10px' } }, T('等待：{names}', { names: waiting.join(T('、')) })) : null,
       ].filter(Boolean));
+      if (hadFocus) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
     };
     fill();
     S.modal = modal(box);

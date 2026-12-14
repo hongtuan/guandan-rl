@@ -27,9 +27,13 @@ const seen = {};
 const count = {};
 for (let h = 0; h < 300; h++) {
   const level = pick(13);
+  // Two decks are played with, so the same card (the same rank and suit) can be in a hand
+  // twice — and the heart of the level rank can be in it twice as well.
   const deck = [];
-  for (let r = 0; r < 13; r++) for (let s = 0; s < 4; s++) deck.push(r * 4 + s);
-  deck.push(52, 53);
+  for (let d = 0; d < 2; d++) {
+    for (let r = 0; r < 13; r++) for (let s = 0; s < 4; s++) deck.push(r * 4 + s);
+    deck.push(52, 53);
+  }
   for (let i = deck.length - 1; i > 0; i--) {
     const j = pick(i + 1);
     const t = deck[i]; deck[i] = deck[j]; deck[j] = t;
@@ -79,6 +83,32 @@ for (let h = 0; h < 300; h++) {
   const flat = [];
   for (const g of cands[0].groups) for (const t of g.cards) flat.push(t);
   if (JSON.stringify(ordered) !== JSON.stringify(flat)) problems.push('arrangedCards is not the best layout');
+}
+
+// Two wild cards in one hand (the heart of the level rank, from the two decks): one of them
+// may be used for a combination, the other one stays wild. No card may get lost.
+{
+  const level = 0;
+  const wild = level * 4 + 1;
+  const hand = [wild, wild, 4, 8, 12, 13, 16, 20, 24, 28, 29, 30, 32, 36, 40, 44, 48, 52, 53, 5, 6, 7, 9, 10, 11, 14, 15];
+  const want = {};
+  for (const t of hand) want[t] = (want[t] || 0) + 1;
+  for (const c of mod.arrangeCandidates(hand, level)) {
+    const cnt = {};
+    for (const g of c.groups) for (const t of g.cards) cnt[t] = (cnt[t] || 0) + 1;
+    for (const t of Object.keys(want)) {
+      if ((cnt[t] || 0) !== want[t]) {
+        problems.push(c.id + ' (two wild cards): card ' + t + ' appears ' + (cnt[t] || 0) + ' times instead of ' + want[t]);
+      }
+    }
+  }
+  const ordered = mod.arrangedCards(hand, level);
+  if (ordered.length !== hand.length) problems.push('two wild cards: arrangedCards lost cards');
+  const ocnt = {};
+  for (const t of ordered) ocnt[t] = (ocnt[t] || 0) + 1;
+  for (const t of Object.keys(want)) {
+    if (ocnt[t] !== want[t]) problems.push('two wild cards: arrangedCards: card ' + t + ' appears ' + (ocnt[t] || 0) + ' times instead of ' + want[t]);
+  }
 }
 
 // The wild card (the ♥ of the level rank) fills a gap: three of a kind plus it is a bomb,

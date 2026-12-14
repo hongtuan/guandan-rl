@@ -138,10 +138,19 @@ class Room:
         # the round that just ended, as it was when it ended (the result dialog saves it)
         self.ended_game = None
         self.ended_score: dict | None = None
+        # the file the server wrote for that round on its own ("记录牌局历史"): a comment
+        # the player writes afterwards goes into that file
+        self.ended_record_file = ""
+        # the note that file had before any comment (the automatic one, plus what a player
+        # wrote while the round was being played): a comment is put in front of it
+        self.ended_record_note = ""
         # who leads the round (the first one to play); needed to put a recorded round back
         self.round_leader = 0
         # the note a player wrote for the running round (it goes into the saved file)
         self.manual_note = ""
+        # what the player wrote about the round that just ended (the 点评 button): it goes
+        # into the saved file and into the record the review window shows
+        self.round_comment = ""
         # a recorded round played back move by move (录像回放), and the record it came from
         self.tape: list[dict] | None = None
         self.tape_i = 0
@@ -206,6 +215,8 @@ class Room:
         self.points = list(self.base_points)
         self.trick = {}
         self.reset_play_counts()
+        self.ended_record_file = ""   # the round is thrown away, its file with it
+        self.ended_record_note = ""
         self.review = None
         self.deadline = None
         self.turn_started = None
@@ -230,6 +241,7 @@ class Room:
         # when the tribute is over)
         self.round_leader = self.game.current if self.game.phase == PHASE_PLAY else 0
         self.manual_note = ""  # the note of a player belongs to one round only
+        self.round_comment = ""
         self.base_score = list(self.score)
 
     @property
@@ -284,21 +296,72 @@ class Room:
             "base_score": list(self.base_score), "match_no": self.match_no,
         }
 
+    def ended_note(self, rec: dict) -> str:
+        """The note of the round that just ended: what the player wrote about it (the
+        comment and, before that, the note they wrote while the round was played) and,
+        below it, what the server knows about the round (the level and the final ranking).
+
+        The same note is in the file the round was written to, so the review window shows
+        the same thing whether it is opened from the result dialog or from the list."""
+        parts = []
+        if self.round_comment:
+            parts.append(self.round_comment)
+        if self.manual_note:
+            parts.append(self.manual_note)
+        parts.append(history.auto_note(rec))
+        return "\n".join(parts)
+
     def save_round_history(self) -> str | None:
         """Write the round that just ended to the server's history folder (the automatic
         "记录牌局历史"). The note says which level was played and the final ranking; a note
         a player wrote for this round is kept above it. A failure never breaks the game."""
         try:
             rec = history.build_record(self, include_history=True, source="auto")
-            note = history.auto_note(rec)
-            if self.manual_note:
-                note = f"{self.manual_note}\n{note}"
+            note = self.ended_note(rec)
             rec["note"] = note
             name, _ = history.write_record(rec, source="auto")
+            self.ended_record_file = name    # a comment on this round goes into this file
+            self.ended_record_note = note
             return name
         except Exception:
             traceback.print_exc()
             return None
+
+    def comment_round(self, note: str) -> tuple[str, str, bool]:
+        """Put the player's comment on the round that just ended into the record file.
+
+        The file the server wrote by itself for this round is the one that gets the
+        comment (the same "说明 / 备注" field the "保存对局" button fills in). A table
+        that does not record the history automatically gets the file written now, so a
+        comment is never lost.
+
+        Returns (file name, full path, whether an existing file was updated)."""
+        note = str(note or "").strip()[:2000]
+        if self.ended_game is None:
+            raise ValueError("还没有打完的一局牌")
+        self.round_comment = note
+        if self.ended_record_file:
+            try:
+                rec = history.read_record(self.ended_record_file)
+                # the comment goes in front of the note the file already had (the automatic
+                # one, and what a player wrote while the round was played)
+                base = self.ended_record_note or history.auto_note(rec)
+                rec["note"] = f"{note}\n{base}".strip() if note else base
+                path = history.rewrite_record(self.ended_record_file, rec)
+                return self.ended_record_file, path, True
+            except Exception:
+                traceback.print_exc()
+        # no file of its own for this round: write it now, with the comment in it
+        rec = history.build_record(self, include_history=True, source="manual",
+                                   game=self.ended_game, score=self.ended_score)
+        base = history.auto_note(rec)
+        if self.manual_note:
+            base = f"{self.manual_note}\n{base}"
+        rec["note"] = f"{note}\n{base}".strip()
+        name, path = history.write_record(rec, source="manual")
+        self.ended_record_file = name
+        self.ended_record_note = base
+        return name, path, False
 
     def save_round(self, note: str = "", include_history: bool = True,
                    ended: bool = False) -> tuple[str, str]:
@@ -322,8 +385,10 @@ class Room:
         The round is not written to a file here: the button only looks at it."""
         if self.ended_game is None:
             raise ValueError("还没有打完的一局牌")
-        return history.build_record(self, include_history=True, source="review",
-                                    game=self.ended_game, score=self.ended_score)
+        rec = history.build_record(self, include_history=True, source="review",
+                                   game=self.ended_game, score=self.ended_score)
+        rec["note"] = self.ended_note(rec)
+        return rec
 
     def load_record(self, rec: dict):
         """Put a recorded round on the table: the same hands and the same level, played

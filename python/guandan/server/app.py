@@ -473,6 +473,30 @@ def api_history():
     return {"dir": history.history_dir(), "files": history.list_records()}
 
 
+@app.post("/api/room/comment")
+def api_room_comment(body: dict, request: Request):
+    """Put the player's comment on the round that just ended into the record file.
+
+    The comment goes into the file the server wrote for that round (the "说明 / 备注"
+    field, the same one the "保存对局" button fills in)."""
+    r = get_room(body.get("room"))
+    if r is None:
+        raise HTTPException(404, "这张牌桌不存在或已经关闭")
+    if r.seat_of_token(body.get("token")) is None and not r.can_manage(ident(request)):
+        raise HTTPException(403, "只有桌上的玩家或房主可以点评")
+    note = str(body.get("note") or "").strip()[:2000]
+    if not note:
+        raise HTTPException(400, "点评不能为空")
+    try:
+        name, path, updated = r.comment_round(note)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(500, f"点评保存失败：{e}")
+    return {"file": name, "size": os.path.getsize(path), "url": f"/api/history/{name}",
+            "dir": history.history_dir(), "updated": updated}
+
+
 @app.post("/api/room/review")
 def api_room_review(body: dict, request: Request):
     """The record of the round that just ended (the "复盘" button in the result dialog).

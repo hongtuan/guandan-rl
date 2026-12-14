@@ -196,6 +196,24 @@ def write_record(rec: dict, source: str | None = None) -> tuple[str, str]:
     return name, path
 
 
+def rewrite_record(name: str, rec: dict) -> str:
+    """Write a record back into the file it came from: the same name, the same place.
+
+    Used when a player adds a comment to a round that was written already — the file
+    keeps its name and everything else, only what the player wrote changes.
+    Returns the full path."""
+    name = str(name or "")
+    if not NAME_RE.match(name):
+        raise ValueError("文件名不对")
+    path = os.path.join(history_dir(), name)
+    rec["file"] = name
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(rec, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+    return path
+
+
 def summary(rec: dict) -> dict:
     """The short description of a record (the file list)."""
     names = _seat_names(rec)
