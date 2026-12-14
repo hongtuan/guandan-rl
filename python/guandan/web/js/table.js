@@ -652,7 +652,10 @@ export function mountTable(app, roomId, watch) {
       S.planId = cands[0].id;
       pref.set('arrangePlan', S.planId);
     }
-    return [h('span', { class: 'plans' }, ...cands.map((c) => h('button', {
+    // the buttons keep the fixed order of the ways of arranging, so that the player learns
+    // where each one is instead of hunting for it
+    const shown = [...cands].sort((a, b) => a.order - b.order);
+    return [h('span', { class: 'plans' }, ...shown.map((c) => h('button', {
       class: 'btn small' + (c.id === S.planId ? ' primary' : ''),
       title: T('换一种理牌方式'),
       onclick: () => { S.planId = c.id; pref.set('arrangePlan', c.id); renderHand(); renderActions(); },
@@ -1259,7 +1262,16 @@ export function mountTable(app, roomId, watch) {
         row(T('接风'), T('出完最后一手牌没人要时，由队友接着出')),
         row(T('升级'), T('双上升 3 级，队友三游升 2 级，队友末游升 1 级'))),
       h('div', { class: 'sub', style: { marginTop: '14px', textAlign: 'left' } },
-        T('随打随停：离开牌桌（或手机切到后台几秒）牌桌就暂停，回来从原处接着打；有别的玩家在时，牌桌会等你回来，不会有人替你出牌。也可以点 ⏸ 暂停。操作：点牌或按住拖动选牌（选中的牌变成金色），双击选中一整列，右键清空。回车出牌，空格不出，Esc 取消选择。选几张牌再点“理牌”，把它们放成一列；“理牌”自动把炸弹、同花顺、顺子、三带二等组合各放一列，旁边三枚按钮可换理法（牌型 / 连牌 / 大牌 / 花色，按这手牌自动挑出最合适的三种），“恢复”回到按点数排列；“同花顺 ♠♥♣♦”一键选出该花色的同花顺（含逢人配，再点换下一个）；“记牌器”显示其他三家还剩的各点数张数。'),
+        T('理牌的六种排法（点“理牌”以后，左边一排按钮可以换）：')),
+      h('div', { class: 'result-list' },
+        row(T('多炸弹'), T('按点数聚拢，炸弹排最前：三张、对子依次，看哪些点数还差一张就能炸')),
+        row(T('多同花'), T('每门花色能成的同花顺抽出来放最前，剩下的按点数分列')),
+        row(T('多牌型'), T('按牌型分列：炸弹、同花顺、钢板、三连对、顺子、三带二、三张、对子、单张各一列')),
+        row(T('少单张'), T('同样按牌型分列，但尽量少留单牌：连牌可以拆对子，必要时连炸弹也拆')),
+        row(T('排大小'), T('按牌力分三档：大牌、中牌、小牌，档内从大到小（只是看牌，不是出牌）')),
+        row(T('排花色'), T('按花色分列：一门花色一列，该花色的同花顺抽出来'))),
+      h('div', { class: 'sub', style: { marginTop: '14px', textAlign: 'left' } },
+        T('随打随停：离开牌桌（或手机切到后台几秒）牌桌就暂停，回来从原处接着打；有别的玩家在时，牌桌会等你回来，不会有人替你出牌。也可以点 ⏸ 暂停。操作：点牌或按住拖动选牌（选中的牌变成金色），双击选中一整列，右键清空。回车出牌，空格不出，Esc 取消选择。选几张牌再点“理牌”，把它们放成一列；“理牌”自动把炸弹、同花顺、顺子、三带二等组合各放一列，旁边一排按钮可换理法（多炸弹 / 多同花 / 多牌型 / 少单张 / 排大小 / 排花色，点一下就换一种排法），默认是这手牌最合适的那一种，“恢复”回到按点数排列；“同花顺 ♠♥♣♦”一键选出该花色的同花顺（含逢人配，再点换下一个）；“记牌器”显示其他三家还剩的各点数张数。'),
         T('出牌时限：房主可在顶栏 ⏱ 设置（不限时 / 15 / 20 / 30 / 60 秒）。限时快到了时，其他真人会收到提醒；超时后由系统代过牌（不会用 AI 替你出牌）。“提示”随时可用，AI 只给建议，出牌仍要你自己按。')),
       h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => m.close() }, T('知道了'))));
     const m = modal(box, { onClose: () => {} });

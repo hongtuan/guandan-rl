@@ -22,6 +22,24 @@
 
 Linux / macOS：下载对应平台的 `.whl`，`pip install torch guandan_rl-*.whl`，然后运行 `guandan serve`。
 
+### v1.16.2
+
+- **理牌有六种排法**：点「一键理牌」把炸弹、同花顺、顺子、三带二等组合各放一列以后，左边一排按钮可以换排法：
+  - **多炸弹** —— 按点数聚拢，炸弹排最前，三张、对子依次，一眼看出哪些点数还差一张就能炸。
+  - **多同花** —— 每门花色能成的同花顺抽出来放最前，剩下的按点数分列。
+  - **多牌型** —— 按牌型分列：炸弹、同花顺、钢板、三连对、顺子、三带二、三张、对子、单张各一列。
+  - **少单张** —— 同样按牌型分列，但挑连牌时以“少留单牌”为准：连牌可以拆对子，必要时连炸弹也拆。
+  - **排大小** —— 按牌力分三档：大牌 / 中牌 / 小牌，档内从大到小（只是看牌，不是出牌）。
+  - **排花色** —— 按花色分列：一门花色一列，该花色的同花顺抽出来。
+
+  默认选中的是这手牌最合适的那一种；按钮位置固定，点过几次就记住了。
+- **红心配（逢人配）的用法按排法走**：多炸弹优先拿配凑炸弹，多同花优先拿配凑同花顺，排花色把配留在红桃那一列。以前配在每种排法里都去凑炸弹（炸弹和同花顺同分，炸弹排在前面），于是「多同花」和「多炸弹」排出来一模一样。现在两者的雷同率从 90.9% 降到 35.6%（剩下的都是配凑不成任何东西的手牌）。
+- **明牌按钮收进隐藏入口**：牌桌上的「明牌 / 盖牌」按钮不再显示，功能保留 —— 电脑上按 `Alt + R`，手机上**双指长按牌桌桌面 0.8 秒**（手机上没有键盘，用组合手势代替；切换时手机会轻震一下）。这个入口没有写在帮助里，用到时会有提示。
+- **每局结束可以复盘**：结算弹窗里多一个「复盘」按钮，点一下立刻回看刚打完的这一局 —— 开局四家的手牌、逐手出牌、最后名次。桌面上的「复盘重玩」（⟲）是另一回事：那是把同一手牌再打一遍。
+- AI 和模型与 v1.16.1 相同。
+
+**English.** The hand can now be arranged in six ways: by kind of combination (the old layout), with as few single cards left as possible, by rank with the bombs on top, by straight flush, by size (big / middle / small) and by suit. The wild card is now spent the way each layout is named after — a bomb for “more bombs”, a straight flush for “more flushes” — so those two no longer give the same layout whenever the hand holds the wild card. The “show hands” button is gone from the table; the feature moved to a hidden entry (Alt+R on a computer, a two-finger hold on the felt for 0.8 s on a phone). After a round the result dialog offers a review of the round that just ended, next to the existing “play it again”.
+
 ### v1.16.1
 
 - **搜索时多抽样几种牌局**：AI 推测其他三家手牌时抽样的“可能的牌局”数翻倍，开局、中盘、残局分别从 16 / 20 / 28 种增加到 **32 / 40 / 48 种**；“深度思考”模式也一样。模型文件和 v1.16.0 相同。

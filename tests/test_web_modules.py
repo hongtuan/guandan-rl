@@ -85,3 +85,17 @@ def test_the_interface_text_is_translated():
 def test_the_record_module_is_served():
     """The new module has to be in the folder the server serves."""
     assert "history.js" in js_files()
+
+
+def test_the_ways_of_arranging_are_translated():
+    """The labels of the ways of arranging and the kinds of a column are looked up by their
+    value, not by a literal in the code, so the check above cannot see them."""
+
+    def dict_keys(src: str) -> set:
+        return set(re.findall(r"'([^']+)'\s*:", src))
+
+    known = dict_keys(source("i18n.js")) | dict_keys(source("lang_main.js")) \
+        | dict_keys(source("lang_table.js")) | dict_keys(source("lang_train.js"))
+    for label in ("多牌型", "少单张", "多炸弹", "多同花", "排大小", "排花色",
+                  "花色", "大牌", "中牌", "小牌"):
+        assert label in known, f"the label {label!r} has no English translation"

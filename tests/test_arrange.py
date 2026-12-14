@@ -1,5 +1,5 @@
 """The 理牌 engine of cards.js: every card stays on the table, the classic layout does not
-change, and the three layouts on offer are the ones that fit the hand best.
+change, and every way of arranging is on offer with the best one of each.
 
 The engine is JavaScript, so the test runs it with node.
 """
@@ -39,7 +39,7 @@ for (let h = 0; h < 300; h++) {
   for (const t of cards) want[t] = (want[t] || 0) + 1;
   const cands = mod.arrangeCandidates(cards, level);
   if (!cands.length) { problems.push('no layout for hand ' + h); continue; }
-  if (cands.length > 3) problems.push('more than three layouts');
+  if (cands.length > 6) problems.push('more layouts than there are ways of arranging');
   for (const c of cands) {
     seen[c.id] = (seen[c.id] || 0) + 1;
     if (c.id.split(':')[1] !== 'keep') seen.wild = (seen.wild || 0) + 1;
@@ -159,3 +159,153 @@ def test_arrange_keeps_every_card_and_keeps_the_classic_layout(tmp_path):
     assert len([k for k, v in res["seen"].items() if v > 0]) >= 2
     # the wild card is used for a bomb or a straight flush in some hands
     assert res["seen"].get("wild", 0) > 0
+
+
+# The ways of arranging that were added: 多炸弹, 多同花 and 排大小, and the wild card
+# completing the combination each way of arranging is named after.
+NEW_PLANS = """
+const mod = await import(process.argv[2]);
+const problems = [];
+const kinds = (groups) => groups.map((g) => g.kind);
+const all = (groups) => groups.flatMap((g) => g.cards);
+
+// 多炸弹: two bombs of the hand come out as two columns of their own.
+const bombHand = [20, 21, 22, 23, 28, 29, 30, 31, 4, 8, 12, 16];
+const bombLayout = mod.arrangeWith('bomb:keep', bombHand, 0);
+const bombs = bombLayout.filter((g) => g.kind === '炸弹');
+if (bombs.length !== 2) problems.push('多炸弹: expected two bombs, got ' + bombs.length);
+if (bombs.some((g) => g.cards.length !== 4)) problems.push('多炸弹: a bomb column is not four cards');
+if (all(bombLayout).length !== bombHand.length) problems.push('多炸弹: lost cards');
+
+// 多同花: ♠3-7 and ♥3-7 are two straight flushes, each in a column of its own.
+const flushHand = [4, 8, 12, 16, 20, 5, 9, 13, 17, 21, 24, 33];
+const flushLayout = mod.arrangeWith('flush:keep', flushHand, 0);
+const flushes = flushLayout.filter((g) => g.kind === '同花顺');
+if (flushes.length !== 2) problems.push('多同花: expected two straight flushes, got ' + flushes.length);
+if (flushes[0].cards.length !== 5) problems.push('多同花: a straight flush is not five cards');
+if (all(flushLayout).length !== flushHand.length) problems.push('多同花: lost cards');
+
+// 大小: the hand is split into the big cards, the middle ones and the small ones.
+const sizeHand = [44, 45, 46, 47, 48, 49, 50, 51, 40, 41, 42, 43, 32, 33, 16, 17];
+const sizeLayout = mod.arrangeWith('size:keep', sizeHand, 0);
+const bands = sizeLayout.filter((g) => g.kind === '大牌' || g.kind === '中牌' || g.kind === '小牌');
+if (bands.length !== 3) problems.push('大小: expected three bands, got ' + bands.length);
+if (bands[0].kind !== '大牌' || bands[1].kind !== '中牌' || bands[2].kind !== '小牌') {
+  problems.push('大小: the bands are out of order: ' + bands.map((g) => g.kind).join(','));
+}
+if (bands[0].cards.length !== 8) problems.push('大小: the big band holds ' + bands[0].cards.length + ' cards');
+if (all(sizeLayout).length !== sizeHand.length) problems.push('大小: lost cards');
+// each band runs from big to small
+for (const b of bands) {
+  const st = b.cards.map((t) => mod.strength(mod.rankOf(t), 0));
+  for (let i = 1; i < st.length; i++) if (st[i] > st[i - 1]) problems.push('大小: a band is not in order');
+}
+
+// 牌型: the plate (two triples in a row) comes before the straight — the six-card play is
+// the stronger one.
+// ♠3 ♥3 ♣3 and ♠4 ♥4 ♣4 are the plate; the straight 6-10 is in mixed suits on purpose,
+// so that it is a plain straight and not a straight flush.
+const chainHand = [12, 13, 14, 16, 17, 18, 24, 29, 33, 37, 41];
+const chainLayout = mod.arrangeWith('groups:keep', chainHand, 0);
+const plateAt = chainLayout.findIndex((g) => g.kind === '钢板');
+const straightAt = chainLayout.findIndex((g) => g.kind === '顺子');
+if (plateAt < 0) problems.push('牌型: no plate in ' + kinds(chainLayout).join(','));
+if (straightAt < 0) problems.push('牌型: no straight in ' + kinds(chainLayout).join(','));
+if (plateAt >= 0 && straightAt >= 0 && plateAt > straightAt) problems.push('牌型: the straight comes before the plate');
+
+// the wild card: each way of arranging that is named after a combination wants the wild
+// card for that combination — 多炸弹 a bomb, 多同花 a straight flush. Otherwise the two
+// would be the same layout whenever the hand has the wild card.
+const wildLevel = 0, wildCard = wildLevel * 4 + 1;
+// three 5s (so the wild can make a bomb) and ♠3 ♠4 ♠5 ♠6 ♠7 (so it can make a straight
+// flush of spades)
+const wildHand = [12, 13, 14, 20, 4, 8, 16, 24, 28, wildCard, 32, 36, 40, 44, 48];
+const wildCands = mod.arrangeCandidates(wildHand, wildLevel);
+const wildBomb = wildCands.find((c) => c.id.split(':')[0] === 'bomb');
+const wildFlush = wildCands.find((c) => c.id.split(':')[0] === 'flush');
+if (!wildBomb || !wildFlush) {
+  problems.push('the wild card hand has no 多炸弹 / 多同花 layout');
+} else {
+  const bombUsesWild = wildBomb.groups.some((g) => g.kind === '炸弹' && g.cards.includes(wildCard));
+  const flushUsesWild = wildFlush.groups.some((g) => g.kind === '同花顺' && g.cards.includes(wildCard));
+  if (!bombUsesWild) problems.push('多炸弹 did not use the wild card for a bomb');
+  if (!flushUsesWild) problems.push('多同花 did not use the wild card for a straight flush');
+  if (JSON.stringify(wildBomb.groups) === JSON.stringify(wildFlush.groups)) {
+    problems.push('多炸弹 and 多同花 give the same layout when the hand has the wild card');
+  }
+}
+
+// 排大小 sorts by size and nothing else: the wild card is the heart of the level rank, and
+// the level rank is one of the biggest cards, so it belongs in the big band — not in a
+// column of its own.
+const sizeWild = mod.arrangeWith('size:keep', [wildCard, 44, 45, 46, 40, 41, 42, 16, 17], wildLevel);
+if (sizeWild.some((g) => g.kind === '配')) problems.push('排大小: the wild card got a column of its own');
+const bigBand = sizeWild.find((g) => g.kind === '大牌');
+if (!bigBand) problems.push('排大小: no big band');
+else if (!bigBand.cards.includes(wildCard)) problems.push('排大小: the wild card is not in the big band');
+
+// 排花色 sorts by suit, and the wild card is a heart: it stays in the heart column unless
+// it completes a straight flush of it.
+const suitWild = mod.arrangeWith('suit:keep', [wildCard, 44, 45, 40, 41, 16, 17], wildLevel);
+const heartCol = suitWild.find((g) => g.kind === '花色' && g.cards.includes(wildCard));
+if (!heartCol && !suitWild.some((g) => g.kind === '同花顺' && g.cards.includes(wildCard))) {
+  problems.push('排花色: the wild card is neither a heart nor a straight flush');
+}
+
+// every way of arranging is on offer for a hand, and each one keeps every card
+const cands = mod.arrangeCandidates(bombHand, 0);
+const plans = new Set(cands.map((c) => c.id.split(':')[0]));
+for (const want of ['groups', 'few', 'bomb', 'flush', 'size', 'suit']) {
+  if (!plans.has(want)) problems.push('the layout ' + want + ' is not on offer');
+}
+
+// the button row: the order the player sees them in
+const order = [...cands].sort((a, b) => a.order - b.order).map((c) => c.label);
+const wanted = ['多炸弹', '多同花', '多牌型', '少单张', '排大小', '排花色'];
+if (JSON.stringify(order) !== JSON.stringify(wanted)) {
+  problems.push('the button row is ' + order.join(' ') + ' instead of ' + wanted.join(' '));
+}
+
+// a plan named after a combination does not repeat it on the button: 「多炸弹·炸弹」
+// (checked on a hand that has the wild card, so that there is something to repeat)
+for (const c of wildCands) {
+  if (['bomb', 'flush', 'suit'].includes(c.id.split(':')[0]) && c.wild) {
+    problems.push(c.label + ' repeats itself on the button: ' + c.label + c.wild);
+  }
+}
+
+// a hand with all four jokers: every way of arranging has to keep them (and the 天王炸)
+// a hand with one of each joker: they are not a pair
+const jokerHand = [52, 52, 53, 53, 4, 8, 12, 16, 20];
+for (const plan of ['groups', 'few', 'bomb', 'flush', 'size', 'suit']) {
+  const layout = mod.arrangeWith(plan + ':keep', jokerHand, 0);
+  const cnt = {};
+  for (const g of layout) for (const t of g.cards) cnt[t] = (cnt[t] || 0) + 1;
+  if (cnt[52] !== 2 || cnt[53] !== 2) problems.push(plan + ': the jokers were lost');
+  const total = Object.values(cnt).reduce((a, b) => a + b, 0);
+  if (total !== jokerHand.length) problems.push(plan + ': lost cards with the jokers');
+  if (!layout.some((g) => g.kind === '天王炸')) problems.push(plan + ': no 天王炸');
+}
+const mixedJokers = mod.arrangeWith('suit:keep', [52, 53, 4, 8, 12], 0);
+if (mixedJokers.some((g) => g.kind === '对子')) problems.push('the two jokers were called a pair');
+
+console.log(JSON.stringify({ problems: problems.slice(0, 8), n: problems.length, plans: [...plans] }));
+"""
+
+
+@needs_node
+def test_the_new_ways_of_arranging(tmp_path):
+    src = CARDS_JS.read_text()
+    src = src.replace("import { T, isEn } from './i18n.js';", "const T = (s) => s; const isEn = false;")
+    mod = tmp_path / "cards.mjs"
+    mod.write_text(src)
+    script = tmp_path / "check.mjs"
+    script.write_text(NEW_PLANS)
+
+    out = subprocess.run([node, str(script), str(mod)], capture_output=True, text=True, timeout=180)
+    assert out.returncode == 0, out.stdout + out.stderr
+    res = json.loads(out.stdout.strip().splitlines()[-1])
+
+    assert res["n"] == 0, res["problems"]
+    # all six ways of arranging are on offer at the same time
+    assert len(res["plans"]) == 6, res["plans"]
