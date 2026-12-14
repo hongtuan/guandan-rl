@@ -129,6 +129,8 @@ export default {
   '记牌器': 'Counter',
   '盖牌': 'Hide hands',
   '明牌': 'Show hands',
+  '明牌已开启': 'Hands shown',
+  '明牌已盖上': 'Hands hidden',
   '自选': 'Custom',
   '请选择一张牌': 'Select one card',
 

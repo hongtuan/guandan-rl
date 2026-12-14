@@ -2,6 +2,7 @@ import { cardEl, columns, withIds, sortCards, miniRow, cardName, RANKS, SUITS, r
 import { openSaveDialog, openImportDialog, openReview } from './history.js';
 import { sound } from './sound.js';
 import { api, toast, h, seatStore, modal, wsAuth } from './util.js';
+import { isRevealHotkey, twoFingerHold } from './reveal.js';
 import { T, tr, isEn } from './i18n.js';
 
 const PLACE = ['头游', '二游', '三游', '末游'];
@@ -15,6 +16,11 @@ const pref = {
 
 // landscape phones: see renderActions (same breakpoint as the short-screen CSS)
 const compactMQ = window.matchMedia('(max-height: 520px)');
+
+// 明牌按钮：默认**隐藏**（工具栏里不再有「明牌/盖牌」）。
+// 改成 true 就把按钮放回去 —— 热键和手势这两条隐藏入口始终可用，
+// 三条路走的都是同一个 toggleReveal()。
+const SHOW_REVEAL_BTN = false;
 
 export function mountTable(app, roomId, watch) {
   // watch: open the table as a spectator even if this device has a seat there
@@ -495,6 +501,58 @@ export function mountTable(app, roomId, watch) {
     centerMsg.style.pointerEvents = 'auto';
   }
 
+  // ------------------------------------------------------------ 明牌（隐藏入口）
+  // 切换「明牌」：显示所有玩家手里的牌，方便观察 AI 的理牌与出牌
+  // （AI 始终只看到自己的牌）。教学模式里服务端本来就发全牌，这里是本地开关；
+  // 实战模式由服务端按连接发牌，只影响这一个观看者。
+  //
+  // 三个入口共用这一个函数：工具栏按钮（默认隐藏，SHOW_REVEAL_BTN）、
+  // PC 热键（Alt+R）、手机手势（双指长按牌桌桌面 0.8 秒）。
+  function toggleReveal() {
+    const s = S.s;
+    if (!s) return false;
+    const on = s.mode === 'teach' ? S.reveal : !!s.revealed;
+    const next = !on;
+    if (s.mode === 'teach') {
+      if (you() < 0) return false;   // 教学模式的旁观者本来就看得到全部牌，没什么可切换的
+      S.reveal = next;
+      renderSeats(); renderActions(); renderHand();
+    } else {
+      send({ action: 'reveal', on: next });
+    }
+    toast(next ? T('明牌已开启') : T('明牌已盖上'));
+    return true;
+  }
+
+  // PC：Alt+R 切换明牌。和轮次无关，所以要放在 onKey 里 !myTurn() 早退**之前**。
+  // 用 e.code 判定而不是 e.key：中文输入法、以及 macOS 上 Option+R 产生的 ®
+  // 都会改写 e.key，用 e.key 会失效。
+  function revealHotkey(e) {
+    return isRevealHotkey(e, { modalOpen: !!S.modal });
+  }
+
+  // 手机：双指长按牌桌桌面 0.8 秒切换明牌（手机上没有键盘，用组合手势代替热键）。
+  // 只在 .board 内的空白处生效，按钮、AI 的问号、输入框都不算，免得误伤出牌这些操作。
+  function gestureTargetOk(el) {
+    if (!el || !board.contains(el)) return false;
+    if (el.closest('button, a, input, textarea, select, .ailog')) return false;
+    return true;
+  }
+  let gestureFired = false;
+  const stopGesture = twoFingerHold(board, {
+    ms: 800,          // 双指按住多久才算
+    slop: 24,         // 手指移动多少像素就算滑走了
+    targetOk: gestureTargetOk,
+    onFire: () => {
+      gestureFired = true;
+      if (toggleReveal() && navigator.vibrate) { try { navigator.vibrate(30); } catch {} }
+    },
+  });
+  board.addEventListener('contextmenu', (e) => {
+    // 双指长按在移动端会带出系统菜单 / 放大镜，挡掉
+    if (gestureFired) { e.preventDefault(); gestureFired = false; }
+  });
+
   function renderActions() {
     const s = S.s;
     if (!s) return;
@@ -565,7 +623,8 @@ export function mountTable(app, roomId, watch) {
     }
     // 明牌：教学模式里服务端本来就发全牌，这里是本地开关；实战模式由服务端按连接发牌
     // （只影响这个观看者，AI 始终只看到自己的牌）
-    if (!(s.mode === 'teach' && you() < 0)) {
+    // 按钮默认隐藏（SHOW_REVEAL_BTN = false），改用热键 / 手势触发 toggleReveal()
+    if (SHOW_REVEAL_BTN && !(s.mode === 'teach' && you() < 0)) {
       const on = s.mode === 'teach' ? S.reveal : !!s.revealed;
       R.push(h('button', {
         class: 'btn small' + (on ? ' primary' : ''),
@@ -1266,6 +1325,8 @@ export function mountTable(app, roomId, watch) {
   const onResize = () => { reportSize(); if (S.s && S.s.status === 'playing') { renderSeats(); renderActions(); renderHand(); placeZones(); } };
   window.addEventListener('resize', onResize);
   const onKey = (e) => {
+    // 明牌：隐藏入口（PC 热键）。跟轮次无关，所以放在 !myTurn() 早退之前。
+    if (revealHotkey(e)) { e.preventDefault(); toggleReveal(); return; }
     if (!myTurn() || e.target.tagName === 'INPUT') return;
     if (e.key === 'Enter') doPlay();
     else if (e.key === ' ' && !S.s.is_leading) { e.preventDefault(); doPass(); }
@@ -1300,6 +1361,7 @@ export function mountTable(app, roomId, watch) {
     S.closed = true;
     cancelAnimationFrame(S.raf);
     clearTimeout(S.heldTimer);
+    stopGesture();
     window.removeEventListener('resize', onResize);
     window.removeEventListener('keydown', onKey);
     document.removeEventListener('visibilitychange', onVis);

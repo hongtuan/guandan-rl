@@ -197,7 +197,9 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .url-big { font-family: var(--num); font-size: 22px; color: var(--brass-hi); word-break: break-all; }
 /* waiting room: fills the table area below the top bar and scrolls instead of spilling over it */
 .center-msg.waiting { top: 8px; bottom: 8px; transform: translateX(-50%); display: flex; flex-direction: column; justify-content: center; }
-.wait-panel { width: min(640px, 94vw); max-height: 100%; overflow-y: auto; overscroll-behavior: contain; }
+/* the board has touch-action:none (so the two-finger hold is ours to read); this panel
+   scrolls, so it needs to keep panning */
+.wait-panel { width: min(640px, 94vw); max-height: 100%; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; }
 .wait-panel .qr { justify-self: center; }
 .seat-list { display: grid; gap: 8px; margin-top: 14px; }
 .seat-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, 0.16); }
@@ -283,7 +285,9 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .meta { font-size: 12px; color: var(--text-2); text-align: right; line-height: 1.35; min-width: 0; flex: 0 1 auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .meta b { color: var(--text); font-weight: 600; }
 
-.board { position: relative; min-height: 0; }
+/* touch-action:none so the two-finger hold (the hidden reveal gesture) is ours to read;
+   user-select:none so that long press does not bring up the text callout menu */
+.board { position: relative; min-height: 0; touch-action: none; user-select: none; -webkit-user-select: none; }
 .seat { position: absolute; display: flex; align-items: center; gap: 8px; z-index: 3; }
 .seat.top { left: 50%; top: var(--band); transform: translateX(-50%); flex-direction: row; }
 .seat.left { left: max(10px, env(safe-area-inset-left)); top: 38%; transform: translateY(-50%); flex-direction: column; }
