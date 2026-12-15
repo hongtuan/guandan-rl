@@ -130,7 +130,7 @@ def run(tmp_path):
 def test_one_card_is_paid_and_given_back(tmp_path):
     """单贡: the player who paid names the card, the one who got it gives one back."""
     got = run(tmp_path)
-    assert got["one"] == ["AI 西 进贡 ♠2 给 AI 东，AI 东还贡 ♠3 给 AI 西；由AI 西领出；"], got
+    assert got["one"] == ["AI 西 贡 ♠2 给 AI 东，AI 东还 ♠3 给 AI 西；由AI 西领出；"], got
 
 
 def test_both_players_pay_and_only_the_leader_says_so(tmp_path):
@@ -138,14 +138,14 @@ def test_both_players_pay_and_only_the_leader_says_so(tmp_path):
     got = run(tmp_path)
     lines = got["two"]
     assert len(lines) == 2, got
-    assert lines[0] == "AI 西 进贡 ♠2 给 AI 东，AI 东还贡 ♠3 给 AI 西；由AI 西领出；", got
-    assert lines[1] == "AI 北 进贡 ♥3 给 我，我还贡 ♠4 给 AI 北；", got
+    assert lines[0] == "AI 西 贡 ♠2 给 AI 东，AI 东还 ♠3 给 AI 西；由AI 西领出；", got
+    assert lines[1] == "AI 北 贡 ♥3 给 我，我还 ♠4 给 AI 北；", got
 
 
 def test_the_card_that_has_not_came_back_yet(tmp_path):
     """In the tribute phase the card that comes back is not known yet."""
     got = run(tmp_path)
-    assert got["half"] == ["AI 西 进贡 ♠2 给 AI 东；由AI 西领出；"], got
+    assert got["half"] == ["AI 西 贡 ♠2 给 AI 东；由AI 西领出；"], got
 
 
 def test_a_round_without_a_tribute_shows_nothing(tmp_path):

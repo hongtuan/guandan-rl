@@ -22,11 +22,11 @@ export function tributeLines(s, nameOf) {
     const back = trib.find((r) => r.is_return && r.from === t.to && r.to === t.from);
     if (!back) {
       // the card has not come back yet (the round is still in the tribute phase)
-      return T('{who} 进贡 {card} 给 {to}；', {
+      return T('{who} 贡 {card} 给 {to}；', {
         who: nameOf(t.from), card: cardName(t.card), to: nameOf(t.to),
       });
     }
-    return T('{who} 进贡 {card} 给 {to}，{to}还贡 {card2} 给 {who}；', {
+    return T('{who} 贡 {card} 给 {to}，{to}还 {card2} 给 {who}；', {
       who: nameOf(t.from), card: cardName(t.card), to: nameOf(t.to), card2: cardName(back.card),
     });
   });
