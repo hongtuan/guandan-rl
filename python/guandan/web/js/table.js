@@ -84,7 +84,10 @@ export function mountTable(app, roomId, watch) {
   const seatEls = DIR.map((d) => h('div', { class: `seat ${d}` }));
   const zoneEls = DIR.map((d) => h('div', { class: `zone ${d}` }));
   const centerMsg = h('div', { class: 'center-msg' });
-  const actionbar = h('div', { class: 'actionbar' });
+  // the player's own chip (the avatar and the name) moves in here while it is their turn, so
+  // that it stands right in front of the action buttons
+  const meSlot = h('div', { class: 'me-slot' });
+  const actionbar = h('div', { class: 'actionbar' }, meSlot);
   const toolsEl = h('div', { class: 'hand-bar' });
   // landscape phones: the open hands (明牌) of west / north / east get a band of their own under
   // the players and their plays, instead of piling up under each seat
@@ -416,7 +419,15 @@ export function mountTable(app, roomId, watch) {
         const row = miniRow(arrangedCards(vis, s.level), s.level, 'm');
         if (band) openSlots[3 - r].appendChild(row); else kids.push(row);
       }
-      el.replaceChildren(...kids);
+      // The player's own chip stands in front of the action buttons while it is their turn:
+      // it is then clear whose turn it is, and the gap between them is the gap between the
+      // buttons. Otherwise it stays in its place at the bottom of the table.
+      if (r === 0) {
+        if (myTurn()) { meSlot.replaceChildren(...kids); el.replaceChildren(); }
+        else { el.replaceChildren(...kids); meSlot.replaceChildren(); }
+      } else {
+        el.replaceChildren(...kids);
+      }
     }
   }
 
@@ -465,7 +476,7 @@ export function mountTable(app, roomId, watch) {
         // keep my zone visible but small when it's my turn
       }
       if (!t) { z.replaceChildren(); continue; }
-      if (t.pass_) { z.replaceChildren(h('div', { class: 'pass-bubble' }, T('不出'))); continue; }
+      if (t.pass_) { z.replaceChildren(h('div', { class: 'pass-bubble' }, T('过'))); continue; }
       const row = h('div', { class: 'cards' });
       for (const c of playCards(t.cards, s.level, t.kind, t.key)) row.appendChild(cardEl(c, { level: s.level, size: 'p' }));
       z.replaceChildren(row, h('div', { class: 'desc' }, tr(t.desc)));
@@ -577,10 +588,11 @@ export function mountTable(app, roomId, watch) {
         kids.push(h('span', { class: 'yourturn' }, T('还贡')),
           h('button', { class: 'btn primary', disabled: S.sel.size !== 1 || S.busy, onclick: doReturn }, T('还给他')));
       } else {
+        // the order of the buttons: the hint, then the play, and the pass after them
         kids.push(
-          h('button', { class: 'btn', disabled: s.is_leading || S.busy, onclick: doPass }, T('不出')),
           s.hint_available ? h('button', { class: 'btn', disabled: S.busy, onclick: () => send({ action: 'hint' }) }, T('提示')) : null,
-          h('button', { class: 'btn primary', disabled: S.sel.size === 0 || S.busy, onclick: doPlay }, T('出牌')));
+          h('button', { class: 'btn primary', disabled: S.sel.size === 0 || S.busy, onclick: doPlay }, T('出牌')),
+          h('button', { class: 'btn', disabled: s.is_leading || S.busy, onclick: doPass }, T('过')));
       }
     } else if (s.phase < 2) {
       const cur = s.current;
@@ -593,7 +605,9 @@ export function mountTable(app, roomId, watch) {
     const playKids = kids.filter(Boolean);
     const inBar = compactMQ.matches && !!myTurn() && playKids.length > 0;
     board.classList.toggle('bar-play', inBar);
-    actionbar.replaceChildren(...(inBar ? [] : playKids));
+    // the player's chip sits in front of the buttons (see renderSeats)
+    actionbar.classList.toggle('with-chip', !inBar && !!myTurn());
+    actionbar.replaceChildren(...(inBar ? [] : [meSlot, ...playKids]));
     // tools: a bar under the hand (left: arrange, middle: straight flushes or the play buttons,
     // right: selection tools and switches)
     const L = [], M = [], R = [];
@@ -651,7 +665,9 @@ export function mountTable(app, roomId, watch) {
         },
       }, on ? T('盖牌') : T('明牌')));
     }
-    if (inBar) M.push(h('div', { class: 'play-group' }, ...playKids));
+    // landscape phones: the buttons are in the tool bar under the hand, and the player's
+    // chip goes with them
+    if (inBar) M.push(h('div', { class: 'play-group' }, ...(myTurn() ? [meSlot] : []), ...playKids));
     toolsEl.replaceChildren(h('div', { class: 'g l' }, ...L), h('div', { class: 'g m' }, ...M), h('div', { class: 'g r' }, ...R));
     toolsEl.classList.toggle('blank', !(L.length || M.length || R.length));
   }
@@ -1341,7 +1357,7 @@ export function mountTable(app, roomId, watch) {
         row(T('排大小'), T('按牌力分三档：大牌、中牌、小牌，档内从大到小，一列最多 6 张（只是看牌，不是出牌）')),
         row(T('排花色'), T('按花色分列：一门花色一列，该花色的同花顺抽出来，大小王各占一列'))),
       h('div', { class: 'sub', style: { marginTop: '14px', textAlign: 'left' } },
-        T('随打随停：离开牌桌（或手机切到后台几秒）牌桌就暂停，回来从原处接着打；有别的玩家在时，牌桌会等你回来，不会有人替你出牌。也可以点 ⏸ 暂停。操作：点牌或按住拖动选牌（选中的牌变成金色），双击选中一整列，右键清空。回车出牌，空格不出，Esc 取消选择。选几张牌再点“理牌”，把它们放成一列；“理牌”自动把炸弹、同花顺、顺子、三带二等组合各放一列，旁边一排按钮可换理法（多炸弹 / 多同花 / 多牌型 / 少单张 / 排大小 / 排花色，点一下就换一种排法），默认是这手牌最合适的那一种，“恢复”回到按点数排列；“同花顺 ♠♥♣♦”一键选出该花色的同花顺（含逢人配，再点换下一个）；“记牌器”显示其他三家还剩的各点数张数，“出牌统计”列出每家这一局的领出次数和出过的各牌型。'),
+        T('随打随停：离开牌桌（或手机切到后台几秒）牌桌就暂停，回来从原处接着打；有别的玩家在时，牌桌会等你回来，不会有人替你出牌。也可以点 ⏸ 暂停。操作：点牌或按住拖动选牌（选中的牌变成金色），双击选中一整列，右键清空。回车出牌，空格过，Esc 取消选择。选几张牌再点“理牌”，把它们放成一列；“理牌”自动把炸弹、同花顺、顺子、三带二等组合各放一列，旁边一排按钮可换理法（多炸弹 / 多同花 / 多牌型 / 少单张 / 排大小 / 排花色，点一下就换一种排法），默认是这手牌最合适的那一种，“恢复”回到按点数排列；“同花顺 ♠♥♣♦”一键选出该花色的同花顺（含逢人配，再点换下一个）；“记牌器”显示其他三家还剩的各点数张数，“出牌统计”列出每家这一局的领出次数和出过的各牌型。'),
         T('出牌时限：房主可在顶栏 ⏱ 设置（不限时 / 15 / 20 / 30 / 60 秒）。限时快到了时，其他真人会收到提醒；超时后由系统代过牌（不会用 AI 替你出牌）。“提示”随时可用，AI 只给建议，出牌仍要你自己按。')),
       h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => m.close() }, T('知道了'))));
     const m = modal(box, { onClose: () => {} });

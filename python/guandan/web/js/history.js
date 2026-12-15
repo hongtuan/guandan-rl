@@ -323,7 +323,7 @@ function reviewBoard(rec, steps, moves) {
     if (!mv) return;
     if (mv.pass) {
       // a pass only flashes the player that passes; the cards on the table stay
-      el.appendChild(h('div', { class: 'pass-bubble' }, T('不出')));
+      el.appendChild(h('div', { class: 'pass-bubble' }, T('过')));
       if (animate) flashPass(p);
       return;
     }

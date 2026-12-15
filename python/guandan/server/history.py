@@ -154,7 +154,7 @@ def build_record(room, note: str = "", include_history: bool = True, source: str
         for i, (seat, kind, key, cards) in enumerate(hist):
             cards = [int(c) for c in cards]
             kind = int(kind)
-            desc = "不出" if kind == 0 else g.describe(kind, int(key), cards)
+            desc = "过" if kind == 0 else g.describe(kind, int(key), cards)
             moves.append({
                 "i": i, "seat": int(seat), "kind": kind, "key": int(key), "cards": cards,
                 "desc": desc, "pass": kind == 0, "trick": 0,

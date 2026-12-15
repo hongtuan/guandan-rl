@@ -120,7 +120,7 @@ def test_a_pair_is_counted_as_a_pair(model):
 
 
 def test_a_pass_is_not_counted(model):
-    """不出 is not a combination."""
+    """过 (a pass) is not a combination."""
     room = make_room(model)
     room.game = game_with([[28], [0], [4], [8]], current=0)
     play(room, KIND_SINGLE)

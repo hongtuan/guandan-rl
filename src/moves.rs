@@ -44,7 +44,7 @@ impl Kind {
     pub fn name(self) -> &'static str {
         use Kind::*;
         match self {
-            Pass => "不出",
+            Pass => "过",
             Single => "单张",
             Pair => "对子",
             Triple => "三同张",
@@ -138,7 +138,7 @@ impl Move {
 
     pub fn describe(&self, level: u8) -> String {
         match self.kind {
-            Kind::Pass => "不出".into(),
+            Kind::Pass => "过".into(),
             Kind::Straight | Kind::Tube | Kind::Plate | Kind::StraightFlush => {
                 let len = match self.kind {
                     Kind::Tube => 3,

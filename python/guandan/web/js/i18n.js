@@ -37,7 +37,9 @@ const CORE = {
   '电脑': 'computer', '手机': 'phone',
   '房主': 'Host', '有人': 'Someone', '我': 'Me', '你': 'You', '玩家': 'Player',
   // move kinds and cards (from the rules engine)
-  '不出': 'Pass', '单张': 'Single', '对子': 'Pair', '三同张': 'Triple', '三张': 'Triple', '三带二': 'Full house',
+  // '过' is what the server says now; '不出' is what the records of the earlier games say
+  '过': 'Pass', '不出': 'Pass',
+  '单张': 'Single', '对子': 'Pair', '三同张': 'Triple', '三张': 'Triple', '三带二': 'Full house',
   '顺子': 'Straight', '三连对': 'Tube', '钢板': 'Plate', '炸弹': 'Bomb', '同花顺': 'Straight flush',
   '天王炸': 'Joker bomb', '还贡': 'Return tribute', '配': 'Wild',
   // the ways to arrange a hand (cards.js), and the kinds of column they produce

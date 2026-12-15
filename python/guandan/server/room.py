@@ -523,7 +523,7 @@ class Room:
     def move_info(self, kind, key, cards):
         cards = list(cards)
         return {"kind": kind, "key": key, "cards": cards,
-                "desc": self.game.describe(kind, key, cards) if kind != KIND_PASS else "不出"}
+                "desc": self.game.describe(kind, key, cards) if kind != KIND_PASS else "过"}
 
     def view(self, v: int, all_hands: bool = False):
         """The state one viewer gets. `all_hands` is that viewer's open-cards mode: it shows

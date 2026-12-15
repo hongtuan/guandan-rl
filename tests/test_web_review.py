@@ -85,7 +85,7 @@ const rec = {
   hands,
   moves: [
     { seat: 2, kind: 1, cards: [3], desc: '单张 2', pass: false, trick: 0 },
-    { seat: 0, kind: 0, cards: [], desc: '不出', pass: true, trick: 0 },
+    { seat: 0, kind: 0, cards: [], desc: '过', pass: true, trick: 0 },
   ],
 };
 

@@ -488,7 +488,7 @@ impl Room {
 
     // ------------------------------------------------------------------ views
     fn move_info(&self, m: &Move) -> Value {
-        let desc = if m.kind == Kind::Pass { "不出".to_string() } else { m.describe(self.game.level) };
+        let desc = if m.kind == Kind::Pass { "过".to_string() } else { m.describe(self.game.level) };
         json!({"kind": m.kind as u8, "key": m.key, "cards": m.cards, "desc": desc})
     }
 
@@ -1213,7 +1213,7 @@ async fn run(room: RoomRef, ctx: Arc<Ctx>, mut inbox: Vec<mpsc::UnboundedReceive
                 let level = g.level;
                 let rv = think(&ctx, move || {
                     make_review(&net, &g, p, &mv2, |m| {
-                        let desc = if m.kind == Kind::Pass { "不出".to_string() } else { m.describe(level) };
+                        let desc = if m.kind == Kind::Pass { "过".to_string() } else { m.describe(level) };
                         json!({"kind": m.kind as u8, "key": m.key, "cards": m.cards, "desc": desc})
                     })
                 })
@@ -1309,7 +1309,7 @@ pub async fn handle(room: &RoomRef, ctx: &Arc<Ctx>, seat: i32, cid: ConnId, msg:
                     .into_iter()
                     .take(5)
                     .map(|(m, q)| {
-                        let desc = if m.kind == Kind::Pass { "不出".to_string() } else { m.describe(level) };
+                        let desc = if m.kind == Kind::Pass { "过".to_string() } else { m.describe(level) };
                         json!({"kind": m.kind as u8, "key": m.key, "cards": m.cards, "desc": desc, "q": round3(q * 3.0)})
                     })
                     .collect::<Vec<_>>()
