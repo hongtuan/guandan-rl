@@ -48,6 +48,11 @@ export default {
   '小': 'SJ',
   '打 ': 'Lv ',
   '红桃{r} 逢人配': '♥{r} is wild',
+  // the card counter: the ranks in the header, the cards that are left below them
+  '牌点': 'Rank',
+  '剩余': 'Left',
+  '逢人配（红桃级牌）': 'Wild card (the heart of the level card)',
+  '{r} 级牌': '{r} (level card)',
   '本局倍数': 'Multiplier this round',
   '倍数': 'Mult',
   '我方': 'Us',

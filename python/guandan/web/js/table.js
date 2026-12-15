@@ -283,10 +283,20 @@ export function mountTable(app, roomId, watch) {
     counterEl.classList.toggle('on', !!on);
     topbar.classList.toggle('counter-on', !!on);
     if (!on) { counterEl.replaceChildren(); return; }
-    const cells = cardCounter(myHand(), s.played, s.level).map((c) => h('div', {
-      class: 'cc' + (c.level ? ' lv' : '') + (c.r >= 13 ? ' jk' : '') + (c.r === 14 ? ' big' : '') + (c.left === 0 ? ' zero' : ''),
-    }, h('span', { class: 'l' }, T(c.label)), h('b', {}, String(c.left))));
-    counterEl.replaceChildren(...cells);
+    // a table: the ranks in the header, the cards that are left below them
+    const rows = cardCounter(myHand(), s.played, s.level);
+    const cls = (c) => 'cc' + (c.level ? ' lv' : '') + (c.wild ? ' wild' : '')
+      + (c.joker ? ' jk' : '') + (c.big ? ' big' : '');
+    const title = (c) => c.wild ? T('逢人配（红桃级牌）')
+      : c.joker ? (c.big ? T('大王') : T('小王'))
+        : c.level ? T('{r} 级牌', { r: RANKS[s.level] }) : c.label;
+    const head = h('tr', {},
+      h('th', { class: 'corner' }, T('牌点')),
+      ...rows.map((c) => h('th', { class: cls(c), title: title(c) }, c.label)));
+    const body = h('tr', {},
+      h('th', { class: 'corner' }, T('剩余')),
+      ...rows.map((c) => h('td', { class: cls(c) + (c.left === 0 ? ' zero' : ''), title: title(c) }, String(c.left))));
+    counterEl.replaceChildren(h('table', {}, h('thead', {}, head), h('tbody', {}, body)));
   }
 
   function renderTop() {

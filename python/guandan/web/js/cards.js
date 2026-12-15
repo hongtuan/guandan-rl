@@ -815,14 +815,36 @@ export function playedKinds(counts) {
 
 // Cards of every rank not yet seen by this player (not in their hand and not played this round).
 // Returns [{label, left, total, level}] from 大王 down to 2, the level rank right after the jokers.
-export function cardCounter(hand, played, level) {  const seen = new Array(15).fill(0);
-  for (const t of hand) seen[rankOf(t)]++;
-  for (const list of played) for (const t of list) seen[rankOf(t)]++;
-  const out = [{ label: isEn ? 'BJ' : '大', r: 14 }, { label: isEn ? 'SJ' : '小', r: 13 }, { label: RANKS[level], r: level, level: true }];
+//
+// The level card and the wild card (逢人配, the heart of the level card) are counted apart:
+// there are 8 cards of the level rank, 2 of them are the wild card, so 6 are plain level
+// cards and 2 are wild cards.
+export function cardCounter(hand, played, level) {
+  const seen = new Array(15).fill(0);
+  const wild = level * 4 + 1;           // the heart of the level card is the wild card
+  let wildSeen = 0;
+  for (const t of hand) { seen[rankOf(t)]++; if (t === wild) wildSeen++; }
+  for (const list of played) for (const t of list) { seen[rankOf(t)]++; if (t === wild) wildSeen++; }
+  const out = [
+    { label: isEn ? 'BJ' : '大', r: 14, joker: true, big: true },
+    { label: isEn ? 'SJ' : '小', r: 13, joker: true },
+    { label: '♥', r: level, wild: true },
+    { label: RANKS[level], r: level, level: true },
+  ];
   for (let r = 12; r >= 0; r--) if (r !== level) out.push({ label: RANKS[r], r });
   return out.map((c) => {
-    const total = c.r >= 13 ? 2 : 8;
-    return { ...c, total, left: Math.max(0, total - seen[c.r]) };
+    let total, left;
+    if (c.wild) {
+      total = 2;
+      left = total - wildSeen;
+    } else if (c.level) {
+      total = 6;                        // the 8 cards of the level rank, 2 of them wild
+      left = total - (seen[level] - wildSeen);
+    } else {
+      total = c.r >= 13 ? 2 : 8;
+      left = total - seen[c.r];
+    }
+    return { ...c, total, left: Math.max(0, left) };
   });
 }
 

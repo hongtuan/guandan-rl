@@ -103,3 +103,70 @@ console.log(JSON.stringify({ labels, out }));
     assert got["labels"] == ["炸弹", "同花顺", "三带二", "三连对", "钢板", "顺子", "三张", "对子", "单张"]
     # in the order of the columns: the bomb column holds the bomb and the joker bomb
     assert got["out"] == [8 + 10, 9, 4, 6, 7, 5, 1, 2, 3]
+
+
+@needs_node
+def test_the_wild_card_is_counted_apart_from_the_level_card(tmp_path):
+    """逢人配 (the heart of the level card) has a count of its own: there are 2 of them,
+    and the level card keeps the other 6 cards of that rank."""
+    src = cards_source().replace("import { T, isEn } from './i18n.js';", "const T = (s) => s; const isEn = false;")
+    mod = tmp_path / "cards.mjs"
+    mod.write_text(src)
+    script = tmp_path / "check.mjs"
+    script.write_text("""
+const mod = await import(process.argv[2]);
+const LEVEL = 4;                       // the level card is the 6
+const wild = LEVEL * 4 + 1;            // the heart of the level card is the wild card
+const plain = LEVEL * 4 + 0;           // a spade 6: a plain level card
+const find = (rows, l) => rows.find((c) => c.label === l);
+const fresh = mod.cardCounter([], [], LEVEL);
+const wildOut = mod.cardCounter([], [[wild]], LEVEL);
+const plainOut = mod.cardCounter([], [[plain]], LEVEL);
+const inHand = mod.cardCounter([wild, plain], [], LEVEL);
+console.log(JSON.stringify({
+  labels: fresh.map((c) => c.label),
+  wild: find(fresh, '♥').left,
+  wildTotal: find(fresh, '♥').total,
+  level: find(fresh, '6').left,
+  levelTotal: find(fresh, '6').total,
+  wildAfter: find(wildOut, '♥').left,
+  levelAfterWild: find(wildOut, '6').left,
+  levelAfterPlain: find(plainOut, '6').left,
+  wildAfterPlain: find(plainOut, '♥').left,
+  wildInHand: find(inHand, '♥').left,
+  levelInHand: find(inHand, '6').left,
+}));
+""")
+    res = subprocess.run([node, str(script), str(mod)], capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, res.stdout + res.stderr
+    got = json.loads(res.stdout.strip().splitlines()[-1])
+
+    # the wild card sits right after the small joker
+    assert got["labels"][:4] == ["大", "小", "♥", "6"], got
+    # nothing played yet: 2 wild cards, 6 level cards
+    assert (got["wild"], got["wildTotal"]) == (2, 2), got
+    assert (got["level"], got["levelTotal"]) == (6, 6), got
+    # a wild card that was played is not a level card
+    assert got["wildAfter"] == 1, got
+    assert got["levelAfterWild"] == 6, got
+    # a plain level card that was played is not a wild card
+    assert got["levelAfterPlain"] == 5, got
+    assert got["wildAfterPlain"] == 2, got
+    # the cards in my hand are counted the same way
+    assert (got["wildInHand"], got["levelInHand"]) == (1, 5), got
+
+
+def test_the_counter_is_a_table_with_a_header():
+    """记牌器是一张表：表头是牌点，下面一行是剩下的张数。"""
+    src = open(os.path.join(JS_DIR, "table.js"), encoding="utf-8").read()
+    counter = src[src.index("function renderCounter()"):src.index("function renderTop()")]
+    assert "h('table'" in counter, "the counter is not a table"
+    assert "h('thead'" in counter, "the table has no header"
+    assert "h('tbody'" in counter, "the table has no body"
+    assert "T('牌点')" in counter, "the header does not say what the columns are"
+    assert "T('剩余')" in counter, "the row does not say what the numbers are"
+    # the ranks and the numbers are drawn in one size
+    css = open(os.path.join(JS_DIR, "../css/app.css"), encoding="utf-8").read()
+    rule = re.search(r"\.counter th, \.counter td \{[^}]*\}", css)
+    assert rule, "the counter has no rule for its cells"
+    assert "font-size" in rule.group(0), "the cells have no size of their own"

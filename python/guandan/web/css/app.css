@@ -426,16 +426,18 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .hand.arranged .card[data-group]::after { content: attr(data-group); position: absolute; left: 3px; top: 32%; writing-mode: vertical-rl; font-size: max(10px, calc(var(--cw) * 0.17)); line-height: 1.15; padding: 3px 1px; border-radius: 4px; background: rgba(15, 59, 47, 0.85); color: #f4e7c4; white-space: nowrap; pointer-events: none; }
 /* card counter (记牌器) */
 .topbar { position: relative; }
-.counter { position: absolute; left: calc(max(12px, env(safe-area-inset-left)) + 62px); top: 50%; transform: translateY(-50%); z-index: 6; display: none; grid-template-columns: repeat(8, auto); gap: 2px; padding: 3px; border-radius: 8px; background: rgba(5, 28, 22, 0.85); border: 1px solid var(--line); pointer-events: none; }
-.counter.on { display: grid; }
-.counter .cc { display: grid; justify-items: center; min-width: 22px; padding: 1px 2px; border-radius: 4px; background: rgba(255, 255, 255, 0.06); line-height: 1.1; }
-.counter .cc .l { font-size: 11px; color: var(--text-2); font-family: var(--serif); font-weight: 700; }
-.counter .cc b { font-size: 14px; color: var(--text); font-family: var(--num, inherit); }
-.counter .cc.lv { background: rgba(233, 207, 146, 0.22); }
-.counter .cc.lv .l { color: var(--brass-hi); }
-.counter .cc.jk .l { color: #cfd8d4; }
-.counter .cc.jk.big .l { color: var(--cinnabar-hi); }
-.counter .cc.zero b { color: var(--text-3); opacity: 0.6; }
+.counter { position: absolute; left: calc(max(12px, env(safe-area-inset-left)) + 62px); top: 50%; transform: translateY(-50%); z-index: 6; display: none; padding: 3px; border-radius: 8px; background: rgba(5, 28, 22, 0.85); border: 1px solid var(--line); pointer-events: none; }
+.counter.on { display: block; }
+/* a table: the ranks in the header, the cards of that rank that are left below them */
+.counter table { border-collapse: collapse; }
+.counter th, .counter td { min-width: 19px; padding: 1px 3px; border: 1px solid var(--line); text-align: center; font-size: 11px; line-height: 1.35; }
+.counter thead th { color: var(--text-2); font-family: var(--serif); font-weight: 700; background: rgba(255, 255, 255, 0.07); }
+.counter tbody td { color: var(--text); font-family: var(--num, inherit); }
+.counter th.corner { color: var(--text-3); font-size: 9.5px; }
+.counter .lv { background: rgba(233, 207, 146, 0.22); color: var(--brass-hi); }
+.counter .jk { color: #cfd8d4; }
+.counter .big, .counter .wild { color: var(--cinnabar-hi); }
+.counter .zero { color: var(--text-3); opacity: 0.6; }
 .hand .card.dealing { animation: deal 0.5s cubic-bezier(.2, .8, .3, 1) both; }
 @keyframes deal { from { transform: translate(var(--dx), var(--dy)) rotate(-12deg) scale(0.6); opacity: 0; } }
 
@@ -661,7 +663,8 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
 }
 @media (max-width: 640px) {
   :root { --pcw: 40px; --pch: 56px; --mcw: 18px; --mch: 26px; }
-  .counter { left: max(8px, env(safe-area-inset-left)); top: calc(100% + 2px); transform: none; grid-template-columns: repeat(5, auto); }
+  .counter { left: max(8px, env(safe-area-inset-left)); top: calc(100% + 2px); transform: none; }
+  .counter th, .counter td { min-width: 16px; padding: 0 2px; font-size: 10px; }
   .seat.bottom { bottom: 58px; }
 
   .seat.left, .seat.right { top: 47%; }
@@ -748,13 +751,12 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .plaque .sub { font-size: 9px; }
   /* one row in the top bar, in place of the match info and before the icon buttons (it takes
      its own place in the row, so it never covers them) */
-  .counter { position: static; transform: none; order: 1; flex: none; padding: 2px; grid-template-columns: repeat(15, auto); gap: 1px; }
+  .counter { position: static; transform: none; order: 1; flex: none; padding: 2px; }
   .topbar > .btn.icon:not(:first-child) { order: 2; }
   .topbar.counter-on .meta { display: none; }
   .topbar.counter-on .grow { justify-content: flex-start; }
-  .counter .cc { min-width: 18px; padding: 0 2px; }
-  .counter .cc .l { font-size: 9.5px; }
-  .counter .cc b { font-size: 11.5px; }
+  .counter th, .counter td { min-width: 15px; padding: 0 2px; font-size: 9.5px; }
+  .counter th.corner { font-size: 8.5px; }
   /* dialogs fit the short screen: the result rows in two columns, buttons always in view */
   .modal-back { padding: 8px; }
   .modal { padding: 12px 18px; width: min(580px, 100%); max-height: calc(100vh - 16px); }
