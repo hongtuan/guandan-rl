@@ -1,6 +1,6 @@
 import { cardEl, columns, withIds, sortCards, playCards, miniRow, cardName, RANKS, SUITS, rankOf, arrangeCandidates, arrangeWith, arrangedCards, cardCounter, straightFlushes, suitSvg, PLAY_COLUMNS, playedKinds } from './cards.js';
 import { tributeBox } from './tribute.js';
-import { openSaveDialog, openImportDialog, openReview } from './history.js';
+import { openReview } from './history.js';
 import { sound } from './sound.js';
 import { api, toast, h, seatStore, modal, wsAuth } from './util.js';
 import { isRevealHotkey, twoFingerHold } from './reveal.js';
@@ -54,15 +54,10 @@ export function mountTable(app, roomId, watch) {
   const meta = h('div', { class: 'meta' });
   const helpBtn = h('button', { class: 'btn small icon', title: T('规则与操作'), 'aria-label': T('规则与操作'), onclick: showHelp }, '?');
   const pauseBtn = h('button', { class: 'btn small icon', title: T('暂停'), 'aria-label': T('暂停牌桌'), onclick: () => send({ action: 'pause' }) }, '⏸');
-  // the host sets how long a human player may think (0 = no limit)
-  const timeoutBtn = h('button', { class: 'btn small icon', title: T('出牌时限'), 'aria-label': T('出牌时限'), onclick: showTimeoutDialog }, '⏱');
   // the host deals again at the same level
-  const redealBtn = h('button', { class: 'btn small icon', title: T('重新发牌'), 'aria-label': T('重新发牌'), onclick: redealTable }, '↻');
+  const redealBtn = h('button', { class: 'btn small icon', title: T('重新发牌'), 'aria-label': T('重新发牌'), onclick: redealTable }, '🎲');
   // the host plays the running round again, to see whether the AI thinks the same way
-  const replayBtn = h('button', { class: 'btn small icon', title: T('重玩这局'), 'aria-label': T('重玩这局'), onclick: () => replayRound(false) }, '⟲');
-  // save this round as a file on the server (and read a saved one back)
-  const saveBtn = h('button', { class: 'btn small icon', title: T('保存对局'), 'aria-label': T('保存对局'), onclick: () => openSaveDialog(roomId, seat.token) }, '💾');
-  const importBtn = h('button', { class: 'btn small icon', title: T('导入牌局'), 'aria-label': T('导入牌局'), onclick: () => openImportDialog({ roomId, token: seat.token }) }, '📂');
+  const replayBtn = h('button', { class: 'btn small icon', title: T('重玩这局'), 'aria-label': T('重玩这局'), onclick: () => replayRound(false) }, '🔄');
   // full screen hides the phone browser's address bar (more room for the table)
   // the Android app is fullscreen already (its WebView has no fullscreen API)
   const canFull = !/GuandanApp/.test(navigator.userAgent) && !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
@@ -80,7 +75,7 @@ export function mountTable(app, roomId, watch) {
     }).catch(() => {});
   }
   const counterEl = h('div', { class: 'counter', title: T('记牌器：其他三家手里还剩的牌（不含已出的牌和你的手牌）') });
-  const topbar = h('div', { class: 'topbar' }, backBtn, h('div', { class: 'grow' }, lvBox), meta, timeoutBtn, redealBtn, replayBtn, saveBtn, importBtn, pauseBtn, fullBtn, helpBtn, soundBtn, counterEl);
+  const topbar = h('div', { class: 'topbar' }, backBtn, h('div', { class: 'grow' }, lvBox), meta, redealBtn, replayBtn, pauseBtn, fullBtn, helpBtn, soundBtn, counterEl);
   const board = h('div', { class: 'board' });
   const seatEls = DIR.map((d) => h('div', { class: `seat ${d}` }));
   const zoneEls = DIR.map((d) => h('div', { class: `zone ${d}` }));
@@ -326,11 +321,9 @@ export function mountTable(app, roomId, watch) {
       ? T('积分 {a} : {b}', { a: s.points[ot], b: s.points[1 - ot] })
       : T('第 {n} 场  胜场 {a} : {b}', { n: s.match_no, a: s.score[ot], b: s.score[1 - ot] }) + (scored ? T('  总分 {a} : {b}', { a: s.totals[ot], b: s.totals[1 - ot] }) : '');
     meta.replaceChildren(h('div', {}, h('b', {}, modeName), T('  第 {n} 局', { n: s.round_no })), h('div', {}, line2 + (s.think === 'deep' ? T('  AI 推演搜索') : '') + '  ' + limitText(s)));
-    // only the host may change the clock or deal again
-    timeoutBtn.style.display = (s.status === 'playing' && S.canManage) ? '' : 'none';
+    // only the host may deal again or play the round once more
     redealBtn.style.display = (s.status === 'playing' && S.canManage) ? '' : 'none';
     replayBtn.style.display = (s.status === 'playing' && S.canManage) ? '' : 'none';
-    timeoutBtn.title = T('出牌时限：{x}', { x: limitText(s) });
   }
 
   // How long a human player may think: "不限时" or the number of seconds.
@@ -599,11 +592,12 @@ export function mountTable(app, roomId, watch) {
         kids.push(h('span', { class: 'yourturn' }, T('还贡')),
           h('button', { class: 'btn primary', disabled: S.sel.size !== 1 || S.busy, onclick: doReturn }, T('还给他')));
       } else {
-        // the order of the buttons: the hint, then the play, and the pass after them
+        // the order of the buttons: the hint, then the pass, and the play at the end —
+        // the pass must not sit where the thumb reaches for the play
         kids.push(
           s.hint_available ? h('button', { class: 'btn', disabled: S.busy, onclick: () => send({ action: 'hint' }) }, T('提示')) : null,
-          h('button', { class: 'btn primary', disabled: S.sel.size === 0 || S.busy, onclick: doPlay }, T('出牌')),
-          h('button', { class: 'btn', disabled: s.is_leading || S.busy, onclick: doPass }, T('过')));
+          h('button', { class: 'btn', disabled: s.is_leading || S.busy, onclick: doPass }, T('过')),
+          h('button', { class: 'btn primary', disabled: S.sel.size === 0 || S.busy, onclick: doPlay }, T('出牌')));
       }
     } else if (s.phase < 2) {
       const cur = s.current;
@@ -1239,17 +1233,17 @@ export function mountTable(app, roomId, watch) {
 
   // ------------------------------------------------------------ misc
   function redealTable() {
-    const box = h('div', {}, h('h2', {}, T('重新发牌？')), h('div', { class: 'sub' }, T('按当前级牌重新给四家发牌，这一局的手牌和进度都作废。')));
+    const box = h('div', {}, h('h2', {}, T('重新发牌？')), h('div', { class: 'sub' }, T('不满意当前发到手的牌，要求重新发牌')));
     const m = modal(box, { onClose: () => {} });
     box.appendChild(h('div', { class: 'actions' },
       h('button', { class: 'btn', onclick: () => m.close() }, T('取消')),
-      h('button', { class: 'btn primary', onclick: () => { m.close(); send({ action: 'redeal' }); } }, T('重新发牌'))));
+      h('button', { class: 'btn primary', onclick: () => { m.close(); send({ action: 'redeal' }); } }, T('确认'))));
   }
 
   // Play a round again: `ended` is the round that just ended (the button in the result
   // dialog), otherwise the round that is being played.
   function replayRound(ended) {
-    const box = h('div', {}, h('h2', {}, T('重玩这局？')), h('div', { class: 'sub' }, T('回到本局发牌时的手牌，重新打一遍，看看 AI 的想法是否一致。')));
+    const box = h('div', {}, h('h2', {}, T('重玩这局？')), h('div', { class: 'sub' }, T('感觉没发挥好，要求重玩这局牌')));
     const m = modal(box, { onClose: () => {} });
     box.appendChild(h('div', { class: 'actions' },
       h('button', { class: 'btn', onclick: () => m.close() }, T('取消')),
@@ -1257,7 +1251,7 @@ export function mountTable(app, roomId, watch) {
         m.close();
         if (S.modal) { S.modal.close(); S.modal = null; }  // the result dialog makes way for the replay
         send({ action: 'replay', ended: !!ended });
-      } }, T('重玩这局'))));
+      } }, T('确定'))));
   }
 
   // 复盘: look at the round that just ended — the hands at the start, every play of the
@@ -1323,24 +1317,6 @@ export function mountTable(app, roomId, watch) {
     if (code === 'forced') return T('只有这一手可出');
     if (code === 'timeout') return T('思考超时，按网络快招出牌');
     return T('按网络首选出牌');
-  }
-
-  function showTimeoutDialog() {
-    const s = S.s;
-    const box = h('div', {},
-      h('h2', {}, T('出牌时限')),
-      h('div', { class: 'sub' }, T('真人玩家每次出牌的时限。不限时则一直等到玩家出牌；AI 永远最多想 30 秒。')));
-    const list = h('div', { class: 'result-list' });
-    const opts = [[0, T('不限时')], [15, T('15 秒')], [20, T('20 秒')], [30, T('30 秒')], [60, T('60 秒')]];
-    for (const [v, label] of opts) {
-      const on = s && s.timeout === v;
-      list.appendChild(h('button', {
-        class: 'btn', style: { width: '100%' + (on ? ';font-weight:700' : '') },
-        onclick: () => { m.close(); send({ action: 'set_timeout', timeout: v }); },
-      }, label));
-    }
-    box.append(list, h('div', { class: 'actions' }, h('button', { class: 'btn small', onclick: () => m.close() }, T('取消'))));
-    const m = modal(box, { onClose: () => {} });
   }
 
   function showHelp() {

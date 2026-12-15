@@ -23,14 +23,15 @@ def body(src: str, start: str, end: str) -> str:
     return src[i:j]
 
 
-def test_the_pass_button_is_called_过_and_comes_after_the_play():
+def test_the_pass_button_is_called_过_and_does_not_sit_at_the_thumb():
+    """过 must not be where the thumb reaches for 出牌: the order is 提示 → 过 → 出牌."""
     src = source("table.js")
     bar = body(src, "function renderActions()", "// tools: a bar under the hand")
     hint = bar.find("T('提示')")
-    play = bar.find("T('出牌')")
     skip = bar.find("T('过')")
-    assert -1 not in (hint, play, skip), "the action bar is missing a button"
-    assert hint < play < skip, "the buttons are in the wrong order: hint, play, skip"
+    play = bar.find("T('出牌')")
+    assert -1 not in (hint, skip, play), "the action bar is missing a button"
+    assert hint < skip < play, "the buttons are in the wrong order: hint, pass, play"
     # and nothing on the page says 不出 any more
     for name in ("table.js", "history.js"):
         assert "T('不出')" not in source(name), f"{name} still shows 不出"
@@ -63,17 +64,49 @@ def test_the_own_chip_of_the_player_stands_in_front_of_the_buttons():
     assert re.search(r"\.me-slot\s*\{[^}]*display:\s*flex", css), "the chip has no place"
 
 
-def test_the_result_dialog_has_no_save_button():
-    """打完了的那一局自己会记下来（牌局记录开关），结算弹窗里只剩下一局 / 复盘 / 重玩这局 / 离开。"""
+def test_there_is_no_save_button_on_the_table():
+    """打完了的那一局自己会记下来（牌局记录开关），牌桌上和结算弹窗里都没有保存对局的按钮。"""
     src = source("table.js")
     dialog = body(src, "function showResult()", "// ------------------------------------------------------------ animations")
     assert "openSaveDialog" not in dialog, "the result dialog still has a save button"
     assert "T('保存对局')" not in dialog, "the result dialog still has a save button"
-    # the 💾 button on the table itself is still there
-    assert "openSaveDialog(roomId, seat.token)" in src, "the save button on the table is gone"
+    assert "openSaveDialog" not in src, "the table still has a save button"
     # and the save dialog only knows the round that is being played
     hist = source("history.js")
     assert "opts.ended" not in hist, "the save dialog still has the ended round"
+
+
+def test_the_top_bar_has_only_the_buttons_that_are_still_needed():
+    """顶栏只剩真正用得上的：重新发牌、重玩这局、暂停、全屏、帮助、音效。"""
+    src = source("table.js")
+    bar = body(src, "const topbar = h('div'", "const board = h('div'")
+    for gone in ("timeoutBtn", "saveBtn", "importBtn"):
+        assert gone not in bar, f"the top bar still has {gone}"
+    for stays in ("redealBtn", "replayBtn", "pauseBtn"):
+        assert stays in bar, f"the top bar lost {stays}"
+    # the turn clock is set when the table is opened, not in the middle of a round
+    assert "showTimeoutDialog" not in src, "the table still opens the turn clock dialog"
+    # the import dialog is not opened from the table any more
+    assert "openImportDialog" not in src, "the table still opens the import dialog"
+
+
+def test_the_deal_and_the_replay_have_an_icon_of_their_own():
+    """重新发牌是骰子，重玩这局是逆时针箭头：两个图标不能像。"""
+    src = source("table.js")
+    assert "'🎲'" in src, "the deal button has no dice"
+    assert "'🔄'" in src, "the replay button has no arrow"
+    assert "'↻'" not in src and "'⟲'" not in src, "the old icons are still there"
+
+
+def test_the_two_confirm_dialogs_say_what_they_do():
+    """重新发牌和重玩这局的确认框：话说清楚，按钮就叫确认 / 确定。"""
+    src = source("table.js")
+    redeal = body(src, "function redealTable()", "// Play a round again")
+    assert "T('不满意当前发到手的牌，要求重新发牌')" in redeal, "the redeal dialog does not say that"
+    assert "T('确认')" in redeal, "the redeal dialog has no confirm button"
+    replay = body(src, "function replayRound(ended)", "// 复盘: look at the round")
+    assert "T('感觉没发挥好，要求重玩这局牌')" in replay, "the replay dialog does not say that"
+    assert "T('确定')" in replay, "the replay dialog has no ok button"
 
 
 def test_the_result_dialog_has_no_end_table_button():

@@ -64,7 +64,10 @@ async function viewHome() {
     } catch {}
     if (!historySlot.childNodes.length) {
       // the saved rounds are read once (they only change when a round is saved)
-      historyPanel().then((p) => { if (!stopped) historySlot.replaceChildren(p); }).catch(() => {});
+      // a round can be played back on the table the device is sitting at, if there is one
+      const mine = seatStore.get();
+      historyPanel(mine ? { roomId: mine.room, token: mine.token } : {})
+        .then((p) => { if (!stopped) historySlot.replaceChildren(p); }).catch(() => {});
     }
     if (!stopped) timer = setTimeout(refresh, 3000);
   }

@@ -482,7 +482,9 @@ async function playBackByRecord(rec, opts) {
 }
 
 // ------------------------------------------------------------------ 首页的记录列表
-export async function historyPanel() {
+// opts.roomId / opts.token: the table the device is sitting at — with them every round
+// can be played back on that table (the table itself has no import button any more).
+export async function historyPanel(opts = {}) {
   const box = h('div', { class: 'panel' });
   box.appendChild(h('h2', {}, T('牌局记录')));
   const list = h('div', { class: 'result-list' });
@@ -497,10 +499,10 @@ export async function historyPanel() {
   }
   const files = data.files || [];
   if (!files.length) {
-    list.replaceChildren(h('div', { class: 'muted' }, T('还没有保存过牌局。在牌桌上点“保存对局”就会存到这里。')));
+    list.replaceChildren(h('div', { class: 'muted' }, T('还没有保存过牌局。开桌时打开「记录牌局历史」，每一局结束后就会存到这里。')));
     return box;
   }
-  list.replaceChildren(pagedList(files, {}));
+  list.replaceChildren(pagedList(files, opts));
   return box;
 }
 
