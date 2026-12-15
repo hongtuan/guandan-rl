@@ -1,5 +1,5 @@
-"""The 点评 box in the result dialog: what the player types goes to the server, and what
-was typed is not thrown away when the dialog is rebuilt.
+"""The 点评 box in the result dialog: what the player types goes to the server when the
+dialog is closed, and an empty box is not saved at all.
 
 The box is a module of its own (web/js/comment.js), so it can be driven here with a
 small DOM stub — the same one the counter table uses.
@@ -60,20 +60,24 @@ const { createCommentBox } = await import(process.argv[2]);
 // the box the result dialog puts into the page
 const box = createCommentBox({ room: 'room1', token: 'tok1' });
 const ta = box.ta;
-const btn = box.el.children[2].children[0];
+
+// the label, and the fact that there is no button any more
+const label = String(box.el.children[0].children[0] ?? '');
+const buttons = box.el.children.filter((c) => c.className === 'actions').length;
 
 // what the player types
 ta.value = '这局接风那手打得好';
 ta.dispatch('input');
-console.log(JSON.stringify({ text: box.text, taValue: ta.value }));
+console.log(JSON.stringify({ text: box.text, taValue: ta.value, label, buttons,
+                             maxlength: ta.attrs.maxlength }));
 
-// clicking 点评 sends it to the server
-await btn.onclick();
+// closing the dialog sends it to the server
+await box.save();
 console.log(JSON.stringify({ posts: globalThis.__posts }));
 
 // an empty comment is not sent
 const empty = createCommentBox({ room: 'room1', token: 'tok1' });
-await empty.el.children[2].children[0].onclick();
+await empty.save();
 console.log(JSON.stringify({ postsAfterEmpty: globalThis.__posts.length }));
 
 // the text can be set from the outside (a new round starts)
@@ -108,7 +112,7 @@ def run(tmp_path):
 
 
 def test_what_is_typed_is_what_is_sent(tmp_path):
-    """The comment goes to the server as it was written."""
+    """Closing the dialog puts the comment into the record file, as it was written."""
     out = run(tmp_path)
     typed, sent = out[0], out[1]
     assert typed["text"] == "这局接风那手打得好"
@@ -130,3 +134,23 @@ def test_the_box_can_be_filled_from_the_outside(tmp_path):
     out = run(tmp_path)
     assert out[3]["text"] == "下一局的点评"
     assert out[3]["taValue"] == "下一局的点评"
+
+
+def test_the_box_says_what_it_is_and_has_no_button(tmp_path):
+    """「记录本局打牌体验(64字以内)」，没有点评按钮（关掉弹窗就存）。"""
+    out = run(tmp_path)
+    typed = out[0]
+    assert typed["label"] == "记录本局打牌体验(64字以内)", typed
+    assert typed["buttons"] == 0, "the comment box still has a button"
+    assert str(typed["maxlength"]) == "64", "the box takes more than 64 characters"
+
+
+def test_the_result_dialog_saves_the_comment_when_it_is_closed():
+    """关掉结算弹窗（或者点下一局）就把点评存进这一局的对局文件。"""
+    src = open(os.path.join(JS_DIR, "table.js"), encoding="utf-8").read()
+    dialog = src[src.index("function showResult()"):src.index("// ------------------------------------------------------------ animations")]
+    assert "onClose: () => saveComment()" in dialog, "closing the dialog does not save the comment"
+    assert "saveComment(); send({ action: 'ready' })" in dialog, "the next round does not save it"
+    assert "function saveComment()" in src, "there is no saveComment"
+    # the 点评 button is gone from the box
+    assert "T('点评')" not in open(os.path.join(JS_DIR, "comment.js"), encoding="utf-8").read()

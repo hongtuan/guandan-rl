@@ -1084,7 +1084,7 @@ export function mountTable(app, roomId, watch) {
         rows, change,
         (you() >= 0 || S.canManage) ? S.commentBox.el : null,
         h('div', { class: 'actions' },
-          you() >= 0 ? h('button', { class: 'btn primary', disabled: meReady, onclick: () => send({ action: 'ready' }) }, meReady ? T('已准备') : btnText) : null,
+          you() >= 0 ? h('button', { class: 'btn primary', disabled: meReady, onclick: () => { saveComment(); send({ action: 'ready' }); } }, meReady ? T('已准备') : btnText) : null,
           canReview() ? h('button', { class: 'btn', onclick: () => reviewEnded() }, T('复盘')) : null,
           canReplay() ? h('button', { class: 'btn', onclick: () => replayRound(true) }, T('重玩这局')) : null,
           h('button', { class: 'btn', onclick: leave }, T('离开'))),
@@ -1093,9 +1093,16 @@ export function mountTable(app, roomId, watch) {
       if (hadFocus) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
     };
     fill();
-    S.modal = modal(box);
+    // closing the dialog puts what was written into the record file of the round
+    S.modal = modal(box, { onClose: () => saveComment() });
     S.modal.update = fill;
     if (weWin) sound.win(); else sound.lose();
+  }
+
+  // The comment on the round that just ended: it goes into the record file of that round.
+  // An empty box is not saved at all.
+  function saveComment() {
+    if (S.commentBox) S.commentBox.save();
   }
 
   // ------------------------------------------------------------ animations

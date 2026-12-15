@@ -101,7 +101,6 @@ const CORE = {
   '只有桌上的玩家或房主可以导入牌局': 'Only the players at the table or the host can load a recording',
   '只有桌上的玩家或房主可以复盘': 'Only the players at the table or the host can review the round',
   '只有桌上的玩家或房主可以点评': 'Only the players at the table or the host can comment',
-  '点评不能为空': 'The comment is empty',
   '还没有打完的一局牌': 'No round has finished yet',
   '密码错误次数太多，请 5 分钟后再试': 'Too many wrong passwords. Try again in 5 minutes',
   '房主还没有设置房主密码': 'The host has not set a host password',
