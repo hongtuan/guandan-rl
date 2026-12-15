@@ -351,25 +351,23 @@ async function viewSetup() {
     root.replaceChildren(
       h('div', { class: 'nav' }, h('a', { class: 'btn small', href: '#/' }, T('返回')), h('span', { class: 'title' }, T('开一桌')), h('span', { class: 'spacer' })),
       h('div', { class: 'setup' },
-        h('div', { class: 'opts' },
-          h('div', { class: 'panel' }, h('h2', {}, T('玩法长度')),
-            radios('length', [
-              { value: 'quick', title: T('快速模式'), desc: T('随机级牌，单局结算') },
-              { value: 'full', title: T('竞技模式'), desc: T('从 2 打到 A，进贡还贡') },
-            ], cfg.length, (v) => { cfg.length = v; changed(); })),
-          h('div', { class: 'panel' },
-            h('div', { class: 'start-line' },
-              h('span', { class: 'lbl' }, T('你的昵称')),
-              nameInput,
-              h('button', { class: 'btn', title: T('模式、出牌时限、计分、服务设置、AI 设置都在这里'), onclick: openAdvanced }, T('高级设置')),
-              h('button', { class: 'btn primary', disabled: !models.length, onclick: start }, humans === 0 ? T('开始观战') : T('开桌')))),
-        ),
         h('div', { class: 'panel' }, h('h2', {}, T('座位')),
           h('p', { class: 'muted', style: { margin: '0 0 6px', fontSize: '13px' } }, teach ? T('教学模式固定为你与三个 AI。') : T('对家是你的队友。设为“玩家”的座位，可由同一 WiFi 下的手机或电脑扫码加入。')),
           mini,
           h('p', { class: 'dim', style: { fontSize: '13px' } }, humans === 0 ? T('四个座位都是 AI：你将以观战者身份旁观（可看到所有手牌）。')
             : !cfg.hostPlays ? T('开桌后用手机扫牌桌上的二维码入座（共 {n} 个玩家座位）。', { n: humans })
             : humans > 1 ? (humans === 2 ? T('需要另外 1 位玩家通过局域网加入后才会开始。') : T('需要另外 {n} 位玩家通过局域网加入后才会开始。', { n: humans - 1 })) : ''),
+          // the length of the game and the name of the player stand under the table
+          h('div', { class: 'field', style: { marginTop: '14px' } }, h('label', {}, T('玩法长度')),
+            radios('length', [
+              { value: 'quick', title: T('快速模式'), desc: T('随机级牌，单局结算') },
+              { value: 'full', title: T('竞技模式'), desc: T('从 2 打到 A，进贡还贡') },
+            ], cfg.length, (v) => { cfg.length = v; changed(); })),
+          h('div', { class: 'start-line', style: { marginTop: '14px' } },
+            h('span', { class: 'lbl' }, T('你的昵称')),
+            nameInput,
+            h('button', { class: 'btn', title: T('模式、出牌时限、计分、服务设置、AI 设置都在这里'), onclick: openAdvanced }, T('高级设置')),
+            h('button', { class: 'btn primary', disabled: !models.length, onclick: start }, humans === 0 ? T('开始观战') : T('开桌'))),
           warn,
         ),
       ),

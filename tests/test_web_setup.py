@@ -44,6 +44,11 @@ def test_the_length_of_the_game_and_the_name_are_by_the_start_button():
     start_at = page.index("onclick: start")
     assert page.index("T('玩法长度')") < start_at, "the length of the game is not on the page"
     assert page.index("T('你的昵称')") < start_at, "the name is not next to the start button"
+    # one panel only: the seats, and under the table the length and the name
+    assert page.count("class: 'panel'") == 1, "the setup page should be one panel"
+    mini_at = page.index("mini,")
+    assert mini_at < page.index("T('玩法长度')") < page.index("T('你的昵称')"), \
+        "the length and the name stand under the table"
 
 
 def test_the_other_settings_are_in_the_advanced_window():
