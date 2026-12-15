@@ -115,8 +115,15 @@ for (const t of ['出牌时限', '计分', '牌局记录', 'AI 思考方式']) {
   if (has(t)) problems.push(t + ' is still on the page');
 }
 // the match mode is the one that is on
-const on = all.filter((n) => (n.className || '').includes('choice') && (n.className || '').includes('on'));
+const on = all.filter((n) => (n.className || '').includes('radio') && (n.className || '').includes('on'));
 if (!on.length || !on.some((n) => textOf(n).includes('竞技模式'))) problems.push('the match mode is not the default');
+// the length of the game is a pair of radio buttons
+const radios = all.filter((n) => n.tagName === 'INPUT' && n.attrs && n.attrs.type === 'radio');
+if (radios.length < 2) problems.push('the length of the game is not a pair of radio buttons');
+// the seats are named after the compass
+for (const t of ['下南', '右东', '上北', '左西']) {
+  if (!text.includes(t)) problems.push('the seat ' + t + ' is missing');
+}
 // the start button opens a table
 const btn = all.find((n) => n.tagName === 'BUTTON' && textOf(n).trim() === '开桌');
 if (!btn) problems.push('no start button');
@@ -141,7 +148,7 @@ if (adv && adv.onclick) {
   const body = globalThis.document.body;
   const advAll = walk(body);
   const advText = advAll.map((n) => textOf(n)).join('|');
-  for (const t of ['模式', '出牌时限', '牌局记录', 'AI 思考方式', 'AI 模型', 'AI 出牌速度', '只做主机']) {
+  for (const t of ['模式', '出牌时限', '服务设置', 'AI 设置', 'AI 模型', 'AI 出牌速度', '记录牌局历史', '这台电脑只做主机']) {
     if (!advText.includes(t)) problems.push('the advanced window has no ' + t);
   }
   // the scoring only matters in the quick mode: it appears when the length is changed

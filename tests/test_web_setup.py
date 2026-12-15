@@ -51,7 +51,7 @@ def test_the_other_settings_are_in_the_advanced_window():
     setup = between(src, "async function viewSetup()", "async function start()")
     advanced = between(setup, "function advancedPanels()", "function openAdvanced()")
     page = between(src, "  function render() {\n    const teach = cfg.mode === 'teach';", "  async function start() {")
-    for title in ("模式", "出牌时限", "计分", "牌局记录", "AI 思考方式"):
+    for title in ("模式", "出牌时限", "计分", "服务设置", "AI 设置"):
         assert f"T('{title}')" in advanced, f"{title} is not in the advanced settings"
         assert f"T('{title}')" not in page, f"{title} is still on the page"
     # the model and the speed of the AI go with the way the AI thinks
@@ -60,8 +60,8 @@ def test_the_other_settings_are_in_the_advanced_window():
     assert "T('AI 模型')" not in page
     assert "T('AI 出牌速度')" not in page
     # 只做主机 is a switch in the advanced settings, not a choice on the page
-    assert "T('只做主机')" in advanced
-    assert "T('只做主机')" not in page
+    assert "只做主机" in advanced
+    assert "只做主机" not in page
     assert "T('入座打牌')" not in setup, "the host always plays unless the switch says not"
     # the window opens from a button next to the start button
     assert "T('高级设置')" in page

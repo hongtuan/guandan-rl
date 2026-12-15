@@ -7,7 +7,7 @@ import { api, toast, h, seatStore, nameStore, modal, fillModelSelect, getMe, adm
 import { T, tr, lang, setLang } from './i18n.js';
 import { historyPanel } from './history.js';
 
-const SEAT_POS = ['下（你）', '右（下家）', '上（对家）', '左（上家）'];
+const SEAT_POS = ['下南', '右东', '上北', '左西'];
 const app = document.getElementById('app');
 let cleanup = null;
 document.title = T('掼蛋 AI');
@@ -242,6 +242,14 @@ async function viewSetup() {
     const on = btns.find((b) => b && b.classList.contains('on'));
     return h('div', { class: 'choice-wrap' }, h('div', { class: 'choice-row', ...attrs }, ...btns), h('div', { class: 'choice-desc' }, on ? on.dataset.desc : ''));
   };
+  // a group of radio buttons: the options side by side, each with a title and a short line.
+  // They take much less room than the cards above.
+  const radios = (name, options, current, onpick, many) => h('div', { class: 'radios' + (many ? ' many' : '') },
+    ...options.map((o) => {
+      const on = o.value === current;
+      const input = h('input', { type: 'radio', name, checked: on, onchange: () => { if (!on) onpick(o.value); } });
+      return h('label', { class: 'radio' + (on ? ' on' : '') }, input, h('b', {}, o.title), o.desc ? h('span', {}, o.desc) : null);
+    }));
 
   // The settings that do not change from hand to hand are behind the 高级设置 button; the
   // window is drawn again when one of them changes.
@@ -257,52 +265,51 @@ async function viewSetup() {
     const teach = cfg.mode === 'teach';
     const out = [];
     out.push(h('div', { class: 'panel' }, h('h2', {}, T('模式')),
-      crow({},
-        choice(teach, T('教学模式'), T('你和三个 AI 对局。不限时，可以让 AI 给出出牌建议、点评你的出牌，也可以明牌查看所有人的手牌。'), () => { cfg.mode = 'teach'; changed(); }),
-        choice(!teach, T('实战模式'), T('与 AI 或局域网玩家对局。出牌时限可设置（默认不限时）；看不到别人的牌，自己出完后可以看队友的牌。'), () => { cfg.mode = 'real'; changed(); }),
-      )));
+      radios('adv-mode', [
+        { value: 'teach', title: T('教学模式'), desc: T('你和三个 AI 对局，可以看 AI 的建议和点评。') },
+        { value: 'real', title: T('实战模式'), desc: T('和 AI 或局域网玩家对局，看不到别人的牌。') },
+      ], cfg.mode, (v) => { cfg.mode = v; changed(); })));
     out.push(h('div', { class: 'panel' }, h('h2', {}, T('出牌时限')),
-      crow({ style: { gridTemplateColumns: '1fr 1fr 1fr' } },
-        choice(cfg.timeout === 0, T('不限时'), T('真人慢慢想，AI 一直等着。'), () => { cfg.timeout = 0; changed(); }),
-        choice(cfg.timeout === 15, T('15 秒'), T('每步出牌限时 15 秒。'), () => { cfg.timeout = 15; changed(); }),
-        choice(cfg.timeout === 20, T('20 秒'), T('每步出牌限时 20 秒。'), () => { cfg.timeout = 20; changed(); }),
-        choice(cfg.timeout === 30, T('30 秒'), T('每步出牌限时 30 秒。'), () => { cfg.timeout = 30; changed(); }),
-        choice(cfg.timeout === 60, T('60 秒'), T('每步出牌限时 60 秒。'), () => { cfg.timeout = 60; changed(); }),
-      ),
+      radios('adv-timeout', [
+        { value: 0, title: T('不限时'), desc: T('慢慢想') },
+        { value: 15, title: T('15 秒') },
+        { value: 20, title: T('20 秒') },
+        { value: 30, title: T('30 秒') },
+        { value: 60, title: T('60 秒') },
+      ], cfg.timeout, (v) => { cfg.timeout = v; changed(); }, true),
       h('p', { class: 'dim', style: { fontSize: '12.5px', margin: '10px 0 0' } },
-        T('不限时适合一个真人和三个 AI 一起玩；限时快到了时其他真人会收到提醒，超时后由系统代过牌（不会用 AI 替你出牌）。AI 自己最多想 30 秒。对局中房主也能随时改。'))));
+        T('每步出牌的时限，超时后由系统代过牌（不会用 AI 替你出牌）。AI 自己最多想 30 秒，对局中还能改。'))));
     if (cfg.length === 'quick') out.push(h('div', { class: 'panel' }, h('h2', {}, T('计分')),
-      crow({ style: { gridTemplateColumns: '1fr 1fr 1fr' } },
-        choice(cfg.scoring === 'none', T('只算升级'), T('按升级数结算：双上 3、一三游 2、一四游 1。'), () => { cfg.scoring = 'none'; changed(); }),
-        choice(cfg.scoring === 'standard', T('标准倍数'), T('底分同升级数；6 张以上炸弹、同花顺、天王炸每出一个翻一倍，封顶 16 倍。'), () => { cfg.scoring = 'standard'; changed(); }),
-        choice(cfg.scoring === 'all', T('全炸翻倍'), T('每出一个炸弹（含同花顺、天王炸）翻一倍，封顶 256 倍。'), () => { cfg.scoring = 'all'; changed(); }),
-      ),
+      radios('adv-scoring', [
+        { value: 'none', title: T('只算升级'), desc: T('按升级数结算') },
+        { value: 'standard', title: T('标准倍数'), desc: T('炸弹翻倍，封顶 16 倍') },
+        { value: 'all', title: T('全炸翻倍'), desc: T('每个炸弹翻倍，封顶 256 倍') },
+      ], cfg.scoring, (v) => { cfg.scoring = v; changed(); }, true),
       cfg.scoring !== 'none' ? h('p', { class: 'dim', style: { fontSize: '12.5px', margin: '10px 0 0' } },
-        T('倍数只影响每局结算的积分，AI 的打法不变，仍以赢下本局、多升级为目标。')) : null));
-    // every round is written to the server's history folder (the host decides the default)
+        T('倍数只影响每局结算的积分，AI 的打法不变。')) : null));
+    // the settings of the server: the history and whether this device only hosts
     const recCb = h('input', { type: 'checkbox', onchange: (e) => { cfg.recordHistory = e.target.checked; } });
     recCb.checked = cfg.recordHistory;
-    out.push(h('div', { class: 'panel' }, h('h2', {}, T('牌局记录')),
-      h('label', { class: 'perm-row' }, recCb,
-        h('span', {}, h('b', {}, T('记录牌局历史')),
-          h('span', { class: 'dim' }, T('每一局牌结束时，自动在服务器的 playHistory 目录里存一个文件，之后可以导入复盘。'))))));
-    const spd = h('span', { class: 'dim' }, `${cfg.ai_speed}×`);
-    const speed = h('input', { type: 'range', min: 0.5, max: 3, step: 0.25, value: cfg.ai_speed, oninput: (e) => { cfg.ai_speed = +e.target.value; spd.textContent = `${cfg.ai_speed}×`; } });
-    out.push(h('div', { class: 'panel' }, h('h2', {}, T('AI 思考方式')),
-      crow({},
-        choice(cfg.think === 'fast', T('神经网络'), T('推荐。中盘与还贡关键步做多世界推演，后段（剩 26 张内）做动作似然校准的精确残局搜索。响应迅速。'), () => { cfg.think = 'fast'; changed(); }),
-        choice(cfg.think === 'deep', T('深度残局搜索'), T('推演范围更广、残局精确搜索从剩 30 张就开始，推测的局面更多，实力更强。'), () => { cfg.think = 'deep'; changed(); }),
-      ),
-      h('div', { class: 'field', style: { marginTop: '14px' } }, h('label', {}, T('AI 模型')),
-        models.length ? modelSelect(cfg.model, (v) => { cfg.model = v; }) : h('div', { class: 'dim' }, T('还没有模型：请先到训练中心训练，或下载 Release 中的模型。'))),
-      h('div', { class: 'field', style: { marginTop: '12px' } }, h('label', {}, h('span', {}, T('AI 出牌速度') + ' '), spd), speed)));
-    // 只做主机: the device that opens the table does not take a seat
     const hostOnly = h('input', { type: 'checkbox', onchange: (e) => { cfg.hostPlays = !e.target.checked; changed(); } });
     hostOnly.checked = !cfg.hostPlays;
-    out.push(h('div', { class: 'panel' }, h('h2', {}, T('只做主机')),
+    out.push(h('div', { class: 'panel' }, h('h2', {}, T('服务设置')),
+      h('label', { class: 'perm-row' }, recCb,
+        h('span', {}, h('b', {}, T('记录牌局历史')),
+          h('span', { class: 'dim' }, T('每局结束时在服务器上存一个文件，之后可以导入复盘。')))),
       h('label', { class: 'perm-row' }, hostOnly,
         h('span', {}, h('b', {}, T('这台{d}只做主机', { d: dev() })),
-          h('span', { class: 'dim' }, T('开桌的设备不占座位：座位都留给手机或其他设备扫码入座，开桌的设备只能观战。'))))));
+          h('span', { class: 'dim' }, T('开桌的设备不占座位，玩家从手机扫码入座。'))))));
+    const spd = h('span', { class: 'dim' }, `${cfg.ai_speed}×`);
+    const speed = h('input', { type: 'range', min: 0.5, max: 3, step: 0.25, value: cfg.ai_speed, oninput: (e) => { cfg.ai_speed = +e.target.value; spd.textContent = `${cfg.ai_speed}×`; } });
+    out.push(h('div', { class: 'panel' }, h('h2', {}, T('AI 设置')),
+      radios('adv-think', [
+        { value: 'fast', title: T('神经网络'), desc: T('推荐：多世界推演 + 残局精确搜索，响应快。') },
+        { value: 'deep', title: T('深度残局搜索'), desc: T('推演更广、残局搜索从 30 张开始，更强。') },
+      ], cfg.think, (v) => { cfg.think = v; changed(); }),
+      h('div', { class: 'grid2', style: { marginTop: '14px' } },
+        h('div', { class: 'field' }, h('label', {}, T('AI 模型')),
+          models.length ? modelSelect(cfg.model, (v) => { cfg.model = v; }) : h('div', { class: 'dim' }, T('还没有模型：请先到训练中心训练，或下载 Release 中的模型。'))),
+        h('div', { class: 'field' }, h('label', {}, h('span', {}, T('AI 出牌速度') + ' '), spd), speed))));
     return out;
   }
 
@@ -346,14 +353,15 @@ async function viewSetup() {
       h('div', { class: 'setup' },
         h('div', { class: 'opts' },
           h('div', { class: 'panel' }, h('h2', {}, T('玩法长度')),
-            crow({},
-              choice(cfg.length === 'quick', T('快速模式'), T('每局随机抽一个级牌，单局结算积分，不进贡。适合随时开打。'), () => { cfg.length = 'quick'; changed(); }),
-              choice(cfg.length === 'full', T('竞技模式'), T('从 2 打到 A：双上升三级、进贡还贡、抗贡、接风，过 A 才算赢。'), () => { cfg.length = 'full'; changed(); }),
-            )),
-          h('div', { class: 'panel' }, h('h2', {}, T('开桌')),
-            h('div', { class: 'field' }, h('label', {}, T('你的昵称')), nameInput),
-            h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '16px', flexWrap: 'wrap' } },
-              h('button', { class: 'btn', title: T('模式、出牌时限、计分、牌局记录、AI 思考方式等都在这里'), onclick: openAdvanced }, T('高级设置')),
+            radios('length', [
+              { value: 'quick', title: T('快速模式'), desc: T('随机级牌，单局结算') },
+              { value: 'full', title: T('竞技模式'), desc: T('从 2 打到 A，进贡还贡') },
+            ], cfg.length, (v) => { cfg.length = v; changed(); })),
+          h('div', { class: 'panel' },
+            h('div', { class: 'start-line' },
+              h('span', { class: 'lbl' }, T('你的昵称')),
+              nameInput,
+              h('button', { class: 'btn', title: T('模式、出牌时限、计分、服务设置、AI 设置都在这里'), onclick: openAdvanced }, T('高级设置')),
               h('button', { class: 'btn primary', disabled: !models.length, onclick: start }, humans === 0 ? T('开始观战') : T('开桌')))),
         ),
         h('div', { class: 'panel' }, h('h2', {}, T('座位')),

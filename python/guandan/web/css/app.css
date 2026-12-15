@@ -168,6 +168,19 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 /* ---------- setup ---------- */
 .setup { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
 .setup .opts { display: grid; gap: 18px; align-content: start; }
+/* a group of radio buttons: the options side by side, each with a title and a short line */
+.radios { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.radios.many { grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); }
+.radio { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 2px 8px; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, 0.18); cursor: pointer; }
+.radio.on { border-color: var(--brass); background: rgba(200, 162, 90, 0.12); }
+.radio input { accent-color: var(--brass); margin: 0; }
+.radio b { font-family: var(--serif); font-size: 15px; letter-spacing: 0.04em; }
+.radio span { grid-column: 2; font-size: 12px; color: var(--text-2); line-height: 1.4; }
+/* the row that starts the table: the name, the settings and the button */
+.start-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.start-line .lbl { font-size: 13px; color: var(--text-2); white-space: nowrap; }
+.start-line input[type=text] { flex: 0 1 150px; width: auto; }
 .choice-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .choice-desc { display: none; }
 .choice {
