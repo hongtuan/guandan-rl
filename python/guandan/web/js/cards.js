@@ -106,6 +106,75 @@ export function miniRow(cards, level, size = 'm', max = 30) {
   return row;
 }
 
+// ---------------------------------------------------------------- 出牌展示 (the cards on the table)
+// The kinds of a play (the engine's, src/moves.rs).
+export const KIND = { PASS: 0, SINGLE: 1, PAIR: 2, TRIPLE: 3, HOUSE: 4, STRAIGHT: 5, TUBE: 6, PLATE: 7, BOMB: 8, FLUSH: 9, JOKER_BOMB: 10 };
+
+// The engine's rank sequence (src/cards.rs seq_rank): the position 0 is A, 1 is 2, … 13 is A.
+// Five positions in a row are a straight, so A2345 starts at 0 and 10JQKA at 9.
+const seqRank = (pos) => (pos === 0 ? 12 : pos - 1);
+
+// The rank a move key stands for (the engine's rank_from_strength): the level card sits just
+// below the small joker.
+const rankFromStrength = (key, level) => (key >= 14 ? key - 1 : key === 13 ? level : key);
+
+// The ranks of a combination and how many cards of each rank it holds: [[rank, count], …].
+// A run (a straight, three pairs in a row, two triples in a row) follows the engine's
+// sequence, so its ranks come out from small to large.
+function comboSpec(cards, level, kind, key) {
+  const seq = (n) => Array.from({ length: n }, (_, i) => seqRank(key + i));
+  if (kind === KIND.STRAIGHT || kind === KIND.FLUSH) return seq(5).map((r) => [r, 1]);
+  if (kind === KIND.TUBE) return seq(3).map((r) => [r, 2]);
+  if (kind === KIND.PLATE) return seq(2).map((r) => [r, 3]);
+  if (kind === KIND.BOMB || kind === KIND.TRIPLE || kind === KIND.PAIR || kind === KIND.SINGLE) {
+    return [[rankFromStrength(key, level), cards.length]];
+  }
+  if (kind === KIND.HOUSE) {
+    const wild = level * 4 + 1;
+    const triple = rankFromStrength(key, level);
+    const ranks = [...new Set(cards.filter((t) => t !== wild && t < 52).map(rankOf))];
+    const pair = ranks.find((r) => r !== triple);
+    if (pair == null) return null;
+    // the triple comes first, unless the pair is the bigger rank (the cards were shown in
+    // the order of their strength before)
+    const spec = [[triple, 3], [pair, 2]];
+    if (strength(pair, level) > strength(triple, level)) spec.reverse();
+    return spec;
+  }
+  return null;   // the joker bomb and anything the engine has more kinds for
+}
+
+// The cards of a play in the order they are shown: the ranks from small to large, and the
+// wild card (逢人配) at the place of the card it stands in for — inside its rank it comes
+// last, so that it is clear which card it completes.
+export function playCards(cards, level, kind, key) {
+  const spec = comboSpec(cards, level, kind, key);
+  if (!spec) return sortCards(cards, level);
+  const wild = level * 4 + 1;
+  const wilds = [];
+  const byRank = new Map();
+  for (const t of cards) {
+    if (t === wild) { wilds.push(t); continue; }
+    const r = rankOf(t);
+    if (!byRank.has(r)) byRank.set(r, []);
+    byRank.get(r).push(t);
+  }
+  const out = [];
+  let w = 0;
+  for (const [rank, need] of spec) {
+    const mine = byRank.get(rank) || [];
+    byRank.delete(rank);
+    mine.sort((a, b) => suitOf(a) - suitOf(b));
+    out.push(...mine);
+    // the wild card fills the gap of this rank
+    const gap = Math.max(0, need - mine.length);
+    for (let i = 0; i < gap && w < wilds.length; i++) out.push(wilds[w++]);
+  }
+  // the cards the combination does not cover (a kind this list does not know)
+  for (const [, list] of byRank) out.push(...list);
+  return out;
+}
+
 // ---------------------------------------------------------------- 理牌 (arrange the hand)
 // Natural-order windows for straights: A-2-3-4-5 up to 10-J-Q-K-A (rank indices, '2' = 0, 'A' = 12).
 const WINDOWS = [[12, 0, 1, 2, 3], ...Array.from({ length: 9 }, (_, i) => [i, i + 1, i + 2, i + 3, i + 4])];
@@ -113,6 +182,10 @@ const WINDOWS = [[12, 0, 1, 2, 3], ...Array.from({ length: 9 }, (_, i) => [i, i 
 // A card that stands alone is the worst kind of card: it is the hardest to get rid of. The score
 // of a layout counts the complete combinations and takes the lone cards off.
 const SINGLE_COST = 1;
+
+// How many cards a column of the hand holds at most: a band that is longer stands in several
+// columns, from left to right.
+const COLUMN_MAX = 6;
 
 // The next natural rank (A follows K, or precedes 2).
 const nextRank = (r) => (r === 12 ? 0 : r + 1);
@@ -491,7 +564,11 @@ function arrangeSize(cards, level) {
       for (const t of [53, 52]) while (cnt[t] > 0) { col.push(t); cnt[t]--; }
       for (let k = 0; k < wilds; k++) col.push(wild);
     }
-    if (col.length) add(b.kind, sortCards(col, level, true), i);
+    if (!col.length) return;
+    // A column holds at most six cards: a band that is longer stands in several columns,
+    // from left to right, the big cards first.
+    const sorted = sortCards(col, level, true);
+    for (let k = 0; k < sorted.length; k += COLUMN_MAX) add(b.kind, sorted.slice(k, k + COLUMN_MAX), i);
   });
   return groups;
 }
@@ -526,17 +603,13 @@ function arrangeSuit(cards, level, use) {
     if (!col.length) continue;
     groups.push({ kind: '花色', cards: sortCards(col, level, true), order: 9, bonus: 1 });
   }
-  const jokers = [];
-  for (let t = 52; t < 54; t++) for (let k = 0; k < cnt[t]; k++) jokers.push(t);
-  if (jokers.length) {
-    // the small joker and the big joker are different ranks: together they are not a pair
-    const pair = cnt[52] === 2 || cnt[53] === 2;
-    groups.push({
-      kind: jokers.length >= 4 ? '天王炸' : (jokers.length === 2 && pair) ? '对子' : '单张',
-      cards: sortCards(jokers, level, true),
-      order: 1,
-      bonus: jokers.length >= 4 ? 2 : 1,
-    });
+  // the small joker and the big joker each get a column of their own: the layout has four
+  // suit columns and up to two joker columns
+  for (const [t, kind] of [[52, '小王'], [53, '大王']]) {
+    const col = [];
+    for (let k = 0; k < cnt[t]; k++) col.push(t);
+    if (!col.length) continue;
+    groups.push({ kind, cards: col, order: 1, bonus: 1 });
   }
   return groups;
 }
@@ -584,10 +657,29 @@ function strandedCards(groups, level) {
 // (A pair or a triple that is broken up already shows up here: the card that is left on its
 // own cannot be played with anything.)
 function scoreLayout(groups, level) {
+  const gs = scoringGroups(groups);
   let s = 0;
-  for (const g of groups) s += (GROUP_VALUE[g.kind] ?? 0.4) * (g.bonus || 1);
-  s -= SINGLE_COST * strandedCards(groups, level);
+  for (const g of gs) s += (GROUP_VALUE[g.kind] ?? 0.4) * (g.bonus || 1);
+  s -= SINGLE_COST * strandedCards(gs, level);
   return s;
+}
+
+// The jokers stand in two columns (the small one and the big one); for the score they are one
+// group again, the way they were when they shared a column: two of a kind are a pair, and
+// two pairs together are the 天王炸.
+function scoringGroups(groups) {
+  const jokers = groups.filter((g) => g.kind === '小王' || g.kind === '大王');
+  if (!jokers.length) return groups;
+  const cards = jokers.flatMap((g) => g.cards);
+  const n = cards.length;
+  const pair = jokers.some((g) => g.cards.length === 2);
+  const merged = {
+    kind: n >= 4 ? '天王炸' : (n === 2 && pair) ? '对子' : '单张',
+    cards,
+    order: 1,
+    bonus: n >= 4 ? 2 : 1,
+  };
+  return [...groups.filter((g) => g.kind !== '小王' && g.kind !== '大王'), merged];
 }
 
 // The ways to arrange a hand on offer. Each one lays the cards out differently.

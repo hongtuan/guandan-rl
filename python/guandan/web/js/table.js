@@ -1,4 +1,4 @@
-import { cardEl, columns, withIds, sortCards, miniRow, cardName, RANKS, SUITS, rankOf, arrangeCandidates, arrangeWith, arrangedCards, cardCounter, straightFlushes, suitSvg, PLAY_COLUMNS, playedKinds } from './cards.js';
+import { cardEl, columns, withIds, sortCards, playCards, miniRow, cardName, RANKS, SUITS, rankOf, arrangeCandidates, arrangeWith, arrangedCards, cardCounter, straightFlushes, suitSvg, PLAY_COLUMNS, playedKinds } from './cards.js';
 import { openSaveDialog, openImportDialog, openReview } from './history.js';
 import { sound } from './sound.js';
 import { api, toast, h, seatStore, modal, wsAuth } from './util.js';
@@ -460,7 +460,7 @@ export function mountTable(app, roomId, watch) {
       if (!t) { z.replaceChildren(); continue; }
       if (t.pass_) { z.replaceChildren(h('div', { class: 'pass-bubble' }, T('不出'))); continue; }
       const row = h('div', { class: 'cards' });
-      for (const c of sortCards(t.cards, s.level)) row.appendChild(cardEl(c, { level: s.level, size: 'p' }));
+      for (const c of playCards(t.cards, s.level, t.kind, t.key)) row.appendChild(cardEl(c, { level: s.level, size: 'p' }));
       z.replaceChildren(row, h('div', { class: 'desc' }, tr(t.desc)));
     }
   }
@@ -1253,7 +1253,7 @@ export function mountTable(app, roomId, watch) {
     for (const e of entries) {
       const row = h('div', { class: 'result-row' });
       const cards = h('div', { class: 'cards' });
-      for (const c of sortCards(e.move.cards || [], s ? s.level : 0)) cards.appendChild(cardEl(c, { level: s ? s.level : 0, size: 'm' }));
+      for (const c of playCards(e.move.cards || [], s ? s.level : 0, e.move.kind, e.move.key)) cards.appendChild(cardEl(c, { level: s ? s.level : 0, size: 'm' }));
       row.appendChild(cards);
       const why = h('div', { class: 'sub' }, reasonText(e.reason));
       row.appendChild(why);
@@ -1328,8 +1328,8 @@ export function mountTable(app, roomId, watch) {
         row(T('多同花'), T('每门花色能成的同花顺抽出来放最前，剩下的按点数分列')),
         row(T('多牌型'), T('按牌型分列：炸弹、同花顺、钢板、三连对、顺子、三带二、三张、对子、单张各一列')),
         row(T('少单张'), T('同样按牌型分列，但尽量少留单牌：连牌可以拆对子，必要时连炸弹也拆')),
-        row(T('排大小'), T('按牌力分三档：大牌、中牌、小牌，档内从大到小（只是看牌，不是出牌）')),
-        row(T('排花色'), T('按花色分列：一门花色一列，该花色的同花顺抽出来'))),
+        row(T('排大小'), T('按牌力分三档：大牌、中牌、小牌，档内从大到小，一列最多 6 张（只是看牌，不是出牌）')),
+        row(T('排花色'), T('按花色分列：一门花色一列，该花色的同花顺抽出来，大小王各占一列'))),
       h('div', { class: 'sub', style: { marginTop: '14px', textAlign: 'left' } },
         T('随打随停：离开牌桌（或手机切到后台几秒）牌桌就暂停，回来从原处接着打；有别的玩家在时，牌桌会等你回来，不会有人替你出牌。也可以点 ⏸ 暂停。操作：点牌或按住拖动选牌（选中的牌变成金色），双击选中一整列，右键清空。回车出牌，空格不出，Esc 取消选择。选几张牌再点“理牌”，把它们放成一列；“理牌”自动把炸弹、同花顺、顺子、三带二等组合各放一列，旁边一排按钮可换理法（多炸弹 / 多同花 / 多牌型 / 少单张 / 排大小 / 排花色，点一下就换一种排法），默认是这手牌最合适的那一种，“恢复”回到按点数排列；“同花顺 ♠♥♣♦”一键选出该花色的同花顺（含逢人配，再点换下一个）；“记牌器”显示其他三家还剩的各点数张数，并列出每家这一局的领出次数和出过的各牌型。'),
         T('出牌时限：房主可在顶栏 ⏱ 设置（不限时 / 15 / 20 / 30 / 60 秒）。限时快到了时，其他真人会收到提醒；超时后由系统代过牌（不会用 AI 替你出牌）。“提示”随时可用，AI 只给建议，出牌仍要你自己按。')),

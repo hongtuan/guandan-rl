@@ -2,7 +2,7 @@
 // 也可以把录像放回牌桌重放一遍。
 import { api, toast, h, modal } from './util.js';
 import { T, tr } from './i18n.js';
-import { cardEl, sortCards, arrangeHand } from './cards.js';
+import { cardEl, sortCards, playCards, arrangeHand } from './cards.js';
 
 const PLACES = ['头游', '二游', '三游', '末游'];
 // the seat a player sits at: the table is seen from the south
@@ -328,7 +328,7 @@ function reviewBoard(rec, steps, moves) {
       return;
     }
     const row = h('div', { class: 'cards' });
-    for (const c of sortCards(mv.cards || [], level)) row.appendChild(cardEl(c, { level, size: 'p' }));
+    for (const c of playCards(mv.cards || [], level, mv.kind, mv.key)) row.appendChild(cardEl(c, { level, size: 'p' }));
     el.append(row, h('div', { class: 'desc' }, tr(mv.desc || '')));
     if (animate) flyIn(el, seats[p]);
   }

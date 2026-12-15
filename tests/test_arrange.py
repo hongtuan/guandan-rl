@@ -215,20 +215,31 @@ if (flushes.length !== 2) problems.push('多同花: expected two straight flushe
 if (flushes[0].cards.length !== 5) problems.push('多同花: a straight flush is not five cards');
 if (all(flushLayout).length !== flushHand.length) problems.push('多同花: lost cards');
 
-// 大小: the hand is split into the big cards, the middle ones and the small ones.
+// 大小: the hand is split into the big cards, the middle ones and the small ones. A column
+// holds at most six cards, so a band that is longer stands in several columns, from left to
+// right.
 const sizeHand = [44, 45, 46, 47, 48, 49, 50, 51, 40, 41, 42, 43, 32, 33, 16, 17];
 const sizeLayout = mod.arrangeWith('size:keep', sizeHand, 0);
 const bands = sizeLayout.filter((g) => g.kind === '大牌' || g.kind === '中牌' || g.kind === '小牌');
-if (bands.length !== 3) problems.push('大小: expected three bands, got ' + bands.length);
-if (bands[0].kind !== '大牌' || bands[1].kind !== '中牌' || bands[2].kind !== '小牌') {
-  problems.push('大小: the bands are out of order: ' + bands.map((g) => g.kind).join(','));
+// the big band holds eight cards: it stands in a column of six and a column of two
+if (bands.length !== 4) problems.push('大小: expected four columns, got ' + bands.length);
+if (bands.map((g) => g.kind).join(',') !== '大牌,大牌,中牌,小牌') {
+  problems.push('大小: the columns are out of order: ' + bands.map((g) => g.kind).join(','));
 }
-if (bands[0].cards.length !== 8) problems.push('大小: the big band holds ' + bands[0].cards.length + ' cards');
+if (bands[0].cards.length !== 6 || bands[1].cards.length !== 2) {
+  problems.push('大小: the big band stands in ' + bands[0].cards.length + ' and ' + bands[1].cards.length + ' cards');
+}
+if (bands.some((b) => b.cards.length > 6)) problems.push('大小: a column holds more than six cards');
 if (all(sizeLayout).length !== sizeHand.length) problems.push('大小: lost cards');
-// each band runs from big to small
+// each column runs from big to small
 for (const b of bands) {
   const st = b.cards.map((t) => mod.strength(mod.rankOf(t), 0));
-  for (let i = 1; i < st.length; i++) if (st[i] > st[i - 1]) problems.push('大小: a band is not in order');
+  for (let i = 1; i < st.length; i++) if (st[i] > st[i - 1]) problems.push('大小: a column is not in order');
+}
+// and the bands keep their order: the big cards, then the middle ones, then the small ones
+const firstOf = (k) => bands.findIndex((g) => g.kind === k);
+if (!(firstOf('大牌') < firstOf('中牌') && firstOf('中牌') < firstOf('小牌'))) {
+  problems.push('大小: the bands are not in the order big, middle, small');
 }
 
 // 牌型: the plate (two triples in a row) comes before the straight — the six-card play is
@@ -314,10 +325,27 @@ for (const plan of ['groups', 'few', 'bomb', 'flush', 'size', 'suit']) {
   if (cnt[52] !== 2 || cnt[53] !== 2) problems.push(plan + ': the jokers were lost');
   const total = Object.values(cnt).reduce((a, b) => a + b, 0);
   if (total !== jokerHand.length) problems.push(plan + ': lost cards with the jokers');
-  if (!layout.some((g) => g.kind === '天王炸')) problems.push(plan + ': no 天王炸');
+  if (plan === 'suit') {
+    // 排花色: the small joker and the big joker each have a column of their own
+    if (!layout.some((g) => g.kind === '小王') || !layout.some((g) => g.kind === '大王')) {
+      problems.push('suit: the jokers do not have a column each');
+    }
+  } else if (!layout.some((g) => g.kind === '天王炸')) problems.push(plan + ': no 天王炸');
 }
 const mixedJokers = mod.arrangeWith('suit:keep', [52, 53, 4, 8, 12], 0);
 if (mixedJokers.some((g) => g.kind === '对子')) problems.push('the two jokers were called a pair');
+
+// 排花色: four suit columns and up to two joker columns
+const suitHand = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 52, 53];
+const suitLayout = mod.arrangeWith('suit:keep', suitHand, 0);
+const suitCols = suitLayout.filter((g) => g.kind === '花色');
+if (suitCols.length !== 4) problems.push('排花色: expected four suit columns, got ' + suitCols.length);
+if (suitLayout.filter((g) => g.kind === '小王' || g.kind === '大王').length !== 2) {
+  problems.push('排花色: expected a column for each joker');
+}
+if (suitLayout.length < 4 || suitLayout.length > 6) {
+  problems.push('排花色: expected four to six columns, got ' + suitLayout.length);
+}
 
 console.log(JSON.stringify({ problems: problems.slice(0, 8), n: problems.length, plans: [...plans] }));
 """

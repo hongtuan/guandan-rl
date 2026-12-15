@@ -189,8 +189,7 @@ def run(tmp_path):
     hsrc = open(os.path.join(JS_DIR, "history.js"), encoding="utf-8").read()
     history.write_text(hsrc.replace("import { T, tr } from './i18n.js';",
                                     "const T = (s) => s; const tr = (s) => s;")
-                            .replace("import { cardEl, sortCards, arrangeHand } from './cards.js';",
-                                     "import { cardEl, sortCards, arrangeHand } from './cards.mjs';")
+                            .replace("from './cards.js';", "from './cards.mjs';")
                             .replace("import { api, toast, h, modal } from './util.js';",
                                      "import { api, toast, h, modal } from './util.mjs';"))
     script = tmp_path / "check.mjs"
