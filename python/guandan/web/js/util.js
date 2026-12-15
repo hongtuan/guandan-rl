@@ -127,9 +127,9 @@ export const nameStore = {
   set(v) { try { localStorage.setItem('gd_name', v); } catch {} },
 };
 
-export function modal(content, { onClose } = {}) {
+export function modal(content, { onClose, wide } = {}) {
   const back = h('div', { class: 'modal-back' });
-  const box = h('div', { class: 'modal', role: 'dialog' });
+  const box = h('div', { class: 'modal' + (wide ? ' wide' : ''), role: 'dialog' });
   box.appendChild(content);
   back.appendChild(box);
   document.body.appendChild(back);

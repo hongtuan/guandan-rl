@@ -35,13 +35,14 @@ async function viewHome() {
   });
   const joinSlot = h('div');
   const historySlot = h('div', { class: 'home-history' });
-  const foot = h('div', { class: 'home-foot' });
+  // the version of the program, under the name (the foot of the page is gone)
+  const tagline = h('p', { class: 'tagline' }, '');
   const me = await getMe();
   const canCreate = me.admin || me.guest_create;
   app.replaceChildren(h('div', { class: 'home' }, langSwitch(), h('div', { class: 'home-inner' },
     fan,
     h('h1', { class: 'brand' }, T('掼蛋')),
-    h('p', { class: 'tagline' }, T('纯自对弈强化学习训练的掼蛋 AI，同一 WiFi 下多人联机')),
+    tagline,
     h('div', { class: 'home-actions' },
       canCreate ? h('a', { class: 'btn primary', href: '#/play' }, T('开一桌'))
         : h('button', { class: 'btn primary', title: T('房主没有开放其他设备开桌'), onclick: () => toast(T('房主没有开放其他设备开桌，请让房主开桌后扫码加入'), 'err') }, T('开一桌')),
@@ -49,7 +50,6 @@ async function viewHome() {
     ),
     joinSlot,
     historySlot,
-    foot,
     h('div', { class: 'home-perm' }, ...permLinks(me)),
   )));
   let timer = 0;
@@ -71,15 +71,9 @@ async function viewHome() {
   refresh();
   try {
     const info = await api.get('/api/info');
-    const d = info.device || {};
-    foot.append(...[
-      h('span', {}, info.app === 'android' ? T('安卓版（只能对战）') : info.portable ? T('免安装版（只能对战）') : d.cuda ? `GPU${T('：')}${d.gpu}` : (d.torch ? T('CPU 模式') : T('未安装 PyTorch（只能对战）'))),
-      h('span', {}, info.default_model ? T('模型：{m}', { m: info.default_model.split(/[\\/]/).slice(-2).join('/') }) : T('还没有可用模型')),
-      info.lan_urls && info.lan_urls[0] ? h('span', {}, T('局域网地址：{u}', { u: info.lan_urls[0] })) : null,
-      h('span', {}, `v${info.version}`),
-    ].filter(Boolean));
+    tagline.textContent = `v${info.version}`;
   } catch (e) {
-    foot.append(h('span', {}, T('无法连接服务：') + tr(e.message)));
+    tagline.textContent = T('无法连接服务：') + tr(e.message);
   }
 }
 
@@ -217,7 +211,7 @@ function closeTable(r, refresh) {
 
 // ---------------------------------------------------------------- setup
 async function viewSetup() {
-  const cfg = { think: 'fast', scoring: 'none', mode: 'real', length: 'quick', seats: ['human', 'ai', 'ai', 'ai'], model: '', seatModels: ['', '', '', ''], ai_speed: 1, name: nameStore.get() || T('房主'), hostPlays: true, timeout: 0, recordHistory: true };
+  const cfg = { think: 'fast', scoring: 'none', mode: 'real', length: 'full', seats: ['human', 'ai', 'ai', 'ai'], model: '', seatModels: ['', '', '', ''], ai_speed: 1, name: nameStore.get() || T('房主'), hostPlays: true, timeout: 0, recordHistory: true };
   let models = [];
   let tables = { rooms: [], max: 8 };
   let info = {};
@@ -225,7 +219,6 @@ async function viewSetup() {
   try { [models, tables, info, me] = await Promise.all([api.get('/api/models'), api.get('/api/rooms'), api.get('/api/info'), getMe()]); } catch (e) { toast(tr(e.message), 'err'); }
   if (!nameStore.get() && !me.admin) cfg.name = T('玩家'); // "房主" is the host computer's default name
   cfg.recordHistory = me.record_history !== false;   // the host's default setting
-  const canSearch = true;  // both modes use the endgame search of the Rust core (no PyTorch needed)
   if (models.length) cfg.model = models[0].id;
 
   const root = h('div', { class: 'page' });
@@ -238,20 +231,91 @@ async function viewSetup() {
     return sel;
   }
 
+  const choice = (on, title, desc, click) => {
+    const b = h('button', { class: 'choice' + (on ? ' on' : ''), onclick: click, type: 'button' }, h('b', {}, title), h('span', {}, desc));
+    b.dataset.desc = desc;
+    return b;
+  };
+  // a row of choices; on landscape phones only the titles are shown in the row and the
+  // description of the chosen one goes on a line below it (see .choice-desc)
+  const crow = (attrs, ...btns) => {
+    const on = btns.find((b) => b && b.classList.contains('on'));
+    return h('div', { class: 'choice-wrap' }, h('div', { class: 'choice-row', ...attrs }, ...btns), h('div', { class: 'choice-desc' }, on ? on.dataset.desc : ''));
+  };
+
+  // The settings that do not change from hand to hand are behind the 高级设置 button; the
+  // window is drawn again when one of them changes.
+  let advBox = null;
+  function changed() {
+    render();
+    if (advBox) advBox.replaceChildren(...advancedPanels());
+  }
+
+  // Everything that is not the seats, the length of the game and the name: the mode, the
+  // clock, the scoring, the history, how the AI thinks and the model it uses.
+  function advancedPanels() {
+    const teach = cfg.mode === 'teach';
+    const out = [];
+    out.push(h('div', { class: 'panel' }, h('h2', {}, T('模式')),
+      crow({},
+        choice(teach, T('教学模式'), T('你和三个 AI 对局。不限时，可以让 AI 给出出牌建议、点评你的出牌，也可以明牌查看所有人的手牌。'), () => { cfg.mode = 'teach'; changed(); }),
+        choice(!teach, T('实战模式'), T('与 AI 或局域网玩家对局。出牌时限可设置（默认不限时）；看不到别人的牌，自己出完后可以看队友的牌。'), () => { cfg.mode = 'real'; changed(); }),
+      )));
+    out.push(h('div', { class: 'panel' }, h('h2', {}, T('出牌时限')),
+      crow({ style: { gridTemplateColumns: '1fr 1fr 1fr' } },
+        choice(cfg.timeout === 0, T('不限时'), T('真人慢慢想，AI 一直等着。'), () => { cfg.timeout = 0; changed(); }),
+        choice(cfg.timeout === 15, T('15 秒'), T('每步出牌限时 15 秒。'), () => { cfg.timeout = 15; changed(); }),
+        choice(cfg.timeout === 20, T('20 秒'), T('每步出牌限时 20 秒。'), () => { cfg.timeout = 20; changed(); }),
+        choice(cfg.timeout === 30, T('30 秒'), T('每步出牌限时 30 秒。'), () => { cfg.timeout = 30; changed(); }),
+        choice(cfg.timeout === 60, T('60 秒'), T('每步出牌限时 60 秒。'), () => { cfg.timeout = 60; changed(); }),
+      ),
+      h('p', { class: 'dim', style: { fontSize: '12.5px', margin: '10px 0 0' } },
+        T('不限时适合一个真人和三个 AI 一起玩；限时快到了时其他真人会收到提醒，超时后由系统代过牌（不会用 AI 替你出牌）。AI 自己最多想 30 秒。对局中房主也能随时改。'))));
+    if (cfg.length === 'quick') out.push(h('div', { class: 'panel' }, h('h2', {}, T('计分')),
+      crow({ style: { gridTemplateColumns: '1fr 1fr 1fr' } },
+        choice(cfg.scoring === 'none', T('只算升级'), T('按升级数结算：双上 3、一三游 2、一四游 1。'), () => { cfg.scoring = 'none'; changed(); }),
+        choice(cfg.scoring === 'standard', T('标准倍数'), T('底分同升级数；6 张以上炸弹、同花顺、天王炸每出一个翻一倍，封顶 16 倍。'), () => { cfg.scoring = 'standard'; changed(); }),
+        choice(cfg.scoring === 'all', T('全炸翻倍'), T('每出一个炸弹（含同花顺、天王炸）翻一倍，封顶 256 倍。'), () => { cfg.scoring = 'all'; changed(); }),
+      ),
+      cfg.scoring !== 'none' ? h('p', { class: 'dim', style: { fontSize: '12.5px', margin: '10px 0 0' } },
+        T('倍数只影响每局结算的积分，AI 的打法不变，仍以赢下本局、多升级为目标。')) : null));
+    // every round is written to the server's history folder (the host decides the default)
+    const recCb = h('input', { type: 'checkbox', onchange: (e) => { cfg.recordHistory = e.target.checked; } });
+    recCb.checked = cfg.recordHistory;
+    out.push(h('div', { class: 'panel' }, h('h2', {}, T('牌局记录')),
+      h('label', { class: 'perm-row' }, recCb,
+        h('span', {}, h('b', {}, T('记录牌局历史')),
+          h('span', { class: 'dim' }, T('每一局牌结束时，自动在服务器的 playHistory 目录里存一个文件，之后可以导入复盘。'))))));
+    const spd = h('span', { class: 'dim' }, `${cfg.ai_speed}×`);
+    const speed = h('input', { type: 'range', min: 0.5, max: 3, step: 0.25, value: cfg.ai_speed, oninput: (e) => { cfg.ai_speed = +e.target.value; spd.textContent = `${cfg.ai_speed}×`; } });
+    out.push(h('div', { class: 'panel' }, h('h2', {}, T('AI 思考方式')),
+      crow({},
+        choice(cfg.think === 'fast', T('神经网络'), T('推荐。中盘与还贡关键步做多世界推演，后段（剩 26 张内）做动作似然校准的精确残局搜索。响应迅速。'), () => { cfg.think = 'fast'; changed(); }),
+        choice(cfg.think === 'deep', T('深度残局搜索'), T('推演范围更广、残局精确搜索从剩 30 张就开始，推测的局面更多，实力更强。'), () => { cfg.think = 'deep'; changed(); }),
+      ),
+      h('div', { class: 'field', style: { marginTop: '14px' } }, h('label', {}, T('AI 模型')),
+        models.length ? modelSelect(cfg.model, (v) => { cfg.model = v; }) : h('div', { class: 'dim' }, T('还没有模型：请先到训练中心训练，或下载 Release 中的模型。'))),
+      h('div', { class: 'field', style: { marginTop: '12px' } }, h('label', {}, h('span', {}, T('AI 出牌速度') + ' '), spd), speed)));
+    // 只做主机: the device that opens the table does not take a seat
+    const hostOnly = h('input', { type: 'checkbox', onchange: (e) => { cfg.hostPlays = !e.target.checked; changed(); } });
+    hostOnly.checked = !cfg.hostPlays;
+    out.push(h('div', { class: 'panel' }, h('h2', {}, T('只做主机')),
+      h('label', { class: 'perm-row' }, hostOnly,
+        h('span', {}, h('b', {}, T('这台{d}只做主机', { d: dev() })),
+          h('span', { class: 'dim' }, T('开桌的设备不占座位：座位都留给手机或其他设备扫码入座，开桌的设备只能观战。'))))));
+    return out;
+  }
+
+  function openAdvanced() {
+    const box = h('div', { class: 'advanced' });
+    advBox = box;
+    box.replaceChildren(...advancedPanels());
+    modal(box, { onClose: () => { advBox = null; }, wide: true });
+  }
+
   function render() {
     const teach = cfg.mode === 'teach';
     if (teach) cfg.seats = ['human', 'ai', 'ai', 'ai'];
-    const choice = (on, title, desc, click) => {
-      const b = h('button', { class: 'choice' + (on ? ' on' : ''), onclick: click, type: 'button' }, h('b', {}, title), h('span', {}, desc));
-      b.dataset.desc = desc;
-      return b;
-    };
-    // a row of choices; on landscape phones only the titles are shown in the row and the
-    // description of the chosen one goes on a line below it (see .choice-desc)
-    const crow = (attrs, ...btns) => {
-      const on = btns.find((b) => b && b.classList.contains('on'));
-      return h('div', { class: 'choice-wrap' }, h('div', { class: 'choice-row', ...attrs }, ...btns), h('div', { class: 'choice-desc' }, on ? on.dataset.desc : ''));
-    };
     const mini = h('div', { class: 'mini-table' }, h('div', { class: 'center' }, T('牌桌')));
     for (let i = 0; i < 4; i++) {
       const isHuman = cfg.seats[i] === 'human';
@@ -262,8 +326,8 @@ async function viewSetup() {
         chip.appendChild(h('div', {}, i === 0 ? T('你') : 'AI'));
       } else {
         const seg = h('div', { class: 'seg' },
-          h('button', { class: isHuman ? 'on' : '', type: 'button', onclick: () => { cfg.seats[i] = 'human'; render(); } }, T('玩家')),
-          h('button', { class: !isHuman ? 'on' : '', type: 'button', onclick: () => { cfg.seats[i] = 'ai'; render(); } }, 'AI'));
+          h('button', { class: isHuman ? 'on' : '', type: 'button', onclick: () => { cfg.seats[i] = 'human'; changed(); } }, T('玩家')),
+          h('button', { class: !isHuman ? 'on' : '', type: 'button', onclick: () => { cfg.seats[i] = 'ai'; changed(); } }, 'AI'));
         chip.appendChild(seg);
         if (!isHuman && models.length > 1) chip.appendChild(modelSelect(cfg.seatModels[i], (v) => { cfg.seatModels[i] = v; }, true));
       }
@@ -271,11 +335,6 @@ async function viewSetup() {
     }
     const humans = cfg.seats.filter((s) => s === 'human').length;
     const nameInput = h('input', { type: 'text', value: cfg.name, maxlength: 10, oninput: (e) => { cfg.name = e.target.value; } });
-    const speed = h('input', { type: 'range', min: 0.5, max: 3, step: 0.25, value: cfg.ai_speed, oninput: (e) => { cfg.ai_speed = +e.target.value; spd.textContent = `${cfg.ai_speed}×`; } });
-    const spd = h('span', { class: 'dim' }, `${cfg.ai_speed}×`);
-    // every round is written to the server's history folder (the host decides the default)
-    const recCb = h('input', { type: 'checkbox', onchange: (e) => { cfg.recordHistory = e.target.checked; } });
-    recCb.checked = cfg.recordHistory;
     // several tables can run side by side: a new one never ends the others
     const open = (tables && tables.rooms) ? tables.rooms.length : 0;
     const maxRooms = (tables && tables.max) || 8;
@@ -286,64 +345,24 @@ async function viewSetup() {
       h('div', { class: 'nav' }, h('a', { class: 'btn small', href: '#/' }, T('返回')), h('span', { class: 'title' }, T('开一桌')), h('span', { class: 'spacer' })),
       h('div', { class: 'setup' },
         h('div', { class: 'opts' },
-          h('div', { class: 'panel' }, h('h2', {}, T('模式')),
-            crow({},
-              choice(teach, T('教学模式'), T('你和三个 AI 对局。不限时，可以让 AI 给出出牌建议、点评你的出牌，也可以明牌查看所有人的手牌。'), () => { cfg.mode = 'teach'; render(); }),
-              choice(!teach, T('实战模式'), T('与 AI 或局域网玩家对局。出牌时限可设置（默认不限时）；看不到别人的牌，自己出完后可以看队友的牌。'), () => { cfg.mode = 'real'; render(); }),
-            )),
           h('div', { class: 'panel' }, h('h2', {}, T('玩法长度')),
             crow({},
-              choice(cfg.length === 'quick', T('快速模式'), T('每局随机抽一个级牌，单局结算积分，不进贡。适合随时开打。'), () => { cfg.length = 'quick'; render(); }),
-              choice(cfg.length === 'full', T('竞技模式'), T('从 2 打到 A：双上升三级、进贡还贡、抗贡、接风，过 A 才算赢。'), () => { cfg.length = 'full'; render(); }),
+              choice(cfg.length === 'quick', T('快速模式'), T('每局随机抽一个级牌，单局结算积分，不进贡。适合随时开打。'), () => { cfg.length = 'quick'; changed(); }),
+              choice(cfg.length === 'full', T('竞技模式'), T('从 2 打到 A：双上升三级、进贡还贡、抗贡、接风，过 A 才算赢。'), () => { cfg.length = 'full'; changed(); }),
             )),
-          h('div', { class: 'panel' }, h('h2', {}, T('出牌时限')),
-            crow({ style: { gridTemplateColumns: '1fr 1fr 1fr' } },
-              choice(cfg.timeout === 0, T('不限时'), T('真人慢慢想，AI 一直等着。'), () => { cfg.timeout = 0; render(); }),
-              choice(cfg.timeout === 15, T('15 秒'), T('每步出牌限时 15 秒。'), () => { cfg.timeout = 15; render(); }),
-              choice(cfg.timeout === 20, T('20 秒'), T('每步出牌限时 20 秒。'), () => { cfg.timeout = 20; render(); }),
-              choice(cfg.timeout === 30, T('30 秒'), T('每步出牌限时 30 秒。'), () => { cfg.timeout = 30; render(); }),
-              choice(cfg.timeout === 60, T('60 秒'), T('每步出牌限时 60 秒。'), () => { cfg.timeout = 60; render(); }),
-            ),
-            h('p', { class: 'dim', style: { fontSize: '12.5px', margin: '10px 0 0' } },
-              T('不限时适合一个真人和三个 AI 一起玩；限时快到了时其他真人会收到提醒，超时后由系统代过牌（不会用 AI 替你出牌）。AI 自己最多想 30 秒。对局中房主也能随时改。'))),
-          cfg.length === 'quick' ? h('div', { class: 'panel' }, h('h2', {}, T('计分')),
-            crow({ style: { gridTemplateColumns: '1fr 1fr 1fr' } },
-              choice(cfg.scoring === 'none', T('只算升级'), T('按升级数结算：双上 3、一三游 2、一四游 1。'), () => { cfg.scoring = 'none'; render(); }),
-              choice(cfg.scoring === 'standard', T('标准倍数'), T('底分同升级数；6 张以上炸弹、同花顺、天王炸每出一个翻一倍，封顶 16 倍。'), () => { cfg.scoring = 'standard'; render(); }),
-              choice(cfg.scoring === 'all', T('全炸翻倍'), T('每出一个炸弹（含同花顺、天王炸）翻一倍，封顶 256 倍。'), () => { cfg.scoring = 'all'; render(); }),
-            ),
-            cfg.scoring !== 'none' ? h('p', { class: 'dim', style: { fontSize: '12.5px', margin: '10px 0 0' } },
-              T('倍数只影响每局结算的积分，AI 的打法不变，仍以赢下本局、多升级为目标。')) : null) : null,
-          h('div', { class: 'panel' }, h('h2', {}, T('牌局记录')),
-            h('label', { class: 'perm-row' }, recCb,
-              h('span', {}, h('b', {}, T('记录牌局历史')),
-                h('span', { class: 'dim' }, T('每一局牌结束时，自动在服务器的 playHistory 目录里存一个文件，之后可以导入复盘。'))))),
-          !canSearch ? null : h('div', { class: 'panel' }, h('h2', {}, T('AI 思考方式')),
-            crow({},
-              choice(cfg.think === 'fast', T('神经网络'), T('推荐。中盘与还贡关键步做多世界推演，后段（剩 26 张内）做动作似然校准的精确残局搜索。响应迅速。'), () => { cfg.think = 'fast'; render(); }),
-              choice(cfg.think === 'deep', T('深度残局搜索'), T('推演范围更广、残局精确搜索从剩 30 张就开始，推测的局面更多，实力更强。'), () => { cfg.think = 'deep'; render(); }),
-            )),
-          h('div', { class: 'panel' }, h('h2', {}, T('AI 与玩家')),
-            h('div', { class: 'field' }, h('label', {}, T('AI 模型')), models.length ? modelSelect(cfg.model, (v) => { cfg.model = v; }) : h('div', { class: 'dim' }, T('还没有模型：请先到训练中心训练，或下载 Release 中的模型。'))),
-            h('div', { class: 'grid2', style: { marginTop: '12px' } },
-              h('div', { class: 'field' }, h('label', {}, T('你的昵称')), nameInput),
-              h('div', { class: 'field' }, h('label', {}, h('span', {}, T('AI 出牌速度') + ' '), spd), speed)),
-          ),
+          h('div', { class: 'panel' }, h('h2', {}, T('开桌')),
+            h('div', { class: 'field' }, h('label', {}, T('你的昵称')), nameInput),
+            h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '16px', flexWrap: 'wrap' } },
+              h('button', { class: 'btn', title: T('模式、出牌时限、计分、牌局记录、AI 思考方式等都在这里'), onclick: openAdvanced }, T('高级设置')),
+              h('button', { class: 'btn primary', disabled: !models.length, onclick: start }, humans === 0 ? T('开始观战') : T('开桌')))),
         ),
         h('div', { class: 'panel' }, h('h2', {}, T('座位')),
           h('p', { class: 'muted', style: { margin: '0 0 6px', fontSize: '13px' } }, teach ? T('教学模式固定为你与三个 AI。') : T('对家是你的队友。设为“玩家”的座位，可由同一 WiFi 下的手机或电脑扫码加入。')),
           mini,
-          humans > 0 ? h('div', { class: 'field', style: { marginTop: '8px' } }, h('label', {}, T('这台{d}', { d: dev() })),
-            crow({},
-              choice(cfg.hostPlays, T('入座打牌'), teach ? T('在这台{d}上打。', { d: dev() }) : T('你在这台{d}上坐南家（第一个“玩家”座位）。', { d: dev() }), () => { cfg.hostPlays = true; render(); }),
-              choice(!cfg.hostPlays, T('只做主机'), T('这台{d}只运行 AI 和显示牌桌，用手机等其他设备扫码入座（看不到任何人的手牌）。', { d: dev() }), () => { cfg.hostPlays = false; render(); }),
-            )) : null,
           h('p', { class: 'dim', style: { fontSize: '13px' } }, humans === 0 ? T('四个座位都是 AI：你将以观战者身份旁观（可看到所有手牌）。')
             : !cfg.hostPlays ? T('开桌后用手机扫牌桌上的二维码入座（共 {n} 个玩家座位）。', { n: humans })
             : humans > 1 ? (humans === 2 ? T('需要另外 1 位玩家通过局域网加入后才会开始。') : T('需要另外 {n} 位玩家通过局域网加入后才会开始。', { n: humans - 1 })) : ''),
           warn,
-          h('div', { class: 'start-row', style: { display: 'flex', justifyContent: 'flex-end', marginTop: '10px' } },
-            h('button', { class: 'btn primary', disabled: !models.length, onclick: start }, humans === 0 ? T('开始观战') : T('开桌'))),
         ),
       ),
     );
