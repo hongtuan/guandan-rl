@@ -10,6 +10,12 @@ const PLACE = ['头游', '二游', '三游', '末游'];
 const BOMB_WORD = { 8: '炸弹', 9: '同花顺', 10: '天王炸' };
 const DIR = ['bottom', 'right', 'top', 'left'];
 
+// The button next to an AI's avatar opens its decision log: a log (a page with lines on it),
+// not a question mark — the mark of a puzzle, not of a record.
+const AI_LOG_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" ' +
+  'stroke-width="2.1" stroke-linecap="round"><rect x="4.5" y="3.5" width="15" height="17" rx="2.5"/>' +
+  '<path d="M8.5 9h7M8.5 13h7M8.5 17h4"/></svg>';
+
 const pref = {
   get(k, d) { try { const v = localStorage.getItem('gd_' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('gd_' + k, JSON.stringify(v)); } catch {} },
@@ -31,7 +37,7 @@ export function mountTable(app, roomId, watch) {
   const S = {
     s: null, prev: null, ws: null, closed: false, retry: 0,
     sel: new Set(), desc: true, reveal: false, hints: null, hintsSeq: -1,
-    arrange: pref.get('arrange', false), counter: pref.get('counter', false), custom: [], sfPick: {},
+    arrange: pref.get('arrange', false), counter: pref.get('counter', false), stats: pref.get('stats', false), custom: [], sfPick: {},
     planId: pref.get('arrangePlan', ''),
     held: null, heldTimer: null, offset: 0, lastTick: -1, raf: 0, busy: false,
     reviewKey: null, resultShown: null, modal: null, layout: null, lastTurnKey: null,
@@ -399,7 +405,8 @@ export function mountTable(app, roomId, watch) {
         kids.push(h('button', {
           class: 'ailog', title: T('AI 决策记录'), 'aria-label': T('AI 决策记录'),
           onclick: (e) => { e.stopPropagation(); send({ action: 'ai_log', seat: p }); },
-        }, '？'));
+          html: AI_LOG_ICON,
+        }));
       }
       kids.push(info);
       const vis = s.hands[String(p)];
@@ -621,8 +628,10 @@ export function mountTable(app, roomId, watch) {
       }
     }
     if (you() >= 0 && s.played) {
-      R.push(h('button', { class: 'btn small' + (S.counter ? ' primary' : ''), title: T('显示其他三家还剩哪些牌，以及每家领出几次、出过哪些牌型'),
+      R.push(h('button', { class: 'btn small' + (S.counter ? ' primary' : ''), title: T('显示其他三家还剩哪些牌'),
         onclick: () => { S.counter = !S.counter; pref.set('counter', S.counter); renderCounter(); renderActions(); } }, T('记牌器')));
+      R.push(h('button', { class: 'btn small' + (S.stats ? ' primary' : ''), title: T('显示每家领出几次、出过哪些牌型'),
+        onclick: () => { S.stats = !S.stats; pref.set('stats', S.stats); renderSide(); renderActions(); } }, T('出牌统计')));
     }
     // 明牌：教学模式里服务端本来就发全牌，这里是本地开关；实战模式由服务端按连接发牌
     // （只影响这个观看者，AI 始终只看到自己的牌）
@@ -907,7 +916,8 @@ export function mountTable(app, roomId, watch) {
 
   // ------------------------------------------------------------ side panel (hints)
   function renderSide() {
-    const tbl = (S.counter && you() >= 0) ? playTable() : null;
+    // the play statistics have a button of their own (出牌统计), next to the counter's
+    const tbl = (S.stats && you() >= 0) ? playTable() : null;
     let hints = null;
     if (S.hints && myTurn()) {
       const s = S.s;
@@ -1331,7 +1341,7 @@ export function mountTable(app, roomId, watch) {
         row(T('排大小'), T('按牌力分三档：大牌、中牌、小牌，档内从大到小，一列最多 6 张（只是看牌，不是出牌）')),
         row(T('排花色'), T('按花色分列：一门花色一列，该花色的同花顺抽出来，大小王各占一列'))),
       h('div', { class: 'sub', style: { marginTop: '14px', textAlign: 'left' } },
-        T('随打随停：离开牌桌（或手机切到后台几秒）牌桌就暂停，回来从原处接着打；有别的玩家在时，牌桌会等你回来，不会有人替你出牌。也可以点 ⏸ 暂停。操作：点牌或按住拖动选牌（选中的牌变成金色），双击选中一整列，右键清空。回车出牌，空格不出，Esc 取消选择。选几张牌再点“理牌”，把它们放成一列；“理牌”自动把炸弹、同花顺、顺子、三带二等组合各放一列，旁边一排按钮可换理法（多炸弹 / 多同花 / 多牌型 / 少单张 / 排大小 / 排花色，点一下就换一种排法），默认是这手牌最合适的那一种，“恢复”回到按点数排列；“同花顺 ♠♥♣♦”一键选出该花色的同花顺（含逢人配，再点换下一个）；“记牌器”显示其他三家还剩的各点数张数，并列出每家这一局的领出次数和出过的各牌型。'),
+        T('随打随停：离开牌桌（或手机切到后台几秒）牌桌就暂停，回来从原处接着打；有别的玩家在时，牌桌会等你回来，不会有人替你出牌。也可以点 ⏸ 暂停。操作：点牌或按住拖动选牌（选中的牌变成金色），双击选中一整列，右键清空。回车出牌，空格不出，Esc 取消选择。选几张牌再点“理牌”，把它们放成一列；“理牌”自动把炸弹、同花顺、顺子、三带二等组合各放一列，旁边一排按钮可换理法（多炸弹 / 多同花 / 多牌型 / 少单张 / 排大小 / 排花色，点一下就换一种排法），默认是这手牌最合适的那一种，“恢复”回到按点数排列；“同花顺 ♠♥♣♦”一键选出该花色的同花顺（含逢人配，再点换下一个）；“记牌器”显示其他三家还剩的各点数张数，“出牌统计”列出每家这一局的领出次数和出过的各牌型。'),
         T('出牌时限：房主可在顶栏 ⏱ 设置（不限时 / 15 / 20 / 30 / 60 秒）。限时快到了时，其他真人会收到提醒；超时后由系统代过牌（不会用 AI 替你出牌）。“提示”随时可用，AI 只给建议，出牌仍要你自己按。')),
       h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => m.close() }, T('知道了'))));
     const m = modal(box, { onClose: () => {} });
