@@ -127,14 +127,16 @@ export const nameStore = {
   set(v) { try { localStorage.setItem('gd_name', v); } catch {} },
 };
 
-export function modal(content, { onClose, wide } = {}) {
+// A dialog on top of the page. `dismissible: false` makes it a real modal: clicking
+// outside does not close it, only the close button or the ESC key do.
+export function modal(content, { onClose, wide, dismissible = true } = {}) {
   const back = h('div', { class: 'modal-back' });
   const box = h('div', { class: 'modal' + (wide ? ' wide' : ''), role: 'dialog' });
   box.appendChild(content);
   back.appendChild(box);
   document.body.appendChild(back);
   const close = () => { back.remove(); onClose && onClose(); };
-  back.addEventListener('click', (e) => { if (e.target === back && onClose) close(); });
+  if (dismissible) back.addEventListener('click', (e) => { if (e.target === back && onClose) close(); });
   return { close, el: back };
 }
 

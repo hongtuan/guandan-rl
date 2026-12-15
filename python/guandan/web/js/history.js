@@ -144,6 +144,7 @@ function historyRow(f, opts) {
     h('div', { class: 'acts' },
       h('button', { class: 'btn small', onclick: () => importRecord({ name: f.name }, opts) }, T('复盘')),
       opts.roomId ? h('button', { class: 'btn small', onclick: () => { if (opts.close) opts.close(); playBack(f.name, opts); } }, T('回放')) : null,
+      opts.onReplay ? h('button', { class: 'btn small', onclick: () => opts.onReplay(f.name) }, T('重玩')) : null,
       h('a', { class: 'btn small ghost', href: '/api/history/' + encodeURIComponent(f.name), download: f.name }, T('下载'))),
     h('div', { class: 'n' }, (f.created_at || '').replace('T', ' ') + (f.note ? ' · ' + f.note.replace(/\s+/g, ' ').slice(0, 60) : '')));
   return row;
@@ -375,6 +376,10 @@ export function openReview(rec, opts = {}) {
   const steps = reviewSteps(rec, moves);
   const box = h('div', { class: 'review' });
 
+  // the close button in the corner: the window is a modal, so this is the way out
+  // (the ESC key does the same)
+  const closeBtn = h('button', { class: 'modal-x', title: T('关闭'), 'aria-label': T('关闭') }, '✕');
+  box.appendChild(closeBtn);
   box.appendChild(h('h2', {}, T('复盘')));
   box.appendChild(h('div', { class: 'sub' }, roundTitle(rec) + (rec.created_at ? ' · ' + fileTime(rec) : '')));
   if (rec.note) box.appendChild(h('div', { class: 'review-note' }, rec.note));
@@ -449,8 +454,10 @@ export function openReview(rec, opts = {}) {
     counter));
   box.appendChild(h('div', { class: 'review-hint' }, T('按空格键播放或暂停，每手牌之间会停一下')));
 
-  // the space bar starts and stops the replay, the arrow keys go back and forth
+  // the space bar starts and stops the replay, the arrow keys go back and forth, and the
+  // ESC key closes the window (it is a modal: clicking outside does not close it)
   const onKey = (e) => {
+    if (e.key === 'Escape' || e.key === 'Esc') { e.preventDefault(); e.stopPropagation(); m.close(); return; }
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
     if (e.key === ' ' || e.code === 'Space') { e.preventDefault(); e.stopPropagation(); toggle(); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); next(); }
@@ -460,11 +467,11 @@ export function openReview(rec, opts = {}) {
     document.removeEventListener('keydown', onKey);
     setPlaying(false);
   };
-  const m = modal(box, { onClose: cleanup });
+  const m = modal(box, { onClose: cleanup, dismissible: false });
+  closeBtn.onclick = () => m.close();
   widen(m);
   box.appendChild(h('div', { class: 'actions' },
-    opts.roomId ? h('button', { class: 'btn', onclick: () => { m.close(); playBackByRecord(rec, opts); } }, T('回放到牌桌')) : null,
-    h('button', { class: 'btn primary', onclick: () => m.close() }, T('关闭'))));
+    opts.roomId ? h('button', { class: 'btn', onclick: () => { m.close(); playBackByRecord(rec, opts); } }, T('回放到牌桌')) : null));
   document.addEventListener('keydown', onKey);
   show(0, false);
   return m;   // the caller can close the window (the table closes it when the next round starts)

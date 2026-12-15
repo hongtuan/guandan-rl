@@ -392,9 +392,13 @@ class Room:
         rec["note"] = self.ended_note(rec)
         return rec
 
-    def load_record(self, rec: dict):
+    def load_record(self, rec: dict, replay: bool = False):
         """Put a recorded round on the table: the same hands and the same level, played
-        back move by move (录像回放)."""
+        back move by move (录像回放).
+
+        `replay` plays the round again instead of playing the recording back: the tape
+        stays empty, so the table plays the round itself and the AI thinks again (the
+        hands, the level and everything else come from the record)."""
         g = history.rebuild_game(rec, apply_moves=False)
         self.totals = list(rec.get("base_totals") or self.totals)
         self.points = list(rec.get("base_points") or self.points)
@@ -403,10 +407,10 @@ class Room:
         self.base_points = list(self.points)
         self.base_score = list(self.score)
         self.round_base = (list(self.totals), list(self.points), list(self.score))
-        self.round_start = g            # the "复盘重玩" button plays these hands again
+        self.round_start = g            # the "重玩这局" button plays these hands again
         self.round_leader = int(rec.get("leader", 0) or 0)
         self.manual_note = str(rec.get("note") or "")
-        self.tape = list(rec.get("moves") or [])
+        self.tape = None if replay else list(rec.get("moves") or [])
         self.tape_i = 0
         self.replay_rec = rec
         if rec.get("match_no"):

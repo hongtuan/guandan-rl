@@ -70,7 +70,7 @@ async function viewHome() {
       // back on that table
       const mine = seatStore.get();
       historyRoom = (mine || {}).room || '';
-      historyPanel(mine ? { roomId: mine.room, token: mine.token } : {})
+      historyPanel({ ...(mine ? { roomId: mine.room, token: mine.token } : {}), onReplay: replayRecord })
         .then((p) => { if (!stopped) historySlot.replaceChildren(p); }).catch(() => {});
     }
     if (!stopped) timer = setTimeout(refresh, 3000);
@@ -214,6 +214,36 @@ function closeTable(r, refresh) {
         try { await api.post('/api/room/close', { room: r.id }); refresh(); } catch (e) { toast(tr(e.message), 'err'); }
       } }, T('关闭'))));
   m = modal(box, { onClose: () => {} });
+}
+
+// 重玩一局：按记录开一张新牌桌，把这一局摆回去重新打一遍 —— 同样的手牌、同样的级牌，
+// AI 重新想，桌上的人（这台设备）重新打。
+async function replayRecord(name) {
+  try {
+    const rec = await api.get('/api/history/' + encodeURIComponent(name));
+    const t = rec.table || {};
+    const who = nameStore.get() || T('房主');
+    const seats = (rec.seats || []).map((s, i) => (i === 0
+      ? { kind: 'human', name: who }
+      : { kind: 'ai', name: s.name || '' }));
+    while (seats.length < 4) seats.push({ kind: 'ai' });
+    const r = await api.post('/api/room/create', {
+      mode: t.mode === 'teach' ? 'teach' : 'real',
+      length: t.length === 'quick' ? 'quick' : 'full',
+      think: t.think || 'fast',
+      scoring: t.scoring || 'none',
+      timeout: t.timeout || 0,
+      seats,
+      host_plays: true,
+      name: who,
+    });
+    // the record as the round that is played again (the AI thinks again)
+    await api.post('/api/room/load', { room: r.room, token: r.token, content: JSON.stringify(rec), replay: true });
+    if (r.token) seatStore.set({ room: r.room, seat: r.seat, token: r.token });
+    location.hash = `#/table/${r.room}`;
+  } catch (e) {
+    toast(tr(e.message), 'err');
+  }
 }
 
 // ---------------------------------------------------------------- setup

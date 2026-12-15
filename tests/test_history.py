@@ -349,3 +349,24 @@ def test_the_note_of_a_player_does_not_leak_into_the_next_round():
     assert r.manual_note == "这一局的备注"
     r.snapshot_round()                  # the next round starts
     assert r.manual_note == ""
+
+
+def test_a_recording_can_be_played_again_instead_of_played_back():
+    """重玩：这一局摆回牌桌，重新打一遍 —— 手牌、级牌都来自记录，AI 重新想。"""
+    r = make_room()
+    assert play_the_round(r)
+    rec = history.build_record(r)
+
+    table = make_room()
+    table.load_record(rec, replay=True)
+    # no tape: the table plays the round itself, the AI thinks again
+    assert table.tape is None, "the round should be played again, not played back"
+    assert table.pending_replay
+    # the hands and the level come from the record (the round that will be played)
+    for p in range(4):
+        assert list(table.round_start.hand(p)) == list(r.game.dealt(p))
+    assert table.round_start.level == rec["level"]
+    assert list(table.round_start.team_level) == list(rec["team_level"])
+    assert table.round_no == rec["round_no"]
+    # the round is ready to be played again: the same hands, the first player to move
+    assert table.round_leader == rec["leader"]

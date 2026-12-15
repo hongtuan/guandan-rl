@@ -36,6 +36,7 @@ export default {
   '只有这一手可出': 'There was only one move',
   '思考超时，按网络快招出牌': 'Out of time: the network\'s quick move was played',
   '关闭': 'Close',
+  '重玩': 'Replay again',
   '不限时': 'No limit',
   '出牌 {n} 秒': '{n} s per turn',
   '15 秒': '15 s',

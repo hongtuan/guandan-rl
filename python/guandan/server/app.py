@@ -540,7 +540,10 @@ def api_history_import(body: dict):
 
 @app.post("/api/room/load")
 async def api_room_load(body: dict, request: Request):
-    """Put a recorded round on the table and play it back (录像回放)."""
+    """Put a recorded round on the table and play it back (录像回放).
+
+    `replay` plays the round again instead of playing the recording back: the AI thinks
+    again on the same hands (the "重玩" button on the home page)."""
     r = get_room(body.get("room"))
     if r is None:
         raise HTTPException(404, "这张牌桌不存在或已经关闭")
@@ -548,7 +551,7 @@ async def api_room_load(body: dict, request: Request):
         raise HTTPException(403, "只有桌上的玩家或房主可以导入牌局")
     rec = _record_of(body)
     try:
-        r.load_record(rec)
+        r.load_record(rec, replay=bool(body.get("replay")))
     except ValueError as e:
         raise HTTPException(400, str(e))
     await r.broadcast()

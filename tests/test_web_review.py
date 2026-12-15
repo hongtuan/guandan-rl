@@ -224,3 +224,26 @@ def test_the_hand_shows_as_many_cards_as_the_count_says(tmp_path):
     assert got["count"] == "26", got          # 27 cards, one played
     assert got["visible"] == 26, got          # and 26 cards are drawn
     assert got["drawn"] == 26, got            # only the cards that are left are drawn
+
+
+def test_the_review_window_is_a_modal_with_a_close_button_in_the_corner():
+    """复盘是真正的模态：点外面不关，只能点右上角的 ✕ 或者按 ESC。"""
+    src = open(os.path.join(JS_DIR, "history.js"), encoding="utf-8").read()
+    review = src[src.index("export function openReview"):src.index("// 把手里的记录放回牌桌")]
+    assert "dismissible: false" in review, "the window can be closed by clicking outside"
+    assert "class: 'modal-x'" in review, "there is no close button in the corner"
+    assert "e.key === 'Escape'" in review, "the ESC key does not close the window"
+    # the button at the bottom is gone (the one in the corner is the only way out)
+    assert "onclick: () => m.close() }, T('关闭')" not in review, \
+        "the window still has a close button at the bottom"
+
+
+def test_the_record_list_has_a_replay_button():
+    """首页的牌局记录里多一个「重玩」：开一桌新牌桌，把这一局摆回去重新打一遍。"""
+    hist = open(os.path.join(JS_DIR, "history.js"), encoding="utf-8").read()
+    assert "opts.onReplay" in hist, "the record list has no replay button"
+    assert "T('重玩')" in hist, "the replay button has no name"
+    main = open(os.path.join(JS_DIR, "main.js"), encoding="utf-8").read()
+    assert "async function replayRecord" in main, "there is no handler for the replay button"
+    assert "replay: true" in main, "the round is played back instead of played again"
+    assert "onReplay: replayRecord" in main, "the record list does not know about the replay button"
