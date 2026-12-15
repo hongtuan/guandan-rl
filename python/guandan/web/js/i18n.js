@@ -68,6 +68,7 @@ const CORE = {
   '内置模型不能隐藏': 'The built-in model cannot be hidden',
   '找不到基准模型': 'Base model not found',
   '只有房主或开这张桌的人可以管理这张牌桌': 'Only the host or whoever opened this table can manage it',
+  '只有房主或开这张桌的人可以重玩这局': 'Only the host or whoever opened this table can replay the round',
   '房主没有开放其他设备开桌，请让房主开桌后扫码加入': 'The host does not let other devices open tables. Ask the host to open one, then scan its QR code to join',
   '没有可用的模型，请先训练或下载模型': 'No model available. Train one or download one first',
   '这张牌桌已经关闭了': 'This table has been closed',

@@ -59,7 +59,7 @@ export function mountTable(app, roomId, watch) {
   // the host deals again at the same level
   const redealBtn = h('button', { class: 'btn small icon', title: T('重新发牌'), 'aria-label': T('重新发牌'), onclick: redealTable }, '↻');
   // the host plays the running round again, to see whether the AI thinks the same way
-  const replayBtn = h('button', { class: 'btn small icon', title: T('复盘重玩'), 'aria-label': T('复盘重玩'), onclick: () => replayRound(false) }, '⟲');
+  const replayBtn = h('button', { class: 'btn small icon', title: T('重玩这局'), 'aria-label': T('重玩这局'), onclick: () => replayRound(false) }, '⟲');
   // save this round as a file on the server (and read a saved one back)
   const saveBtn = h('button', { class: 'btn small icon', title: T('保存对局'), 'aria-label': T('保存对局'), onclick: () => openSaveDialog(roomId, seat.token) }, '💾');
   const importBtn = h('button', { class: 'btn small icon', title: T('导入牌局'), 'aria-label': T('导入牌局'), onclick: () => openImportDialog({ roomId, token: seat.token }) }, '📂');
@@ -167,7 +167,7 @@ export function mountTable(app, roomId, watch) {
       return;
     }
     if (m.type === 'replay') {
-      toast(T('复盘重玩中…'), '');
+      toast(T('重玩这局中…'), '');
       return;
     }
     if (m.type === 'ai_log') {
@@ -1081,10 +1081,8 @@ export function mountTable(app, roomId, watch) {
         (you() >= 0 || S.canManage) ? S.commentBox.el : null,
         h('div', { class: 'actions' },
           you() >= 0 ? h('button', { class: 'btn primary', disabled: meReady, onclick: () => send({ action: 'ready' }) }, meReady ? T('已准备') : btnText) : null,
-          (you() >= 0 || S.canManage) ? h('button', { class: 'btn', onclick: () => openSaveDialog(roomId, seat.token, { ended: true }) }, T('保存对局')) : null,
-          canEnd() ? h('button', { class: 'btn danger', onclick: endTable }, T('结束牌桌')) : null,
           canReview() ? h('button', { class: 'btn', onclick: () => reviewEnded() }, T('复盘')) : null,
-          canReplay() ? h('button', { class: 'btn', onclick: () => replayRound(true) }, T('复盘重玩')) : null,
+          canReplay() ? h('button', { class: 'btn', onclick: () => replayRound(true) }, T('重玩这局')) : null,
           h('button', { class: 'btn', onclick: leave }, T('离开'))),
         waiting.length && (meReady || you() < 0) ? h('div', { class: 'sub', style: { marginTop: '10px' } }, T('等待：{names}', { names: waiting.join(T('、')) })) : null,
       ].filter(Boolean));
@@ -1241,7 +1239,7 @@ export function mountTable(app, roomId, watch) {
   // Play a round again: `ended` is the round that just ended (the button in the result
   // dialog), otherwise the round that is being played.
   function replayRound(ended) {
-    const box = h('div', {}, h('h2', {}, T('复盘重玩？')), h('div', { class: 'sub' }, T('回到本局发牌时的手牌，重新打一遍，看看 AI 的想法是否一致。')));
+    const box = h('div', {}, h('h2', {}, T('重玩这局？')), h('div', { class: 'sub' }, T('回到本局发牌时的手牌，重新打一遍，看看 AI 的想法是否一致。')));
     const m = modal(box, { onClose: () => {} });
     box.appendChild(h('div', { class: 'actions' },
       h('button', { class: 'btn', onclick: () => m.close() }, T('取消')),
@@ -1249,7 +1247,7 @@ export function mountTable(app, roomId, watch) {
         m.close();
         if (S.modal) { S.modal.close(); S.modal = null; }  // the result dialog makes way for the replay
         send({ action: 'replay', ended: !!ended });
-      } }, T('复盘重玩'))));
+      } }, T('重玩这局'))));
   }
 
   // 复盘: look at the round that just ended — the hands at the start, every play of the

@@ -1119,7 +1119,7 @@ class Room:
         if act == "replay":
             # the host, or the device that opened this table, plays the round again
             if not self.can_manage(self.idents.get(ws)):
-                await self.send(ws, {"type": "error", "message": "只有房主或开这张桌的人可以复盘重玩"})
+                await self.send(ws, {"type": "error", "message": "只有房主或开这张桌的人可以重玩这局"})
                 return
             self.tape = None      # the round is played again, not played back
             self.pending_replay = True

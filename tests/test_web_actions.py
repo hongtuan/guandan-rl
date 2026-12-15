@@ -61,3 +61,38 @@ def test_the_own_chip_of_the_player_stands_in_front_of_the_buttons():
     css = source("../css/app.css")
     assert re.search(r"\.actionbar\s*\{[^}]*gap:\s*10px", css), "the buttons have no gap"
     assert re.search(r"\.me-slot\s*\{[^}]*display:\s*flex", css), "the chip has no place"
+
+
+def test_the_result_dialog_has_no_save_button():
+    """打完了的那一局自己会记下来（牌局记录开关），结算弹窗里只剩下一局 / 复盘 / 重玩这局 / 离开。"""
+    src = source("table.js")
+    dialog = body(src, "function showResult()", "// ------------------------------------------------------------ animations")
+    assert "openSaveDialog" not in dialog, "the result dialog still has a save button"
+    assert "T('保存对局')" not in dialog, "the result dialog still has a save button"
+    # the 💾 button on the table itself is still there
+    assert "openSaveDialog(roomId, seat.token)" in src, "the save button on the table is gone"
+    # and the save dialog only knows the round that is being played
+    hist = source("history.js")
+    assert "opts.ended" not in hist, "the save dialog still has the ended round"
+
+
+def test_the_result_dialog_has_no_end_table_button():
+    """结束牌桌只在「离开牌桌」的弹窗里，结算弹窗里没有。"""
+    src = source("table.js")
+    dialog = body(src, "function showResult()", "// ------------------------------------------------------------ animations")
+    assert "T('结束牌桌')" not in dialog, "the result dialog still has an end-table button"
+    # ... and it is still there in the leave dialog
+    leave = body(src, "function leave()", "// the host, or the device that opened this table")
+    assert "T('结束牌桌')" in leave, "the leave dialog has no end-table button any more"
+
+
+def test_the_replay_button_is_called_重玩这局():
+    """「复盘重玩」改叫「重玩这局」：按钮、确认框和提示语都是这一个名字。"""
+    src = source("table.js")
+    assert "复盘重玩" not in src, "the old name is still on the page"
+    assert "T('重玩这局')" in src, "the replay button has no name"
+    assert "T('重玩这局？')" in src, "the confirm dialog has no name"
+    # the english name goes with it
+    lang = source("lang_table.js")
+    assert "'重玩这局':" in lang, "the replay button has no english name"
+    assert "复盘重玩" not in lang, "the old english name is still there"

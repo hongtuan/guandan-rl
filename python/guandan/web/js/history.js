@@ -45,13 +45,13 @@ function fileTime(rec) {
 }
 
 // ------------------------------------------------------------------ 保存对局
-// opts.ended: save the round that just ended (the button in the result dialog)
-export function openSaveDialog(roomId, token, opts = {}) {
+// The round that is being played (the 💾 button on the table). The round that just ended
+// is recorded on its own (the "记录牌局历史" switch), so the result dialog has no save
+// button any more.
+export function openSaveDialog(roomId, token) {
   const box = h('div');
   box.appendChild(h('h2', {}, T('保存对局')));
-  box.appendChild(h('div', { class: 'sub' }, opts.ended
-    ? T('把刚打完的这一局存成文件放在服务器上，可以下载，也可以以后导入复盘。')
-    : T('把这一局牌存成文件放在服务器上，可以下载，也可以以后导入复盘。')));
+  box.appendChild(h('div', { class: 'sub' }, T('把这一局牌存成文件放在服务器上，可以下载，也可以以后导入复盘。')));
   const ta = h('textarea', { class: 'note', rows: 4, maxlength: 2000, placeholder: T('给这一局写点说明或备注…') });
   const withHistory = h('input', { type: 'checkbox' });
   withHistory.checked = true;
@@ -67,7 +67,6 @@ export function openSaveDialog(roomId, token, opts = {}) {
     try {
       const r = await api.post('/api/room/save', {
         room: roomId, token, note: ta.value, include_history: withHistory.checked,
-        ended: !!opts.ended,
       });
       m.close();
       showSaved(r);
