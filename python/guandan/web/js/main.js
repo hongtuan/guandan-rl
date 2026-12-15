@@ -35,6 +35,8 @@ async function viewHome() {
   });
   const joinSlot = h('div');
   const historySlot = h('div', { class: 'home-history' });
+  // the table the saved rounds were listed for (the list is read again for another table)
+  let historyRoom = null;
   // the version of the program, under the name (the foot of the page is gone)
   const tagline = h('p', { class: 'tagline' }, '');
   const me = await getMe();
@@ -62,10 +64,12 @@ async function viewHome() {
       seatStore.keep(rooms.map((r) => r.id));
       joinSlot.replaceChildren(...(rooms.length ? [tableList(rooms, max, refresh)] : []));
     } catch {}
-    if (!historySlot.childNodes.length) {
-      // the saved rounds are read once (they only change when a round is saved)
-      // a round can be played back on the table the device is sitting at, if there is one
+    if (!historySlot.childNodes.length || historyRoom !== (seatStore.get() || {}).room) {
+      // the saved rounds are read once (they only change when a round is saved); the list is
+      // read again when the device sits at another table, because a round can be played
+      // back on that table
       const mine = seatStore.get();
+      historyRoom = (mine || {}).room || '';
       historyPanel(mine ? { roomId: mine.room, token: mine.token } : {})
         .then((p) => { if (!stopped) historySlot.replaceChildren(p); }).catch(() => {});
     }
