@@ -1,4 +1,5 @@
 import { cardEl, columns, withIds, sortCards, playCards, miniRow, cardName, RANKS, SUITS, rankOf, arrangeCandidates, arrangeWith, arrangedCards, cardCounter, straightFlushes, suitSvg, PLAY_COLUMNS, playedKinds } from './cards.js';
+import { tributeBox } from './tribute.js';
 import { openSaveDialog, openImportDialog, openReview } from './history.js';
 import { sound } from './sound.js';
 import { api, toast, h, seatStore, modal, wsAuth } from './util.js';
@@ -988,6 +989,8 @@ export function mountTable(app, roomId, watch) {
     }
     return h('div', { class: 'plays' },
       h('h3', {}, h('span', {}, T('出牌统计'))),
+      // the tribute of this round: the cards that were paid and returned, and who leads
+      tributeBox(s, nameOf),
       h('table', {}, h('thead', {}, head), h('tbody', {}, ...rows)));
   }
 

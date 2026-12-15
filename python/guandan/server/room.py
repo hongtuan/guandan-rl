@@ -15,6 +15,8 @@ from . import history
 
 PHASE_RETURN, PHASE_PLAY, PHASE_ROUND_OVER, PHASE_MATCH_OVER = 0, 1, 2, 3
 KIND_PASS, KIND_TRIBUTE = 0, 11
+# the card type of the big joker (the small one is 52)
+BIG_JOKER = 53
 # how many kinds of combination the engine knows (see src/moves.rs)
 NUM_KINDS = 12
 BOMB_KINDS = (8, 9, 10)
@@ -525,6 +527,30 @@ class Room:
         return {"kind": kind, "key": key, "cards": cards,
                 "desc": self.game.describe(kind, key, cards) if kind != KIND_PASS else "过"}
 
+    def tribute_leader(self, g) -> int:
+        """Who leads the round after the tribute: the player that paid the first tribute card
+        (the bigger one of the two when both of them pay). When the tribute was resisted
+        nobody pays, and the first-place finisher of the round before leads (-1 when the
+        table does not know)."""
+        for (a, _b, _c, is_return) in g.tribute():
+            if not is_return:
+                return int(a)
+        if g.anti_tribute:
+            return int(self.round_leader)
+        return -1
+
+    def tribute_jokers(self, g) -> list:
+        """The big jokers of the round when the tribute was resisted: who holds them and how
+        many. Only then: the cards of a round are nobody's business until they are played."""
+        if not g.anti_tribute:
+            return []
+        out = []
+        for p in range(4):
+            n = sum(1 for c in g.dealt(p) if c == BIG_JOKER)
+            if n:
+                out.append({"seat": p, "count": n})
+        return out
+
     def view(self, v: int, all_hands: bool = False):
         """The state one viewer gets. `all_hands` is that viewer's open-cards mode: it shows
         every hand on the table. It says nothing about the AI, which still only ever sees its
@@ -566,6 +592,9 @@ class Room:
             "tribute": [{"from": a, "to": b, "card": c, "is_return": r} for (a, b, c, r) in g.tribute()],
             "pending_returns": [list(x) for x in g.pending_returns()],
             "anti_tribute": g.anti_tribute,
+            # who leads after the tribute, and the big jokers when the tribute was resisted
+            "tribute_leader": self.tribute_leader(g),
+            "tribute_jokers": self.tribute_jokers(g),
             "deadline": int(self.deadline * 1000) if self.deadline else None,
             "server_time": int(time.time() * 1000),
             "timeout": self.timeout,

@@ -91,6 +91,12 @@ export default {
   '等待 {name} 出牌…': 'Waiting for {name} to play…',
   '抗贡！进贡方持有两张大王，由头游先出': 'Tribute resisted! The tributing side holds both big jokers, so the first-place finisher leads',
   '抗贡！进贡方持有两张大王，免进贡': 'Tribute resisted! The tributing side holds both big jokers, so no tribute is paid',
+  // the tribute of the round, shown in the play statistics panel
+  '{who} 进贡 {card} 给 {to}；': '{who} pays {card} to {to}; ',
+  '{who} 进贡 {card} 给 {to}，{to}还贡 {card2} 给 {who}；': '{who} pays {card} to {to}; {to} returns {card2} to {who}; ',
+  '由{who}领出；': '{who} leads; ',
+  '{who} 抗贡（大王：{dist}）；': '{who} resisted the tribute (big jokers: {dist}); ',
+  '抗贡（进贡方持有两张大王）；': 'The tribute was resisted (the tributing side holds both big jokers); ',
   '{name} 还': '{name} returns',
   '{name} 贡': '{name} pays',
   '给 {name}': 'to {name}',
