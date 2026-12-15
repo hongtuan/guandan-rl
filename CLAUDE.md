@@ -120,6 +120,24 @@ Rust 侧 `cargo test` **不受该钩子约束**，但仍建议按改动范围跑
   ./pull_src.sh                    # 快进拉取，分叉时拒绝自动 merge
   ```
 
+## 发布到 lh226（测试服务器）
+
+- **公网入口 `https://gd.timdev.cn/`**（nginx 反代到服务器上的 8000 端口；
+  外网**不能**直连 `192.144.254.226:8000`）。
+- 流程：`packaging/build_linux.sh` 打包（脚本自带 selftest + 冒烟）→ `scp` 到
+  `~/play/` → 解压成 `~/play/guandan-linux-x86_64-v<版本>/` → **把上一版的
+  `playHistory/` 和 `guandan_data/` 用 `cp -a` 搬过来**（牌局记录在版本目录里，
+  不搬就丢）→ 旧版 `bin/stop.sh` → 新版 `bin/start.sh`（pid 写在
+  `run/guandan.pid`，日志在 `logs/guandan.log`）。
+- ⚠️ **发布后只确认「新版本上线」，不要对 lh226 做功能测试或冒烟测试**
+  （功能测试由用户做）。收尾只要三件事：`curl /api/info` 看 version 是目标版本、
+  进程在听 8000、关键静态文件返回 200。
+  **不要**从公网打 `scripts/smoke_room.py` 那种冒烟：那台机器只有 2 核，脚本写死的
+  10 秒收包超时在那里必然超时，白等好几分钟，还容易误读成「发布失败」。
+  除非用户明确要求对 lh226 做功能测试。
+- 包里的 `_core.abi3.so` 必须是**当次从 `src/` 编出来的**
+  （`--prebuilt-engine` 用的是仓库里那个旧 `.so`，会漏掉 `src/` 的改动）。
+
 ## 目录速查
 
 ```
