@@ -379,7 +379,6 @@ export function openReview(rec, opts = {}) {
   // the close button in the corner: the window is a modal, so this is the way out
   // (the ESC key does the same)
   const closeBtn = h('button', { class: 'modal-x', title: T('关闭'), 'aria-label': T('关闭') }, '✕');
-  box.appendChild(closeBtn);
   box.appendChild(h('h2', {}, T('复盘')));
   box.appendChild(h('div', { class: 'sub' }, roundTitle(rec) + (rec.created_at ? ' · ' + fileTime(rec) : '')));
   if (rec.note) box.appendChild(h('div', { class: 'review-note' }, rec.note));
@@ -468,6 +467,8 @@ export function openReview(rec, opts = {}) {
     setPlaying(false);
   };
   const m = modal(box, { onClose: cleanup, dismissible: false });
+  // the close button belongs to the frame of the window, not to the content that scrolls
+  m.el.querySelector('.modal').appendChild(closeBtn);
   closeBtn.onclick = () => m.close();
   widen(m);
   box.appendChild(h('div', { class: 'actions' },
