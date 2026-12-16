@@ -50,16 +50,95 @@ export async function getMe() {
 
 export const api = {
   async get(url) {
-    const r = await fetch(url, { cache: 'no-store', headers: authHeaders() });
+    const r = await fetch(url, { cache: 'no-store', credentials: 'same-origin', headers: authHeaders() });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
     return r.json();
   },
   async post(url, body = {}) {
-    const r = await fetch(url, { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
+    const r = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
     return r.json();
   },
 };
+
+// 微信登录：服务器配了微信才有这个入口，没配的话界面上什么都不出现
+export const wxState = { configured: false, logged_in: false, nickname: '', avatar: '', tables: [] };
+
+export function setWx(me) {
+  const w = (me && me.wx) || {};
+  wxState.configured = !!w.configured;
+  wxState.logged_in = !!w.logged_in;
+  wxState.nickname = w.nickname || '';
+  wxState.avatar = w.avatar || '';
+  wxState.tables = (me && me.tables) || [];
+  return wxState;
+}
+
+// 跳去微信授权页。
+// 授权得由玩家自己点一下才开始：微信 2022 年 7 月起把「不是玩家主动发起的」
+// snsapi_userinfo 降级成网页快照页模式，那样拿到的昵称不是真人。所以这里先
+// 弹一句说明，玩家点了才真的跳过去（也不走服务端的 302 转发）。
+export function wxLogin(next) {
+  let m;
+  const go = async () => {
+    try {
+      const r = await api.get('/api/wechat/auth_url?next=' + encodeURIComponent(next || '#/'));
+      location.href = r.url;
+    } catch (e) { toast(tr(e.message), 'err'); }
+  };
+  const box = h('div', {}, h('h2', {}, T('微信登录')),
+    h('p', { class: 'sub' }, T('微信登录会读取你的微信昵称和头像，用来显示你的玩家名称，并记住你开的牌桌。这些信息只存在这台服务器上。')),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn', onclick: () => m.close() }, T('取消')),
+      h('button', { class: 'btn primary', onclick: go }, T('微信登录'))));
+  m = modal(box, { onClose: () => {} });
+}
+
+// 备用登录：网页授权的后台域名没配好时走这条 —— 微信里给测试号发一个 6 位码，
+// 服务器从消息接口认出你。不需要「网页授权域名」。
+export function wxLoginByMessage() {
+  let m, timer = 0;
+  const codeBox = h('div', { class: 'wx-code' }, '······');
+  const status = h('div', { class: 'dim' }, T('正在取码…'));
+  const check = h('button', { class: 'btn primary', disabled: true }, T('我已发送'));
+  let code = '';
+  async function poll() {
+    if (!code) return;
+    try {
+      const r = await api.get('/api/wxlogin/check/' + encodeURIComponent(code));
+      if (r.ok) {
+        clearInterval(timer);
+        status.textContent = T('认出来了，正在进去…');
+        check.disabled = false;
+        setTimeout(() => { location.hash = '#/'; location.reload(); }, 600);
+        return;
+      }
+    } catch {}
+    status.textContent = T('还没收到消息，再等等，或者确认码发对了');
+  }
+  const start = async () => {
+    try {
+      const r = await api.post('/api/wxlogin/code');
+      code = r.code;
+      codeBox.textContent = code;
+      const wxid = r.wxid;
+      status.textContent = wxid
+        ? T('在微信里搜索并关注 {w}，给它发一条消息，内容就是上面这串码', { w: wxid })
+        : T('在微信里给测试号发一条消息，内容就是上面这串码');
+      check.disabled = false;
+      timer = setInterval(poll, 2500);
+    } catch (e) { status.textContent = tr(e.message); }
+  };
+  check.addEventListener('click', poll);
+  const box = h('div', {}, h('h2', {}, T('发消息登录')),
+    h('p', { class: 'sub' }, T('这条路不用授权弹窗：给测试号发一串码，服务器就认出你了。')),
+    codeBox, status,
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn', onclick: () => { clearInterval(timer); m.close(); } }, T('取消')),
+      check));
+  m = modal(box, { onClose: () => { clearInterval(timer); } });
+  start();
+}
 
 export function toast(msg, kind = '', ms = 2600) {
   const layer = document.getElementById('toasts');

@@ -1,0 +1,348 @@
+#!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# 掼蛋 AI 发布脚本 / Deploy script for Guandan AI.
+#
+# 一条命令走完：改版本号 -> 打包 -> 上传 -> 部署到 lh226 -> 只验证「版本上线」。
+# One command: bump the version -> build -> upload -> deploy to lh226 ->
+#              verify only that the new version is up.
+#
+# 用法 / Usage:
+#   ./deploy.sh                      # 全流程（版本号自动 +1，部署前会问一次）
+#   ./deploy.sh patch                # 版本号 +1（1.16.12 -> 1.16.13）
+#   ./deploy.sh minor                # 次版本号 +1（1.16.12 -> 1.17.0）
+#   ./deploy.sh release 1.17.0       # 指定版本号
+#   ./deploy.sh build                # 只打包
+#   ./deploy.sh upload               # 只上传（用已经打好的包）
+#   ./deploy.sh deploy               # 只部署（用已经上传好的包）
+#   ./deploy.sh rollback             # 回滚到上一个版本
+#   ./deploy.sh status               # 看服务器上现在跑的是哪个版本
+#   ./deploy.sh --dry-run <命令>     # 只演练，不真做
+#
+# 选项 / Options:
+#   --yes            不问，直接做（给 CI 用）
+#   --host NAME      服务器（默认 lh226）
+#   --no-build       跳过打包（用已有的包）
+#
+# ⚠️ 部署后**只确认新版本上线**（版本号、端口、静态文件），**不做功能测试** ——
+#    那台机器只有 2 核，跑冒烟必超时，功能测试由人来做。
+# ---------------------------------------------------------------------------
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$REPO_ROOT"
+
+HOST="lh226"
+REMOTE_HOME=""
+REMOTE_PLAY=""
+PKG_DIR="$REPO_ROOT/dist/linux"
+ARCH="$(uname -m)"
+case "$ARCH" in
+  x86_64 | amd64) ARCH="x86_64" ;;
+  aarch64 | arm64) ARCH="aarch64" ;;
+esac
+
+DRY=0
+ASSUME_YES=0
+SKIP_BUILD=0
+VERSION_ARG=""
+ACTION=""
+
+# ---------------------------------------------------------------- 日志 / logs
+if [ -t 1 ]; then
+  C_B=$'\033[1m'; C_C=$'\033[36m'; C_G=$'\033[32m'; C_Y=$'\033[33m'; C_R=$'\033[31m'; C_0=$'\033[0m'
+else
+  C_B=""; C_C=""; C_G=""; C_Y=""; C_Y=""; C_R=""; C_0=""
+fi
+log()  { printf '%s==>%s %s%s%s\n' "$C_C" "$C_0" "$C_B" "$*" "$C_0"; }
+ok()   { printf '%s  ok%s %s\n' "$C_G" "$C_0" "$*"; }
+warn() { printf '%s warn%s %s\n' "$C_Y" "$C_0" "$*" >&2; }
+die()  { printf '%s fail%s %s\n' "$C_R" "$C_0" "$*" >&2; exit 1; }
+
+# ---------------------------------------------------------------- 参数 / args
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) DRY=1; shift ;;
+    --yes | -y) ASSUME_YES=1; shift ;;
+    --host) HOST="${2:?--host 需要主机名}"; shift 2 ;;
+    --no-build) SKIP_BUILD=1; shift ;;
+    patch | minor | major | build | upload | deploy | rollback | status | release)
+      ACTION="$1"; shift ;;
+    --help | -h) sed -n '2,30p' "$0"; exit 0 ;;
+    -*) die "不认识的选项 / unknown option: $1" ;;
+    *) VERSION_ARG="$1"; shift ;;
+  esac
+done
+[ "$ACTION" ] || ACTION="all"
+
+run() {   # 演练模式下只打印，不真做
+  if [ "$DRY" = 1 ]; then
+    printf '%s dry-run%s %s\n' "$C_Y" "$C_0" "$*"
+  else
+    "$@"
+  fi
+}
+
+ssh_run() {   # 演练模式下只打印，不真做
+  if [ "$DRY" = 1 ]; then
+    printf '%s dry-run%s ssh %s %s\n' "$C_Y" "$C_0" "$HOST" "$*"
+    return 0
+  fi
+  ssh -o BatchMode=yes "$HOST" "$@"
+}
+
+ssh_read() {  # 只读的查询 —— 演练时也照常跑，好让演练反映真实情况
+  ssh -o BatchMode=yes "$HOST" "$@"
+}
+
+# 服务器上的发布目录。**必须解析成绝对路径** —— `cd '~/play'` 里的 ~ 被单引号
+# 挡住，远端 shell 不会展开它（会报 "cd: ~/play: No such file or directory"）。
+remote_play() {
+  if [ -z "$REMOTE_PLAY" ]; then
+    REMOTE_HOME="$(ssh_read 'echo $HOME')"
+    [ -n "$REMOTE_HOME" ] || die "连不上 $HOST，或者拿不到它的家目录"
+    REMOTE_PLAY="$REMOTE_HOME/play"
+  fi
+  echo "$REMOTE_PLAY"
+}
+
+confirm() {   # 动生产机之前问一句
+  if [ "$ASSUME_YES" = 1 ] || [ "$DRY" = 1 ]; then
+    return 0
+  fi
+  printf '%s要动 %s 了，继续？%s [y/N] ' "$C_Y" "$HOST" "$C_0"
+  read -r ans
+  case "$ans" in
+    y | Y | yes | YES) return 0 ;;
+    *) die "已取消 / cancelled" ;;
+  esac
+}
+
+# ---------------------------------------------------------------- 版本号 / version
+cur_version() {
+  sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' pyproject.toml | head -1
+}
+
+bump_version() {   # pyproject.toml 和 __init__.py 一起改成同一个版本号
+  local v="$1"
+  [ -n "$v" ] || die "版本号不能为空 / empty version"
+  grep -q "^version = \"$v\"$" pyproject.toml \
+    || sed -i "s/^version = \".*\"$/version = \"$v\"/" pyproject.toml
+  grep -q "^__version__ = \"$v\"$" python/guandan/__init__.py \
+    || sed -i "s/^__version__ = \".*\"$/__version__ = \"$v\"/" python/guandan/__init__.py
+  ok "版本号 / version = $v"
+}
+
+next_version() {   # patch: 1.16.12 -> 1.16.13   minor: -> 1.17.0
+  local cur="$1" kind="$2"
+  local a b c
+  IFS=. read -r a b c <<< "$cur"
+  case "$kind" in
+    patch) echo "$a.$b.$((c + 1))" ;;
+    minor) echo "$a.$((b + 1)).0" ;;
+    major) echo "$((a + 1)).0.0" ;;
+  esac
+}
+
+pkg_name() { echo "guandan-linux-$ARCH-v$1.tar.gz"; }
+pkg_path() { echo "$PKG_DIR/$(pkg_name "$1")"; }
+
+# ---------------------------------------------------------------- 服务器上的现状
+remote_running_version() {
+  ssh_read 'for d in ~/play/guandan-linux-*-v*; do
+             [ -f "$d/run/guandan.pid" ] || continue
+             p=$(cat "$d/run/guandan.pid" 2>/dev/null)
+             if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then
+               basename "$d" | sed "s/.*-v//"; exit 0
+             fi
+           done'
+}
+
+# ================================================================ 各个动作 / steps
+do_status() {
+  log "服务器 $HOST 上的情况"
+  local v
+  v="$(remote_running_version || true)"
+  if [ -n "$v" ]; then
+    ok "正在运行 v$v"
+  else
+    warn "没有在运行的实例"
+  fi
+  echo "  已上传的版本 / uploaded:"
+  ssh_read 'ls -1d ~/play/guandan-linux-*-v* 2>/dev/null | sed "s|.*/||" | sort -V | tail -8' | sed 's/^/    /'
+}
+
+do_bump() {
+  local cur new
+  cur="$(cur_version)"
+  if [ -n "$VERSION_ARG" ]; then
+    new="$VERSION_ARG"
+  else
+    case "$ACTION" in
+      all | patch) new="$(next_version "$cur" patch)" ;;
+      minor) new="$(next_version "$cur" minor)" ;;
+      major) new="$(next_version "$cur" major)" ;;
+      *) die "改版本号请用：./deploy.sh patch | minor | release <版本号>" ;;
+    esac
+  fi
+  [ "$new" != "$cur" ] || die "版本号没变（$cur）"
+  log "版本号 $cur -> $new"
+  bump_version "$new"
+  VERSION="$new"
+}
+
+do_build() {
+  VERSION="${VERSION:-$(cur_version)}"
+  local pkg
+  pkg="$(pkg_path "$VERSION")"
+  log "打包 v$VERSION"
+  if [ "$DRY" = 1 ]; then
+    printf '%s dry-run%s 打包 v%s\n' "$C_Y" "$C_0" "$VERSION"
+    return 0
+  fi
+  export PATH="$HOME/.cargo/bin:$PATH"    # cargo 不在默认 PATH 里
+  bash packaging/build_linux.sh --out "$PKG_DIR"
+  [ -f "$pkg" ] || die "包没生成 / package missing: $pkg"
+  ok "包 / package: $pkg"
+  sha256sum "$pkg" | sed 's/^/  /'
+}
+
+do_upload() {
+  VERSION="${VERSION:-$(cur_version)}"
+  local pkg
+  pkg="$(pkg_path "$VERSION")"
+  [ -f "$pkg" ] || die "本机没有这个包，先 build：$pkg"
+  log "上传 v$VERSION 到 $HOST"
+  if [ "$DRY" = 1 ]; then
+    printf '%s dry-run%s scp %s %s\n' "$C_Y" "$C_0" "$pkg" "$HOST:$(remote_play)/"
+    return 0
+  fi
+  scp -o BatchMode=yes "$pkg" "$HOST:$(remote_play)/"
+  ok "已上传 / uploaded"
+}
+
+do_deploy() {
+  VERSION="${VERSION:-$(cur_version)}"
+  local pkg dir old olddir play
+  pkg="$(pkg_name "$VERSION")"
+  dir="guandan-linux-$ARCH-v$VERSION"
+  play="$(remote_play)"
+
+  log "在 $HOST 上部署 v$VERSION"
+  confirm
+
+  old="$(remote_running_version || true)"
+  olddir=""
+  [ -n "$old" ] && olddir="guandan-linux-$ARCH-v$old"
+
+  # 重部同一个版本时，先停 —— 不然 rm -rf 会把正在跑的进程的文件抽走
+  if [ -n "$old" ] && [ "$old" = "$VERSION" ]; then
+    ssh_run "'$play/$olddir/bin/stop.sh' || true"
+    sleep 2
+  fi
+
+  # 解压
+  ssh_run "cd '$play' && rm -rf '$dir' && tar -xzf '$pkg'"
+  ok "解压 / unpacked"
+
+  # 搬上一版的数据：牌局记录 + 数据目录（玩家账号、微信配置、密钥都在里面）
+  if [ -n "$old" ] && [ "$old" != "$VERSION" ]; then
+    for d in playHistory guandan_data; do
+      ssh_run "cd '$play' && if [ -d '$olddir/$d' ]; then \
+                 mkdir -p '$dir/$d' && cp -a '$olddir/$d/.' '$dir/$d/'; fi"
+    done
+    ok "搬了 v$old 的 playHistory/ 和 guandan_data/（含玩家账号和微信配置）"
+  elif [ -n "$old" ]; then
+    warn "服务器上跑的就是这个版本，数据不搬（重部同一版本）"
+  else
+    warn "没找到上一版在跑，数据不搬（第一次部署？）"
+  fi
+
+  # 包里那个 tables.json 是打包冒烟留下的（里面是打包机的绝对路径）⇒ 删掉
+  ssh_run "rm -f '$play/$dir/guandan_data/tables.json'"
+  ssh_run "chmod 600 '$play/$dir/guandan_data/wechat.json' 2>/dev/null || true"
+
+  # 停旧起新
+  if [ -n "$old" ] && [ "$old" != "$VERSION" ]; then
+    ssh_run "'$play/$olddir/bin/stop.sh' || true"
+    sleep 2
+  fi
+  ssh_run "cd '$play/$dir' && ./bin/start.sh"
+  sleep 5
+  ok "起来了 / started"
+}
+
+do_verify() {   # 只确认「版本上线」—— 不做功能测试
+  VERSION="${VERSION:-$(cur_version)}"
+  log "验证上线 / verify (version only, no functional test)"
+  local v
+  v="$(ssh_read 'curl -s --max-time 10 http://127.0.0.1:8000/api/info' \
+        | grep -o '"version":"[^"]*"' | head -1 | cut -d'"' -f4 || true)"
+  [ "$v" = "$VERSION" ] || die "服务器上的版本是 '$v'，不是 $VERSION"
+  ok "版本 / version: $v"
+
+  ssh_read 'ss -lnt 2>/dev/null | grep -q ":8000" && echo "8000 在听 / listening" || echo "8000 没在听"' \
+    | sed 's/^/  /'
+  local bad=0 code
+  for p in / /static/js/main.js /static/css/app.css; do
+    code="$(ssh_read "curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:8000$p" || echo 000)"
+    printf '  %-24s %s\n' "$p" "$code"
+    [ "$code" = "200" ] || bad=1
+  done
+  [ "$bad" = 0 ] || die "有静态文件没返回 200"
+  ok "静态文件都正常 / static files ok"
+}
+
+do_rollback() {
+  log "回滚 / rollback"
+  confirm
+  local prev cur play
+  play="$(remote_play)"
+  prev="$(ssh_read 'ls -1d ~/play/guandan-linux-*-v* 2>/dev/null | sed "s|.*/||;s|.*-v||" | sort -V | tail -2 | head -1' || true)"
+  [ -n "$prev" ] || die "服务器上只有一个版本，没法回滚"
+  cur="$(remote_running_version || true)"
+  [ "$prev" != "$cur" ] || die "上一个版本就是 $cur，没有别的可回滚"
+  log "回滚到 v$prev（当前 v${cur:-?}）"
+  ssh_run "'$play/guandan-linux-$ARCH-v$cur/bin/stop.sh' || true"
+  sleep 2
+  ssh_run "cd '$play/guandan-linux-$ARCH-v$prev' && ./bin/start.sh"
+  sleep 5
+  VERSION="$prev"
+  do_verify
+}
+
+# ================================================================ 主流程 / main
+case "$ACTION" in
+  status) do_status ;;
+  build)
+    VERSION="${VERSION:-$(cur_version)}"
+    do_build ;;
+  upload)
+    VERSION="${VERSION:-$(cur_version)}"
+    do_upload ;;
+  deploy)
+    VERSION="${VERSION:-$(cur_version)}"
+    do_deploy
+    do_verify ;;
+  rollback) do_rollback ;;
+  release)
+    [ -n "$VERSION_ARG" ] || die "release 要给版本号：./deploy.sh release 1.17.0"
+    do_bump
+    do_build
+    do_upload
+    do_deploy
+    do_verify ;;
+  patch | minor | major | all)
+    do_bump
+    if [ "$SKIP_BUILD" = 1 ]; then
+      warn "跳过打包和上传（--no-build）"
+    else
+      do_build
+      do_upload
+    fi
+    do_deploy
+    do_verify ;;
+  *)
+    die "不认识的动作 / unknown action: $ACTION"
+esac
+
+log "完成 / done"

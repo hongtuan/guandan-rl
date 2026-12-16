@@ -3,7 +3,7 @@ import { sound } from './sound.js';
 import { mountTable } from './table.js';
 import { mountTrain } from './train.js';
 
-import { api, toast, h, seatStore, nameStore, modal, fillModelSelect, getMe, adminToken, host } from './util.js';
+import { api, toast, h, seatStore, nameStore, modal, fillModelSelect, getMe, adminToken, host, wxState, setWx, wxLogin, wxLoginByMessage } from './util.js';
 import { T, tr, lang, setLang } from './i18n.js';
 import { historyPanel } from './history.js';
 
@@ -40,6 +40,7 @@ async function viewHome() {
   // the version of the program, under the name (the foot of the page is gone)
   const tagline = h('p', { class: 'tagline' }, '');
   const me = await getMe();
+  setWx(me);
   const canCreate = me.admin || me.guest_create;
   app.replaceChildren(h('div', { class: 'home' }, langSwitch(), h('div', { class: 'home-inner' },
     fan,
@@ -52,6 +53,7 @@ async function viewHome() {
     ),
     joinSlot,
     historySlot,
+    h('div', { class: 'home-perm' }, ...wxLinks(me)),
     h('div', { class: 'home-perm' }, ...permLinks(me)),
   )));
   let timer = 0;
@@ -82,6 +84,54 @@ async function viewHome() {
   } catch (e) {
     tagline.textContent = T('无法连接服务：') + tr(e.message);
   }
+}
+
+// ---------------------------------------------------------------- 微信登录
+// 服务器没配微信就整个不出现；游客照玩，只是不会被记住。
+function wxLinks(me) {
+  const w = (me && me.wx) || {};
+  if (!w.configured) return [];
+  const link = (text, fn) => h('a', { href: '#', onclick: (e) => { e.preventDefault(); fn(); } }, text);
+  if (!w.logged_in) {
+    return [h('span', { class: 'dim' }, T('用微信登录，记住你开的牌桌')),
+      link(T('微信登录'), () => wxLogin('#/')),
+      link(T('发消息登录'), () => wxLoginByMessage())];
+  }
+  return [h('span', {}, T('已微信登录：{n}', { n: w.nickname || T('微信用户') })),
+    link(T('改昵称'), () => wxRename(w)),
+    link(T('退出微信登录'), async () => { try { await api.post('/api/wechat/logout'); } catch {} route(); })];
+}
+
+function wxRename(w) {
+  let m;
+  const input = h('input', { type: 'text', value: w.nickname || '', maxlength: 20, placeholder: T('你的昵称') });
+  const go = async () => {
+    try {
+      const r = await api.post('/api/nickname', { name: input.value });
+      m.close();
+      toast(T('昵称已改成：{n}', { n: r.nickname }));
+      route();
+    } catch (e) { toast(tr(e.message), 'err'); }
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  const box = h('div', {}, h('h2', {}, T('改昵称')),
+    h('div', { class: 'sub' }, T('这个名字是别的玩家在桌上看到的。')),
+    h('div', { class: 'field', style: { margin: '12px auto 0', maxWidth: '240px' } }, input),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn', onclick: () => m.close() }, T('取消')),
+      h('button', { class: 'btn primary', onclick: go }, T('保存'))));
+  m = modal(box, { onClose: () => {} });
+  setTimeout(() => input.focus(), 50);
+}
+
+// 回到自己的座位：服务器认得这个微信账号在这张桌上坐着，把座位凭证拿回来
+// （换了手机、清了浏览器缓存都能回来）。
+async function joinSeat(roomId, seat) {
+  try {
+    const r = await api.post('/api/room/join', { room: roomId, seat });
+    seatStore.set({ room: r.room, seat: r.seat, token: r.token });
+    location.hash = `#/table/${r.room}`;
+  } catch (e) { toast(tr(e.message), 'err'); }
 }
 
 // ---------------------------------------------------------------- permissions
@@ -180,10 +230,14 @@ function tableList(rooms, max, refresh) {
       : r.length === 'quick' ? T('第 {n} 副 · 打 {lv} · 积分 {a} : {b}', { n: r.round_no, lv: LV[r.level], a: r.points[0], b: r.points[1] })
         : T('第 {m} 场第 {n} 局 · 南北 {a} / 东西 {b}', { m: r.match_no, n: r.round_no, a: LV[r.team_level[0]], b: LV[r.team_level[1]] });
     const free = r.seats.some((st) => st.kind === 'human' && !st.taken);
+    // the seat this WeChat account holds on this table (the browser may not know it yet)
+    const myTable = wxState.tables.find((t) => t.room === r.id);
     const enter = mine && mine.token
       ? h('a', { class: 'btn small primary', href: `#/table/${r.id}` }, T('回到座位'))
-      : free ? h('a', { class: 'btn small primary', href: `#/join/${r.id}` }, T('加入'))
-        : null;
+      : myTable && myTable.seat != null
+        ? h('button', { class: 'btn small primary', onclick: () => joinSeat(r.id, myTable.seat) }, T('回到座位'))
+        : free ? h('a', { class: 'btn small primary', href: `#/join/${r.id}` }, T('加入'))
+          : null;
     const watch = h('a', { class: 'btn small', href: `#/table/${r.id}/watch` }, T('观战'));
     const manage = r.can_manage ? [
       r.status === 'playing' ? h('button', { class: 'btn small', onclick: async () => {
@@ -255,6 +309,8 @@ async function viewSetup() {
   let me = {};
   try { [models, tables, info, me] = await Promise.all([api.get('/api/models'), api.get('/api/rooms'), api.get('/api/info'), getMe()]); } catch (e) { toast(tr(e.message), 'err'); }
   if (!nameStore.get() && !me.admin) cfg.name = T('玩家'); // "房主" is the host computer's default name
+  setWx(me);
+  if (wxState.logged_in && wxState.nickname) cfg.name = wxState.nickname;   // 登录了就用账号上的名字
   cfg.recordHistory = me.record_history !== false;   // the host's default setting
   if (models.length) cfg.model = models[0].id;
 
@@ -378,7 +434,9 @@ async function viewSetup() {
       mini.appendChild(chip);
     }
     const humans = cfg.seats.filter((s) => s === 'human').length;
-    const nameInput = h('input', { type: 'text', value: cfg.name, maxlength: 10, oninput: (e) => { cfg.name = e.target.value; } });
+    // 登录了的玩家，名字由账号说了算（服务器上也是这么记的），不能在这儿乱改
+    const locked = wxState.logged_in;
+    const nameInput = h('input', { type: 'text', value: cfg.name, maxlength: 20, readonly: locked, oninput: (e) => { cfg.name = e.target.value; } });
     // several tables can run side by side: a new one never ends the others
     const open = (tables && tables.rooms) ? tables.rooms.length : 0;
     const maxRooms = (tables && tables.max) || 8;
@@ -403,6 +461,7 @@ async function viewSetup() {
           h('div', { class: 'start-line', style: { marginTop: '14px' } },
             h('span', { class: 'lbl' }, T('你的昵称')),
             nameInput,
+            locked ? h('span', { class: 'dim' }, T('用微信昵称')) : null,
             h('button', { class: 'btn', title: T('模式、出牌时限、计分、服务设置、AI 设置都在这里'), onclick: openAdvanced }, T('高级设置')),
             h('button', { class: 'btn primary', disabled: !models.length, onclick: start }, humans === 0 ? T('开始观战') : T('开桌'))),
           warn,
@@ -438,7 +497,11 @@ async function viewJoin(roomId) {
   async function load() {
     try {
       rooms = (await api.get('/api/rooms')).rooms;
-      const open = rooms.filter((r) => r.seats.some((st) => st.kind === 'human' && (!st.taken || (seatStore.get(r.id) || {}).token)));
+      // 有空位的桌、这台浏览器已经坐着的桌，还有这个微信账号坐着的桌
+      // （换了手机登录时，浏览器还不知道自己坐在哪）
+      const open = rooms.filter((r) => r.seats.some((st) => st.kind === 'human'
+        && (!st.taken || (seatStore.get(r.id) || {}).token))
+        || wxState.tables.some((t) => t.room === r.id));
       const id = roomId || (open.length === 1 ? open[0].id : (rooms.length === 1 ? rooms[0].id : null));
       room = id ? (await api.get('/api/room?id=' + encodeURIComponent(id))) : null;
     } catch (e) { room = { exists: false }; }
@@ -457,12 +520,18 @@ async function viewJoin(roomId) {
       return;
     }
     const mine = seatStore.get(room.id);
-    const nameInput = h('input', { type: 'text', value: nameStore.get(), maxlength: 10, placeholder: T('你的昵称') });
+    // the seat this WeChat account holds on this table (a new phone does not know it yet)
+    const myTable = wxState.tables.find((t) => t.room === room.id);
+    const locked = wxState.logged_in;
+    const nameInput = h('input', { type: 'text', value: wxState.logged_in ? wxState.nickname : nameStore.get(),
+      maxlength: 20, readonly: locked, placeholder: T('你的昵称') });
     const list = h('div', { class: 'seat-list' });
     room.seats.forEach((s, i) => {
       let action;
       if (mine && mine.token && mine.seat === i) action = h('a', { class: 'btn small primary', href: `#/table/${room.id}` }, T('回到座位'));
-      else if (s.kind === 'human' && !s.taken) action = h('button', { class: 'btn small primary', onclick: () => join(i, nameInput.value) }, T('坐这里'));
+      else if (myTable && myTable.seat === i) action = h('button', { class: 'btn small primary', onclick: () => joinSeat(room.id, i) }, T('回到座位'));
+      else if (s.kind === 'human' && !s.taken && !myTable) action = h('button', { class: 'btn small primary', onclick: () => join(i, nameInput.value) }, T('坐这里'));
+      else if (s.kind === 'human' && !s.taken) action = h('span', { class: 'dim' }, T('你已经在桌上'));
       else action = h('span', { class: 'dim' }, s.kind === 'ai' ? 'AI' : T('已有人'));
       list.appendChild(h('div', { class: 'seat-row' },
         h('span', { class: 'pos' }, T(DIRS[i])),
@@ -480,13 +549,14 @@ async function viewJoin(roomId) {
     ));
   }
   async function join(seat, name) {
-    nameStore.set(name);
+    if (!wxState.logged_in) nameStore.set(name);
     try {
       const r = await api.post('/api/room/join', { room: room.id, seat, name });
       seatStore.set({ room: r.room, seat: r.seat, token: r.token });
       location.hash = `#/table/${r.room}`;
     } catch (e) { toast(tr(e.message), 'err'); load(); }
   }
+  setWx(await getMe());
   load();
 }
 

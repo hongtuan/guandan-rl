@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from .. import _core
 from .. import scoring
 from ..agents import GameAgent, ENDGAME_FAST, ENDGAME_DEEP
+from . import accounts
 from . import history
 
 PHASE_RETURN, PHASE_PLAY, PHASE_ROUND_OVER, PHASE_MATCH_OVER = 0, 1, 2, 3
@@ -53,12 +54,13 @@ def get_agent(path: str, think: str = "fast") -> GameAgent:
 
 
 class Seat:
-    def __init__(self, index, kind, model=None, name=""):
+    def __init__(self, index, kind, model=None, name="", user=None, token=None):
         self.index = index
         self.kind = kind  # 'human' | 'ai'
         self.model = model  # checkpoint path for AI seats
         self.name = name
-        self.token = None
+        self.token = token
+        self.user = user  # 坐这个位置的微信账号（uid）；游客是 None
         self.connections: set = set()
         self.ready = False
 
@@ -74,10 +76,11 @@ class Seat:
 class Room:
     def __init__(self, mode: str, seats: list[dict], hint_model: str | None, timeout: int = 20,
                  ai_speed: float = 1.0, seed: int | None = None, length: str = "full", think: str = "fast",
-                 scoring_name: str = "none", record_history: bool = False):
+                 scoring_name: str = "none", record_history: bool = False,
+                 room_id: str | None = None, owner_user: str | None = None):
         assert mode in ("teach", "real")
         assert length in ("quick", "full")
-        self.id = secrets.token_hex(3)
+        self.id = room_id or secrets.token_hex(3)
         self.mode = mode
         self.length = length  # quick: random level, independent deals; full: play from 2 to A
         self.think = "deep" if think == "deep" else "fast"
@@ -88,7 +91,8 @@ class Room:
         self.ai_speed = ai_speed
         self.hint_model = hint_model
         self.record_history = bool(record_history)  # write every round to the server's history
-        self.seats = [Seat(i, s["kind"], s.get("model"), s.get("name") or "") for i, s in enumerate(seats)]
+        self.seats = [Seat(i, s["kind"], s.get("model"), s.get("name") or "", s.get("user"),
+                           s.get("token")) for i, s in enumerate(seats)]
         for s in self.seats:
             if s.kind == "ai" and not s.name:
                 s.name = f"AI {'南东北西'[s.index]}"
@@ -121,6 +125,7 @@ class Room:
         self.paused = False  # play is stopped (see can_run) and goes on from the same spot later
         self.manual_pause: str | None = None  # name of who pressed "暂停", None when not paused by hand
         self.owner = ""  # device id of the browser that opened the table (may manage it like the host)
+        self.owner_user = owner_user  # 微信账号（uid）—— 换了设备登录也还能管这张桌
         self.idents: dict = {}  # websocket -> who it is (see app.ident)
         self.last_active = time.time()
         self.pending_redeal = False  # the host asked for a new deal at the same level
@@ -185,10 +190,18 @@ class Room:
         return bool(self.spectators)
 
     def can_manage(self, ident: dict | None) -> bool:
-        """The host, or the device that opened this table, may pause / end / close it."""
+        """The host, or the device that opened this table, may pause / end / close it.
+
+        A table opened by a WeChat account stays manageable by that account, even
+        from another phone: the owner is the account, not the browser."""
         if not ident:
             return False
-        return bool(ident.get("admin")) or bool(self.owner and ident.get("device") == self.owner)
+        if ident.get("admin"):
+            return True
+        if self.owner and ident.get("device") == self.owner:
+            return True
+        user = ident.get("user") or {}
+        return bool(self.owner_user and user.get("uid") == self.owner_user)
 
     def can_run(self):
         """Play goes on unless someone pressed pause or nobody is at the table."""
@@ -435,13 +448,27 @@ class Room:
         self.tape = None
         return None
 
-    def join(self, seat_index: int | None, name: str, token: str | None = None):
+    def join(self, seat_index: int | None, name: str, token: str | None = None, user: str | None = None):
+        """Take a seat.
+
+        `token` is the seat token the browser already has; `user` is the WeChat
+        account (uid) sitting down. A player who logs in again finds the seat
+        they had before, even from another phone: the seat token of a logged-in
+        player is computed from the account, not drawn at random."""
         if token:
             for s in self.seats:
                 if s.token == token:
                     if name:
                         s.name = name
                     return s.index, token
+        if user:
+            for s in self.seats:
+                if s.user == user:
+                    if name:
+                        s.name = name
+                    if not s.token:      # 兜底：登记表的记录不完整时重算一个
+                        s.token = accounts.seat_token(user, self.id, s.index)
+                    return s.index, s.token
         if seat_index is None:
             free = [s for s in self.seats if s.kind == "human" and not s.taken]
             if not free:
@@ -452,7 +479,8 @@ class Room:
             raise ValueError("该座位是 AI")
         if s.taken:
             raise ValueError("该座位已有人")
-        s.token = secrets.token_urlsafe(12)
+        s.token = accounts.seat_token(user, self.id, s.index) if user else secrets.token_urlsafe(12)
+        s.user = user
         s.name = name or f"玩家{seat_index + 1}"
         return seat_index, s.token
 

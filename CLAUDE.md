@@ -93,8 +93,23 @@ python -m maturin build --release --out dist
   ⚠️ 和顶栏的「复盘重玩」（⟲，`Room.do_replay`）**不是一回事**：那是把同一手牌再打一遍。
 - 核心代码 `python/guandan/server/history.py`，测试 `tests/test_history.py`（不依赖 torch）。
 
-## ⚠️ 测试执行策略（继承工作区规矩）
+## 微信登录（玩家身份 ↔ 牌桌绑定）
 
+- 玩家用微信登录 → 服务器拿 openid + 昵称 → **记住他开的牌桌**；再登录
+  （换手机、清了浏览器缓存都行）直接回到原来那张桌的原来那个座位。
+- 代码：`server/accounts.py`（账号/会话/绑定）、`server/wechat.py`（微信这一半）、
+  `server/tables.py`（牌桌登记表）、`server/room.py` 的 `Seat.user` / `Room.owner_user`。
+- 配置在 **`guandan_data/wechat.json`**（appid / secret / 回调地址，**不进 git**）；
+  **没配 ⇒ 界面上没有微信登录入口，玩法一点不变**（游客照玩）。
+- 走公众号「网页授权」`snsapi_userinfo`（能拿昵称）；**接口测试号**免认证免费、
+  回调域名不校验备案 ⇒ 不卡 ICP 备案。以后有企业资质，换配置即可，不用改代码。
+- 座位 token 是 `HMAC(secret.key, "seat|uid|桌号|座位号")` **算出来的**
+  ⇒ 服务重启后还能重算，玩家回得来；名字以服务端账号为准（不能冒名）。
+- 详见 [`docs/WECHAT_LOGIN.md`](docs/WECHAT_LOGIN.md)；
+  测试 `tests/test_accounts.py` `tests/test_wechat.py` `tests/test_login_binding.py`
+  （不联网、不依赖 torch）。
+
+## ⚠️ 测试执行策略（继承工作区规矩）
 只跑**定向子集**（点名具体测试文件），别跑全量套件 —— 工作区的 PreToolUse 钩子
 `.claude/hooks/guard-full-tests.sh` 会**直接拦截** `pytest tests/` 这类命令。
 
@@ -129,6 +144,29 @@ Rust 侧 `cargo test` **不受该钩子约束**，但仍建议按改动范围跑
   `playHistory/` 和 `guandan_data/` 用 `cp -a` 搬过来**（牌局记录在版本目录里，
   不搬就丢）→ 旧版 `bin/stop.sh` → 新版 `bin/start.sh`（pid 写在
   `run/guandan.pid`，日志在 `logs/guandan.log`）。
+  ⚠️ `guandan_data/` 里现在还有**微信登录的配置和玩家账号**
+  （`wechat.json` / `users.json` / `secret.key` / `tables.json`）⇒
+  **`cp -a` 时一样要搬**，不然玩家得重新登录、开的桌也丢了。
+  ⚠️ **包里那个 `guandan_data/tables.json` 是打包冒烟留下的**（里面是打包机的
+  绝对路径）⇒ **发版时删掉它**，让服务器自己建。
+- **上面这套手工流程已经包成 `./deploy.sh`（仓库根目录），优先用它**：
+
+  ```bash
+  ./deploy.sh                  # 全流程：版本号+1 → 打包 → 上传 → 部署 → 验证
+  ./deploy.sh patch            # 版本号 +1（1.16.12 → 1.16.13）
+  ./deploy.sh minor            # 次版本号 +1（→ 1.17.0）
+  ./deploy.sh release 1.17.0   # 指定版本号
+  ./deploy.sh build            # 只打包
+  ./deploy.sh upload           # 只上传
+  ./deploy.sh deploy           # 只部署（用已上传的包）
+  ./deploy.sh rollback         # 回滚到上一个版本
+  ./deploy.sh status           # 看服务器上跑的是哪个版本
+  ./deploy.sh --dry-run <动作>  # 演练，不真做
+  ```
+
+  脚本会改 `pyproject.toml` 和 `__init__.py` 两处版本号（必须一致）、
+  打包、上传、解压、搬数据、删那个 tables.json、停旧起新，
+  最后**只**验证版本上线。动生产机之前会问一次（`--yes` 可跳过）。
 - ⚠️ **发布后只确认「新版本上线」，不要对 lh226 做功能测试或冒烟测试**
   （功能测试由用户做）。收尾只要三件事：`curl /api/info` 看 version 是目标版本、
   进程在听 8000、关键静态文件返回 200。

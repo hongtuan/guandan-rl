@@ -5,9 +5,10 @@ import io
 import os
 import socket
 import time
+import urllib.parse
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .. import __version__
@@ -15,6 +16,9 @@ from ..paths import list_models, resolve_model, default_model, home, set_model_e
 from . import trainer
 from . import perm
 from . import history
+from . import accounts
+from . import tables as tables_mod
+from . import wechat
 from ..proc import resource_limits
 from ..scoring import PRESETS as scoring_presets
 from .room import Room
@@ -83,7 +87,20 @@ def ident(conn) -> dict:
     token = conn.headers.get("x-guandan-admin") or conn.query_params.get("admin")
     device = (conn.headers.get("x-guandan-device") or conn.query_params.get("device") or "")[:64]
     return {"admin": perm.is_admin(host, token, own_ips()), "local": perm.is_local(host, own_ips()),
-            "device": device, "host": host, "token": token}
+            "device": device, "host": host, "token": token, "user": wx_user(conn)}
+
+
+def wx_token(conn) -> str | None:
+    """The WeChat session cookie, if this browser has one."""
+    try:
+        return conn.cookies.get("gd_wx")
+    except Exception:
+        return None
+
+
+def wx_user(conn) -> dict | None:
+    """The WeChat account this browser is logged in as (None when not logged in)."""
+    return accounts.user_of(wx_token(conn))
 
 
 def need_admin(request: Request, what: str):
@@ -119,9 +136,15 @@ def index():
 def api_me(request: Request):
     i = ident(request)
     st = perm.load()
+    user = i["user"]
+    uid = user.get("uid") if user else None
     return {"admin": i["admin"], "local": i["local"], "pin_set": bool(st["pin_hash"]),
             "guest_create": st["guest_create"], "guest_train": st["guest_train"],
-            "record_history": st["record_history"]}
+            "record_history": st["record_history"],
+            "wx": {"configured": wechat.configured(), "logged_in": bool(user),
+                   "nickname": accounts.display_name(user), "avatar": (user or {}).get("avatar") or "",
+                   "wx_nickname": (user or {}).get("wx_nickname") or ""},
+            "tables": accounts.tables_of(uid) if uid else []}
 
 
 @app.post("/api/perm/login")
@@ -151,6 +174,156 @@ def api_perm_settings(body: dict, request: Request):
     return api_me(request)
 
 
+# ------------------------------------------------------------------ 微信登录
+# 玩家用微信登录：服务器拿他的微信身份（openid + 昵称），记住他开的牌桌。
+# 没配微信的时候这一整块不存在，界面上的登录入口也不出现。
+def _redirect_uri(request: Request) -> str:
+    """微信授权完把玩家送回哪里。
+
+    配置里写了地址就用它 —— 按请求里的 Host 头拼出来的地址是可以被人指向
+    任意地方的，不能拿它当回调地址。
+    """
+    cfg = wechat.config()
+    if cfg["redirect_uri"]:
+        return cfg["redirect_uri"]
+    return urllib.parse.urljoin(request.base_url, "/api/wechat/callback")
+
+
+@app.get("/api/wechat/auth_url")
+def api_wechat_auth_url(request: Request):
+    """微信授权页的地址。浏览器自己跳过去 —— 微信只认玩家点了按钮之后
+    才开始的那次授权，服务器中间转一下手就变成「快照页模式」了。"""
+    if not wechat.configured():
+        raise HTTPException(404, "服务器没有配置微信登录")
+    state = wechat.new_state(request.query_params.get("next") or "")
+    return {"url": wechat.auth_url(_redirect_uri(request), state), "configured": True}
+
+
+@app.get("/api/wechat/qr")
+def api_wechat_qr(request: Request):
+    """授权页的二维码：手机扫一下就能在微信里登录（电脑上看更方便）。"""
+    if not wechat.configured():
+        raise HTTPException(404, "服务器没有配置微信登录")
+    import qrcode
+    import qrcode.image.svg
+    state = wechat.new_state(request.query_params.get("next") or "")
+    url = wechat.auth_url(_redirect_uri(request), state)
+    img = qrcode.make(url, image_factory=qrcode.image.svg.SvgPathImage, box_size=8, border=1)
+    buf = io.BytesIO()
+    img.save(buf)
+    return Response(buf.getvalue(), media_type="image/svg+xml")
+
+
+@app.get("/api/wechat/callback")
+def api_wechat_callback(request: Request, code: str = "", state: str = ""):
+    """微信把玩家送回这里，带着一个授权码。"""
+    if not wechat.configured():
+        raise HTTPException(404, "服务器没有配置微信登录")
+    if not wechat.check_state(state):
+        raise HTTPException(400, "登录请求已经过期，请重新登录一次")
+    if not code:
+        raise HTTPException(400, "微信没有返回授权码，请重新登录一次")
+    try:
+        info = wechat.exchange(code)
+    except wechat.WeChatError as e:
+        raise HTTPException(400, str(e))
+    user = accounts.upsert(info["openid"], info["unionid"], info["nickname"], info["avatar"])
+    token = accounts.new_session(user["uid"])
+    resp = RedirectResponse(wechat.take_next(state) or "/#/", status_code=302)
+    # nginx 在前面终结了 https ⇒ 看 X-Forwarded-Proto，别看请求自己的 scheme
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
+    resp.set_cookie("gd_wx", token, httponly=True, samesite="lax", secure=proto == "https",
+                    max_age=accounts.SESSION_DAYS * 86400)
+    return resp
+
+
+@app.post("/api/wechat/logout")
+def api_wechat_logout(request: Request):
+    """退出微信登录（牌桌和昵称留着，下次登录还是同一个人）。"""
+    accounts.logout(wx_token(request))
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie("gd_wx")
+    return resp
+
+
+# 备用登录：网页授权要在后台配「网页授权域名」，那一步没配好的时候这条路照样能进 ——
+# 网页给一个 6 位码，玩家在微信里把它发给测试号，微信把消息推过来（消息接口只要
+# 一个 Token，不用域名），服务器对上了号就把这个微信身份放进来。
+@app.post("/api/wxlogin/code")
+def api_wxlogin_code():
+    if not wechat.configured():
+        raise HTTPException(404, "服务器没有配置微信登录")
+    return {"code": wechat.new_code(), "wxid": wechat.config().get("wxid") or ""}
+
+
+@app.get("/api/wxlogin/check/{code}")
+def api_wxlogin_check(code: str, request: Request):
+    """网页在这里等：玩家把码发给测试号了没有。"""
+    if not wechat.configured():
+        raise HTTPException(404, "服务器没有配置微信登录")
+    openid = wechat.peek_code(code)
+    if not openid:
+        return {"ok": False}
+    user = accounts.by_openid(openid)
+    if user is None:
+        return {"ok": False}
+    token = accounts.new_session(user["uid"])
+    wechat.drop_code(code)
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
+    resp = JSONResponse({"ok": True, "nickname": accounts.display_name(user)})
+    resp.set_cookie("gd_wx", token, httponly=True, samesite="lax", secure=proto == "https",
+                    max_age=accounts.SESSION_DAYS * 86400)
+    return resp
+
+
+@app.post("/api/nickname")
+def api_nickname(body: dict, request: Request):
+    """改自己账号上的名字 —— 别的玩家看到的就是这个名字。"""
+    user = wx_user(request)
+    if not user:
+        raise HTTPException(403, "请先微信登录")
+    name = accounts.set_nickname(user["uid"], body.get("name") or "")
+    if not name:
+        raise HTTPException(400, "昵称不能为空")
+    return {"nickname": name}
+
+
+# 消息接口（测试号后台「接口配置信息」那一栏填的 URL 指到这里）。
+# 玩家给公众号发一条消息，微信就把他的 openid 推过来 —— 这是**不依赖授权弹窗**
+# 的第二条认人途径：拒绝了弹窗的人，关注一下、发条消息，服务器照样知道他是谁。
+@app.get("/api/wechat/hook")
+def api_wechat_hook_get(request: Request, signature: str = "", timestamp: str = "",
+                        nonce: str = "", echostr: str = ""):
+    """微信的 Token 校验 —— 提交「接口配置信息」时微信会先 GET 一次这个地址。"""
+    if not wechat.check_signature(signature, timestamp, nonce):
+        raise HTTPException(403, "签名不对")
+    return Response(echostr, media_type="text/plain")
+
+
+@app.post("/api/wechat/hook")
+async def api_wechat_hook_post(request: Request):
+    """玩家发来的消息：记下他是谁。"""
+    q = request.query_params
+    if not wechat.check_signature(q.get("signature", ""), q.get("timestamp", ""), q.get("nonce", "")):
+        raise HTTPException(403, "签名不对")
+    try:
+        body = (await request.body()).decode("utf-8", "replace")
+    except Exception:
+        body = ""
+    msg = wechat.parse_message(body)
+    if msg.get("from"):
+        name = wechat.follower_name(msg["from"])
+        accounts.upsert(msg["from"], "", name, "")
+        # 玩家可能把备用登录的 6 位码发过来了 —— 对上了就记住他
+        if wechat.claim_code(msg.get("content") or "", msg["from"]):
+            return Response(wechat.reply_text(msg.get("to", ""), msg.get("from", ""),
+                                              "收到你的码了，回去点「我已发送」就能进。"),
+                            media_type="application/xml")
+    return Response(wechat.reply_text(msg.get("to", ""), msg.get("from", ""),
+                                      "已经认出你了：打开掼蛋 AI，点「微信登录」就能进。"),
+                    media_type="application/xml")
+
+
 # screen sizes the browsers report (to fit the table layout to the phones actually used)
 CLIENTS: list[dict] = []
 
@@ -172,6 +345,21 @@ def api_client(body: dict, request: Request):
 def api_clients(request: Request):
     need_admin(request, "查看设备屏幕信息")
     return {"clients": CLIENTS[::-1]}
+
+
+@app.get("/MP_verify_{suffix}.txt")
+def api_mp_verify(suffix: str):
+    """微信的域名校验文件。
+
+    公众平台后台改「网页授权域名」时，会给一个 `MP_verify_xxxx.txt`，
+    要求放在域名根目录能被访问到 —— 把它丢进 `guandan_data/` 就行。
+    """
+    if not suffix or not all(c.isalnum() or c in "_-" for c in suffix):
+        raise HTTPException(404, "not found")
+    path = os.path.join(home(), f"MP_verify_{suffix}.txt")
+    if not os.path.isfile(path):
+        raise HTTPException(404, "not found")
+    return FileResponse(path, media_type="text/plain")
 
 
 @app.get("/api/info")
@@ -317,6 +505,46 @@ def need_manage(r: Room, request: Request):
         raise HTTPException(403, "只有房主或开这张桌的人可以管理这张牌桌")
 
 
+def save_tables():
+    """把现在开着的牌桌记到登记表上 —— 服务重启以后桌子和座位还在。"""
+    tables_mod.dump(rooms())
+
+
+def restore_tables():
+    """把上一次开着的牌桌重新搭起来。
+
+    桌子和座位还在，牌局从头开始（规则引擎没有整局序列化的接口，把牌存下来
+    要改 Rust 引擎）。玩家再登录一次还能回到自己的座位。
+    """
+    for row in tables_mod.load():
+        try:
+            seats = [{"kind": s.get("kind") or "ai", "model": s.get("model"),
+                      "name": s.get("name") or "", "user": s.get("user"),
+                      "token": s.get("token")} for s in (row.get("seats") or [])]
+            if len(seats) != 4:
+                continue
+            r = Room(row.get("mode") or "real", seats, hint_model=row.get("hint_model"),
+                     timeout=int(row.get("timeout") or 0),
+                     ai_speed=float(row.get("ai_speed") or 1.0),
+                     length=row.get("length") or "full", think=row.get("think") or "fast",
+                     scoring_name=row.get("scoring") or "none",
+                     record_history=bool(row.get("record_history")),
+                     room_id=row.get("id"), owner_user=row.get("owner_user"))
+            r.owner = row.get("owner") or ""
+            r.created = row.get("created") or time.time()
+            r.score = list(row.get("score") or [0, 0])
+            r.totals = list(row.get("totals") or [0, 0])
+            r.points = list(row.get("points") or [0, 0])
+            r.match_no = int(row.get("match_no") or 1)
+            # 登录玩家的座位 token 是算出来的 ⇒ 重算一遍（密钥换过也能对上）
+            for s in r.seats:
+                if s.user:
+                    s.token = accounts.seat_token(s.user, r.id, s.index)
+            STATE["rooms"][r.id] = r
+        except Exception:
+            continue
+
+
 @app.get("/api/rooms")
 def api_rooms(request: Request):
     i = ident(request)
@@ -334,6 +562,10 @@ def api_room(request: Request, id: str = ""):
 @app.post("/api/room/create")
 def api_room_create(body: dict, request: Request):
     me = ident(request)
+    user = me["user"]
+    uid = user.get("uid") if user else None
+    # 登录了的玩家，名字用服务器上账号里的（别人看到的名字不能由浏览器乱填）
+    player_name = accounts.display_name(user) or (body.get("name") or "")
     if not (me["admin"] or perm.load()["guest_create"]):
         raise HTTPException(403, "房主没有开放其他设备开桌，请让房主开桌后扫码加入")
     mode = body.get("mode", "teach")
@@ -363,27 +595,41 @@ def api_room_create(body: dict, request: Request):
                 scoring_name=body.get("scoring") or "none",
                 record_history=bool(body.get("record_history", perm.load()["record_history"])))
     room.owner = me["device"]
+    room.owner_user = uid          # 微信账号当房主：换了手机登录也还能管这张桌
     STATE["rooms"][room.id] = room
     token = None
     seat = None
     # host_plays = False: this computer only hosts (and shows the table); the human seats are
     # taken by phones or other devices on the LAN
     if room.human_seats() and body.get("host_plays", True):
-        seat, token = room.join(0 if seats[0]["kind"] == "human" else None, body.get("name") or "房主")
+        seat, token = room.join(0 if seats[0]["kind"] == "human" else None,
+                                player_name or "房主", user=uid)
+    if uid:
+        accounts.bind_table(uid, room.id, seat=seat, role="owner", name=player_name)
+    save_tables()
     return {"room": room.id, "seat": seat, "token": token}
 
 
 @app.post("/api/room/join")
-def api_room_join(body: dict):
+def api_room_join(body: dict, request: Request):
     r = get_room(body.get("room"), body.get("token"))
     if r is None:
         if body.get("room") and body.get("token"):
             raise HTTPException(410, "这张牌桌已经关闭了")
         raise HTTPException(404, "这张牌桌不存在或已经关闭")
+    user = wx_user(request)
+    uid = user.get("uid") if user else None
+    # 登录了的玩家，名字用服务器上账号里的（别人看到的名字不能由浏览器乱填）
+    name = accounts.display_name(user) or body.get("name", "")
     try:
-        seat, token = r.join(body.get("seat"), body.get("name", ""), body.get("token"))
+        seat, token = r.join(body.get("seat"), name, body.get("token"), user=uid)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    if uid:
+        accounts.bind_table(uid, r.id, seat=seat,
+                            role="owner" if r.owner_user == uid else "player",
+                            name=accounts.display_name(user))
+    save_tables()
     return {"room": r.id, "seat": seat, "token": token}
 
 
@@ -396,6 +642,7 @@ async def api_room_fill_ai(request: Request, body: dict | None = None):
     r.fill_ai()
     r.maybe_start()
     await r.broadcast()
+    save_tables()
     return {"ok": True}
 
 
@@ -423,6 +670,7 @@ async def api_room_close(request: Request, body: dict | None = None):
     for x in targets:
         await x.end("房主关闭了这张牌桌")
         STATE["rooms"].pop(x.id, None)
+    save_tables()
     return {"ok": True}
 
 
@@ -608,3 +856,8 @@ async def ws_endpoint(ws: WebSocket):
 @app.exception_handler(Exception)
 async def on_error(request, exc):
     return JSONResponse({"detail": str(exc)}, status_code=500)
+
+
+# The tables of the last run are put back when the server starts: the tables and the
+# seats are there, the round starts over (the engine cannot save a round in progress).
+restore_tables()
