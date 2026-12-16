@@ -87,7 +87,25 @@ def ident(conn) -> dict:
     token = conn.headers.get("x-guandan-admin") or conn.query_params.get("admin")
     device = (conn.headers.get("x-guandan-device") or conn.query_params.get("device") or "")[:64]
     return {"admin": perm.is_admin(host, token, own_ips()), "local": perm.is_local(host, own_ips()),
-            "device": device, "host": host, "token": token, "user": wx_user(conn)}
+            "device": device, "host": host, "token": token, "user": wx_user(conn),
+            "public": is_public_host(conn)}
+
+
+def is_public_host(conn) -> bool:
+    """这个请求是不是走公网入口（微信登录能用的那个域名）。
+
+    局域网地址（http://192.168.x.x:8000）微信登录根本用不了 —— 回调只能落在
+    配置的公网域名上 —— 所以「必须微信登录」和「游客限制」在那儿都不生效。
+    """
+    cfg = wechat.config()
+    if not cfg.get("redirect_uri"):
+        return False
+    try:
+        host = (conn.headers.get("host") or "").split(":")[0].lower()
+    except Exception:
+        return False
+    pub = urllib.parse.urlparse(cfg["redirect_uri"]).netloc.split(":")[0].lower()
+    return bool(pub) and host == pub
 
 
 def wx_token(conn) -> str | None:
@@ -111,6 +129,27 @@ def need_admin(request: Request, what: str):
 def need_train(request: Request):
     if not (ident(request)["admin"] or perm.load()["guest_train"]):
         raise HTTPException(403, "训练中心只有房主可以使用")
+
+
+def need_login(request: Request):
+    """要求先微信登录才能开桌、入座（房主和已经登录的人放行）。
+
+    只在**微信登录能用的地方**强制 —— 也就是配置的回调域名（公网 https）。
+    局域网地址（http://192.168.x.x:8000）微信登录根本用不了，所以放行，
+    不然一家人用手机联机就全被挡住了。
+    """
+    st = perm.load()
+    if not st.get("require_login"):
+        return
+    if not wechat.configured():
+        return                      # 没配微信就别强制，不然谁也进不来
+    if ident(request)["admin"] or wx_user(request):
+        return
+    host = (request.headers.get("host") or "").split(":")[0].lower()
+    pub = urllib.parse.urlparse(wechat.config()["redirect_uri"]).netloc.split(":")[0].lower()
+    if not pub or host != pub:
+        return                      # 局域网（或没配回调域名）：微信登录在这儿用不了，放行
+    raise HTTPException(401, "请先微信登录")
 
 
 def device_info():
@@ -140,7 +179,8 @@ def api_me(request: Request):
     uid = user.get("uid") if user else None
     return {"admin": i["admin"], "local": i["local"], "pin_set": bool(st["pin_hash"]),
             "guest_create": st["guest_create"], "guest_train": st["guest_train"],
-            "record_history": st["record_history"],
+            "record_history": st["record_history"], "require_login": st.get("require_login", False),
+            "guest_restrict": st.get("guest_restrict", True),
             "wx": {"configured": wechat.configured(), "logged_in": bool(user),
                    "nickname": accounts.display_name(user), "avatar": (user or {}).get("avatar") or "",
                    "wx_nickname": (user or {}).get("wx_nickname") or ""},
@@ -165,7 +205,8 @@ def api_perm_logout(request: Request):
 @app.post("/api/perm/settings")
 def api_perm_settings(body: dict, request: Request):
     need_admin(request, "修改权限设置")
-    perm.update(body.get("guest_create"), body.get("guest_train"), body.get("record_history"))
+    perm.update(body.get("guest_create"), body.get("guest_train"), body.get("record_history"),
+                body.get("require_login"), body.get("guest_restrict"))
     if "pin" in body:
         pin = str(body.get("pin") or "").strip()
         if pin and len(pin) < 4:
@@ -274,6 +315,77 @@ def api_wxlogin_check(code: str, request: Request):
     resp.set_cookie("gd_wx", token, httponly=True, samesite="lax", secure=proto == "https",
                     max_age=accounts.SESSION_DAYS * 86400)
     return resp
+
+
+# 扫码回传：电脑上的二维码 → 手机微信里扫 → 手机静默授权（snsapi_base，用户无感知）
+# → 身份绑到这个码 → 电脑轮询到身份，电脑自己就登录好了。
+# （网页授权只能在微信客户端里打开，所以电脑端不能靠点链接，必须走这条「手机确认、
+# 电脑接手」的路。）
+@app.get("/api/wechat/handoff")
+def api_wechat_handoff(request: Request, code: str = ""):
+    """手机扫了这个二维码 —— 在微信里确认一下，把身份绑到这个码上。
+
+    这里给的是**一个带按钮的页面**，不是直接跳授权页 —— 微信只认「玩家自己点出来」的
+    授权，服务器 302 转过去会被降级成网页快照模式（拿到的昵称不是真人）。
+    """
+    if not wechat.configured():
+        raise HTTPException(404, "服务器没有配置微信登录")
+    code = (code or "").strip()
+    if not wechat.code_exists(code):
+        raise HTTPException(404, "这个码已经过期了，请回到电脑重新生成")
+    state = wechat.new_state()
+    cb = _redirect_uri(request).replace("/api/wechat/callback", "/api/wechat/handoff_cb")
+    # ⚠️ 这里带的是 sid（我们那个 6 位码），**不能**叫 code ——
+    #    微信回调时会再追加一个 code=（它自己的授权码），重名就取错了。
+    redirect = f"{cb}?sid={urllib.parse.quote(code)}"
+    return Response(_wx_handoff_page(wechat.auth_url(redirect, state)), media_type="text/html")
+
+
+@app.get("/api/wechat/handoff_cb")
+def api_wechat_handoff_cb(request: Request, code: str = "", state: str = "", sid: str = ""):
+    """手机这边授权完了 —— 把身份绑到电脑那个码上。"""
+    if not wechat.check_state(state):
+        return _wx_page("登录请求过期了，请回到电脑重新生成二维码。", ok=False)
+    if not code:
+        return _wx_page("缺少授权码，请回到电脑重新生成二维码。", ok=False)
+    try:
+        info = wechat.exchange(code)
+    except wechat.WeChatError as e:
+        return _wx_page(str(e), ok=False)
+    accounts.upsert(info["openid"], info["unionid"], info["nickname"], info["avatar"])
+    if not wechat.bind_code(sid, info["openid"]):
+        return _wx_page("这个码已经用过了，请回到电脑重新生成二维码。", ok=False)
+    return _wx_page("认出来了！回到电脑继续就行。", ok=True)
+
+
+def _wx_handoff_page(auth_url: str) -> str:
+    """给手机看的一页：点一下按钮才开始授权（跟首页那个「微信登录」一个路子）。"""
+    return ("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            "<title>掼蛋 AI · 微信登录</title></head><body "
+            "style=\"font-family:system-ui,-apple-system,sans-serif;text-align:center;"
+            "padding:56px 24px;background:#f6f3ec;color:#2b2b2b\">"
+            "<div style=\"font-size:38px\">🀄</div>"
+            "<h1 style=\"font-size:20px;margin:14px 0 8px\">确认登录到这台电脑</h1>"
+            "<p style=\"color:#666;margin:0 0 28px\">在微信里点下面这个按钮，允许之后"
+            "这台电脑就自动登录好了</p>"
+            "<button onclick=\"location.href='"
+            + auth_url.replace("'", "%27") +
+            "'\" style=\"font-size:18px;padding:12px 34px;border:0;border-radius:10px;"
+            "background:#2e9e5b;color:#fff\">微信登录</button>"
+            "</body></html>")
+
+
+def _wx_page(text: str, ok: bool = True) -> Response:
+    """给手机看的一页话。"""
+    color = "#2e9e5b" if ok else "#c2372b"
+    html = ("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            "<title>掼蛋 AI</title></head><body style=\"font-family:system-ui,sans-serif;"
+            "text-align:center;padding:40px 20px;background:#f6f3ec\">"
+            f"<div style=\"font-size:40px;color:{color}\">{'✓' if ok else '✗'}</div>"
+            f"<p style=\"font-size:17px;color:#333\">{text}</p></body></html>")
+    return Response(html, media_type="text/html")
 
 
 @app.post("/api/nickname")
@@ -561,6 +673,7 @@ def api_room(request: Request, id: str = ""):
 
 @app.post("/api/room/create")
 def api_room_create(body: dict, request: Request):
+    need_login(request)
     me = ident(request)
     user = me["user"]
     uid = user.get("uid") if user else None
@@ -612,6 +725,7 @@ def api_room_create(body: dict, request: Request):
 
 @app.post("/api/room/join")
 def api_room_join(body: dict, request: Request):
+    need_login(request)
     r = get_room(body.get("room"), body.get("token"))
     if r is None:
         if body.get("room") and body.get("token"):

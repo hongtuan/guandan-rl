@@ -210,3 +210,18 @@ class _FakeReq:
         self.headers = {}
         self.query_params = {}
         self.url = type("U", (), {"scheme": "https"})()
+
+
+def test_a_silent_token_without_profile_permission_still_gives_the_openid(home, monkeypatch):
+    """snsapi_base 的 token 调 userinfo 会报 10005 —— 那就只要 openid，别把整件事搞挂。"""
+    from guandan.server import wechat
+
+    def fake_get(url, params, timeout=10.0):
+        if "oauth2/access_token" in url:
+            return {"access_token": "AT", "openid": "oQuiet", "scope": "snsapi_base"}
+        return {"errcode": 10005, "errmsg": "scope is not snsapi_userinfo"}
+
+    monkeypatch.setattr(wechat, "_get", fake_get)
+    info = wechat.exchange("the-code")
+    assert info["openid"] == "oQuiet"
+    assert info["nickname"] == ""      # 拿不到昵称，但身份是有的

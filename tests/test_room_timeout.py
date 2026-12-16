@@ -288,6 +288,8 @@ def test_open_cards_only_changes_what_the_viewer_sees(model):
     for k in plain:
         if k in ("hands", "revealed"):
             continue
+        if k == "server_time":
+            continue      # 两次调用跨了一毫秒也会不相等 —— 它本来就是时间戳
         assert plain[k] == full[k], k
 
 

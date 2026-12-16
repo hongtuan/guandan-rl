@@ -5,6 +5,8 @@
 
 这些用例直接调路由函数（不需要 httpx），但走的是真的代码路径。
 """
+import urllib.parse
+
 import pytest
 
 
@@ -17,6 +19,7 @@ class FakeRequest:
         self.headers = {"x-guandan-device": device}
         self.query_params = {}
         self.url = type("U", (), {"scheme": "http"})()
+        self.base_url = "https://gd.timdev.cn/"
 
 
 @pytest.fixture()
@@ -33,6 +36,15 @@ def new_room():
     seats = [{"kind": "human", "name": ""}, {"kind": "ai", "name": "AI 东"},
              {"kind": "ai", "name": "AI 北"}, {"kind": "ai", "name": "AI 西"}]
     return Room("real", seats, hint_model=None, timeout=0)
+
+
+def _setup_wx(home):
+    """把微信配好（含回调域名 —— 公网判断要用）。"""
+    import json
+    (home / "wechat.json").write_text(json.dumps({
+        "appid": "wx-test", "secret": "secret",
+        "redirect_uri": "https://gd.timdev.cn/api/wechat/callback"}), encoding="utf-8")
+    return home / "wechat.json"
 
 
 def _join(app, body, request):
@@ -172,3 +184,82 @@ def test_the_wechat_domain_check_file_is_served(home):
     # 路径穿越不许过
     with pytest.raises(Exception):
         app.api_mp_verify("..%2F..%2Fetc")
+
+
+# ---------------------------------------------------------------- 扫码回传（电脑端）
+class HostRequest(FakeRequest):
+    """带 Host 头的请求（判断是不是公网域名要用）。"""
+
+    def __init__(self, wx_token=None, device="dev-1", host="gd.timdev.cn"):
+        super().__init__(wx_token, device)
+        self.headers["host"] = host
+
+
+def test_the_scan_handoff_binds_the_code(home, monkeypatch):
+    """电脑出码 → 手机微信里静默授权 → 身份绑到码上 → 电脑登录成功。"""
+    from guandan.server import accounts, app, wechat
+    _setup_wx(home)
+    monkeypatch.setattr(wechat, "exchange", lambda code: {"openid": "oScan1", "unionid": "",
+                                                          "nickname": "扫码的人", "avatar": ""})
+    code = wechat.new_code()
+    # 手机扫了那个二维码 —— 拿到一页带按钮的页面（授权得玩家自己点，服务器别代劳）
+    resp = app.api_wechat_handoff(FakeRequest(), code=code)
+    assert resp.status_code == 200
+    html = resp.body.decode()
+    assert "snsapi_userinfo" in html
+    assert "handoff_cb" in urllib.parse.unquote(html)
+    # ⚠️ 我那个 6 位码必须叫 sid —— 微信回调会再追加一个 code=（它自己的授权码）
+    assert "sid%3D" + code in html or "sid=" + code in html
+    # 手机那边授权完了（code 是微信的授权码，sid 是我们那个 6 位码）
+    page = app.api_wechat_handoff_cb(FakeRequest(), code="WX_AUTH_CODE",
+                                     state=wechat.new_state(), sid=code)
+    assert accounts.by_openid("oScan1") is not None
+    # 电脑轮询：拿到身份了
+    r = app.api_wxlogin_check(code, FakeRequest())
+    assert r.body and b'"ok":true' in r.body.lower()
+    assert "gd_wx=" in r.headers["set-cookie"]
+
+
+def test_an_expired_code_is_refused(home, monkeypatch):
+    from guandan.server import app, wechat
+    _setup_wx(home)
+    with pytest.raises(Exception):
+        app.api_wechat_handoff(FakeRequest(), code="999999")
+
+
+# ---------------------------------------------------------------- 必须微信登录才能玩
+def test_login_is_not_required_by_default(home):
+    from guandan.server import app
+    app.need_login(HostRequest())          # 默认开着游客 ⇒ 不拦
+
+
+def test_login_is_required_on_the_public_domain(home, monkeypatch):
+    from guandan.server import app, perm
+    perm.update(require_login=True)
+    _setup_wx(home)
+    with pytest.raises(Exception) as e:
+        app.need_login(HostRequest(host="gd.timdev.cn"))
+    assert "微信登录" in str(e.value.detail)
+    # 登录了就放行
+    from guandan.server import accounts
+    u = accounts.upsert("o-x", "", "某人", "")
+    tok = accounts.new_session(u["uid"])
+    app.need_login(HostRequest(wx_token=tok, host="gd.timdev.cn"))      # 不抛 ⇒ 通过
+
+
+def test_the_lan_is_exempt_from_the_login_requirement(home, monkeypatch):
+    """局域网地址上微信登录根本用不了 ⇒ 不能把家里人挡在外面。"""
+    from guandan.server import app, perm
+    perm.update(require_login=True)
+    _setup_wx(home)
+    app.need_login(HostRequest(host="192.168.1.7"))     # 不抛 ⇒ 通过
+
+
+def test_login_is_not_required_without_a_wechat_setup(home, monkeypatch):
+    """没配微信就别强制 —— 否则谁也进不来。"""
+    from guandan.server import app, perm
+    perm.update(require_login=True)
+    monkeypatch.delenv("GUANDAN_WX_APPID", raising=False)
+    monkeypatch.delenv("GUANDAN_WX_SECRET", raising=False)
+    (home / "wechat.json").unlink(missing_ok=True)
+    app.need_login(HostRequest(host="gd.timdev.cn"))    # 不抛 ⇒ 通过

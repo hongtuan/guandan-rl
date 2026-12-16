@@ -78,7 +78,76 @@ export function setWx(me) {
 // 授权得由玩家自己点一下才开始：微信 2022 年 7 月起把「不是玩家主动发起的」
 // snsapi_userinfo 降级成网页快照页模式，那样拿到的昵称不是真人。所以这里先
 // 弹一句说明，玩家点了才真的跳过去（也不走服务端的 302 转发）。
+// 微信网页授权**只能在微信客户端里打开** —— 在电脑浏览器里点链接，微信会提示
+// 「请在微信客户端打开链接」。所以电脑端走的是「手机确认、电脑接手」：
+// 电脑上出一个二维码，手机用微信扫一下（在微信里静默授权，用户无感知），
+// 身份就回到电脑上了。
+export function isWeChatBrowser() {
+  return /micromessenger/i.test(navigator.userAgent || '');
+}
+
+// 备用登录：出一个 6 位码。两种送达方式 —— 手机扫二维码（在微信里静默授权），
+// 或者在微信里给测试号发这串码。服务器认出他之后，这个浏览器就登录好了。
+export function wxLoginByCode({ scan = false, next = '#/' } = {}) {
+  let m, timer = 0;
+  const codeBox = h('div', { class: 'wx-code' }, '······');
+  const qr = h('img', { class: 'wx-qr', alt: 'QR' });
+  const status = h('div', { class: 'dim' }, T('正在取码…'));
+  const btn = h('button', { class: 'btn primary', disabled: true }, scan ? T('我已扫码') : T('我已发送'));
+  let code = '';
+  const handoffUrl = () => location.origin + '/api/wechat/handoff?code=' + encodeURIComponent(code);
+  async function poll() {
+    if (!code) return;
+    try {
+      const r = await api.get('/api/wxlogin/check/' + encodeURIComponent(code));
+      if (r.ok) {
+        clearInterval(timer);
+        status.textContent = T('认出来了，正在进去…');
+        btn.disabled = false;
+        setTimeout(() => { location.hash = next; location.reload(); }, 500);
+        return;
+      }
+    } catch {}
+    status.textContent = scan ? T('还没扫，或者还没扫成功，再扫一次试试')
+      : T('还没收到消息，再等等，或者确认码发对了');
+  }
+  const start = async () => {
+    try {
+      const r = await api.post('/api/wxlogin/code');
+      code = r.code;
+      codeBox.textContent = code;
+      if (scan) {
+        qr.src = '/api/qr?text=' + encodeURIComponent(handoffUrl());
+        status.textContent = T('用手机微信扫上面的二维码，在微信里点一下「允许」就自动连上这台电脑');
+      } else {
+        const wxid = r.wxid;
+        status.textContent = wxid
+          ? T('在微信里搜索并关注 {w}，给它发一条消息，内容就是上面这串码', { w: wxid })
+          : T('在微信里给测试号发一条消息，内容就是上面这串码');
+      }
+      btn.disabled = false;
+      timer = setInterval(poll, 2500);
+    } catch (e) { status.textContent = tr(e.message); }
+  };
+  btn.addEventListener('click', poll);
+  const box = h('div', {}, h('h2', {}, scan ? T('微信扫码登录') : T('发消息登录')),
+    h('p', { class: 'sub' }, scan
+      ? T('微信授权只能在微信里打开：手机扫这个码，在微信里点一下「允许」，这台电脑就登录好了。')
+      : T('这条路不用授权弹窗：给测试号发一串码，服务器就认出你了。')),
+    scan ? qr : null, codeBox, status,
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn', onclick: () => { clearInterval(timer); m.close(); } }, T('取消')),
+      btn));
+  m = modal(box, { onClose: () => { clearInterval(timer); } });
+  start();
+}
+
 export function wxLogin(next) {
+  // 不在微信里 ⇒ 授权页根本打不开，改成「手机扫码、电脑接手」
+  if (!isWeChatBrowser()) {
+    wxLoginByCode({ scan: true, next: next || '#/' });
+    return;
+  }
   let m;
   const go = async () => {
     try {
@@ -92,52 +161,6 @@ export function wxLogin(next) {
       h('button', { class: 'btn', onclick: () => m.close() }, T('取消')),
       h('button', { class: 'btn primary', onclick: go }, T('微信登录'))));
   m = modal(box, { onClose: () => {} });
-}
-
-// 备用登录：网页授权的后台域名没配好时走这条 —— 微信里给测试号发一个 6 位码，
-// 服务器从消息接口认出你。不需要「网页授权域名」。
-export function wxLoginByMessage() {
-  let m, timer = 0;
-  const codeBox = h('div', { class: 'wx-code' }, '······');
-  const status = h('div', { class: 'dim' }, T('正在取码…'));
-  const check = h('button', { class: 'btn primary', disabled: true }, T('我已发送'));
-  let code = '';
-  async function poll() {
-    if (!code) return;
-    try {
-      const r = await api.get('/api/wxlogin/check/' + encodeURIComponent(code));
-      if (r.ok) {
-        clearInterval(timer);
-        status.textContent = T('认出来了，正在进去…');
-        check.disabled = false;
-        setTimeout(() => { location.hash = '#/'; location.reload(); }, 600);
-        return;
-      }
-    } catch {}
-    status.textContent = T('还没收到消息，再等等，或者确认码发对了');
-  }
-  const start = async () => {
-    try {
-      const r = await api.post('/api/wxlogin/code');
-      code = r.code;
-      codeBox.textContent = code;
-      const wxid = r.wxid;
-      status.textContent = wxid
-        ? T('在微信里搜索并关注 {w}，给它发一条消息，内容就是上面这串码', { w: wxid })
-        : T('在微信里给测试号发一条消息，内容就是上面这串码');
-      check.disabled = false;
-      timer = setInterval(poll, 2500);
-    } catch (e) { status.textContent = tr(e.message); }
-  };
-  check.addEventListener('click', poll);
-  const box = h('div', {}, h('h2', {}, T('发消息登录')),
-    h('p', { class: 'sub' }, T('这条路不用授权弹窗：给测试号发一串码，服务器就认出你了。')),
-    codeBox, status,
-    h('div', { class: 'actions' },
-      h('button', { class: 'btn', onclick: () => { clearInterval(timer); m.close(); } }, T('取消')),
-      check));
-  m = modal(box, { onClose: () => { clearInterval(timer); } });
-  start();
 }
 
 export function toast(msg, kind = '', ms = 2600) {

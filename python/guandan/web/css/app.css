@@ -161,6 +161,8 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .home-perm { margin-top: 10px; font-size: 13px; color: var(--text-3); display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
 /* 备用登录要发给微信的那个 6 位码 */
 .wx-code { font-size: 30px; font-weight: 700; letter-spacing: 8px; text-align: center; margin: 14px 0 10px; color: var(--brass); font-variant-numeric: tabular-nums; }
+/* 电脑端扫码登录的那个二维码 */
+.wx-qr { display: block; width: 190px; height: 190px; margin: 12px auto 4px; background: #fff; border-radius: 8px; padding: 6px; }
 .perm-list { display: grid; gap: 10px; margin-top: 14px; }
 .perm-row { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
 .perm-row input { margin-top: 3px; accent-color: var(--brass); width: 16px; height: 16px; }

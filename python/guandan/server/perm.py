@@ -21,6 +21,8 @@ from ..paths import home
 
 FILE = "settings.json"
 DEFAULTS = {"guest_create": True, "guest_train": False, "record_history": True,
+           "require_login": False,
+           "guest_restrict": True,   # 游客不能用记牌器/出牌统计/重新发牌/重玩/明牌
            "pin_salt": None, "pin_hash": None, "admin_tokens": []}
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 _fails: dict[str, list[float]] = {}  # wrong passwords per address (rate limit)
@@ -114,7 +116,8 @@ def logout(token: str | None):
     save(d)
 
 
-def update(guest_create=None, guest_train=None, record_history=None):
+def update(guest_create=None, guest_train=None, record_history=None, require_login=None,
+           guest_restrict=None):
     d = load()
     if guest_create is not None:
         d["guest_create"] = bool(guest_create)
@@ -122,4 +125,8 @@ def update(guest_create=None, guest_train=None, record_history=None):
         d["guest_train"] = bool(guest_train)
     if record_history is not None:
         d["record_history"] = bool(record_history)
+    if require_login is not None:
+        d["require_login"] = bool(require_login)
+    if guest_restrict is not None:
+        d["guest_restrict"] = bool(guest_restrict)
     save(d)

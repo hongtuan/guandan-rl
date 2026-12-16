@@ -186,8 +186,12 @@ do_bump() {
   fi
   [ "$new" != "$cur" ] || die "版本号没变（$cur）"
   log "版本号 $cur -> $new"
-  bump_version "$new"
   VERSION="$new"
+  if [ "$DRY" = 1 ]; then
+    printf '%s dry-run%s 版本号改成 %s（演练不真改）\n' "$C_Y" "$C_0" "$new"
+    return 0
+  fi
+  bump_version "$new"
 }
 
 do_build() {

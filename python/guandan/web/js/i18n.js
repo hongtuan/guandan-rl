@@ -125,6 +125,10 @@ const CORE = {
   '微信 AppID 和 AppSecret 对不上，请检查服务器上的配置': 'The WeChat AppID and AppSecret do not match. Check the configuration on the server',
   '微信接口调用太频繁，请稍后再试': 'Too many calls to the WeChat interface. Try again in a moment',
   '微信服务器回了个看不懂的答案': 'The WeChat server sent an answer we could not read',
+  // 游客限制（server/room.py）
+  '微信登录之后才能重新发牌': 'Log in with WeChat to deal again',
+  '微信登录之后才能重玩这局': 'Log in with WeChat to play this round again',
+  '微信登录之后才能看明牌': 'Log in with WeChat to see the open cards',
   // what need_admin() refuses ("只有房主可以…")
   '修改权限设置': 'change the permission settings',
   '查看设备屏幕信息': 'view device screen info',

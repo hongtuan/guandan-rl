@@ -13,6 +13,7 @@ from .. import scoring
 from ..agents import GameAgent, ENDGAME_FAST, ENDGAME_DEEP
 from . import accounts
 from . import history
+from . import perm
 
 PHASE_RETURN, PHASE_PLAY, PHASE_ROUND_OVER, PHASE_MATCH_OVER = 0, 1, 2, 3
 KIND_PASS, KIND_TRIBUTE = 0, 11
@@ -202,6 +203,35 @@ class Room:
             return True
         user = ident.get("user") or {}
         return bool(self.owner_user and user.get("uid") == self.owner_user)
+
+    # ------------------------------------------------------------------ 游客限制
+    def guest_restricted(self, ident: dict | None) -> bool:
+        """这个连接是不是「受限的游客」—— 没微信登录、还想用辅助功能的。
+
+        限制的是这些：记牌器、出牌统计、重新发牌、重玩这局、明牌。
+        理由很直白：**没有身份的人，不看别人的底牌，也不操纵牌局**。
+
+        永远不受限的只有两种人：
+        · **登录了微信的**（登录是这套限制的前提）；
+        · **房主**（admin：服务器自己，或用房主密码登录的设备）—— 主人不能被
+          自己的策略挡在门外。
+
+        ⚠️ **开桌的那台设备不在放行名单里** —— 它也是游客。之前把它豁免了，
+        结果「自己开一桌的人」全都看不到限制，功能等于没做。
+
+        只在**公网入口**生效：局域网地址上微信登录根本用不了（回调只能落在
+        公网域名），在那里收费没有意义。
+        """
+        if not perm.load().get("guest_restrict"):
+            return False
+        if not ident:
+            return False      # 不知道是谁就不限（正式的连接一定在 idents 里）
+        if ident.get("admin") or ident.get("user"):
+            return False
+        return bool(ident.get("public"))     # 只有公网入口才限制
+
+    def guest_limited(self, ws) -> bool:
+        return self.guest_restricted(self.idents.get(ws))
 
     def can_run(self):
         """Play goes on unless someone pressed pause or nobody is at the table."""
@@ -583,10 +613,14 @@ class Room:
                 out.append({"seat": p, "count": n})
         return out
 
-    def view(self, v: int, all_hands: bool = False):
+    def view(self, v: int, all_hands: bool = False, limited: bool = False):
         """The state one viewer gets. `all_hands` is that viewer's open-cards mode: it shows
         every hand on the table. It says nothing about the AI, which still only ever sees its
-        own cards (the engine encodes the hand of the player to move)."""
+        own cards (the engine encodes the hand of the player to move).
+
+        `limited` is a guest who may not use the helper features: they get neither the
+        other players' hands nor the data behind the card counter and the play stats —
+        those are simply not sent, so there is nothing to work out from the traffic."""
         g = self.game
         counts = list(g.hand_counts())
         finished = list(g.finished)
@@ -642,14 +676,19 @@ class Room:
         st["last_move"] = dict(self.move_info(*lm), player=g.last_player) if lm else None
         if v >= 0:
             st["hand"] = list(g.hand(v))
-        # cards played this round by each player (public; used by the card counter)
-        st["played"] = [list(g.played(p)) for p in range(4)]
-        # how many times each player led this round, and how many combinations of each kind
-        # they played (the card counter shows both)
-        st["leads"] = list(self.leads)
-        st["kind_counts"] = [list(self.kind_counts[p]) for p in range(4)]
+        st["limited"] = bool(limited)
+        if limited:
+            # 受限的游客：记牌器和出牌统计的数据根本不下发，手牌也不给
+            pass
+        else:
+            # cards played this round by each player (public; used by the card counter)
+            st["played"] = [list(g.played(p)) for p in range(4)]
+            # how many times each player led this round, and how many combinations of each kind
+            # they played (the card counter shows both)
+            st["leads"] = list(self.leads)
+            st["kind_counts"] = [list(self.kind_counts[p]) for p in range(4)]
         visible = set()
-        if all_hands or (v < 0 and not self.human_seats()) or self.mode == "teach":
+        if not limited and (all_hands or (v < 0 and not self.human_seats()) or self.mode == "teach"):
             visible = {0, 1, 2, 3}
         elif v in finished:
             visible = {(v + 2) % 4}
@@ -693,23 +732,24 @@ class Room:
     async def broadcast(self):
         self.seq += 1
         jobs = []
+        # 每种视图算一次就够：座位 + 要不要全牌 + 是不是受限的游客
+        # （同一个座位上的两台设备可能一个登录了一个没登录，所以这个也得算进去）
+        cache: dict = {}
+
+        def msg_for(v: int, ws):
+            lim = self.guest_limited(ws)
+            key = (v, ws in self.reveal, lim)
+            m = cache.get(key)
+            if m is None:
+                m = self.view(v, ws in self.reveal, limited=lim)
+                cache[key] = m
+            return m
+
         for s in self.seats:
-            plain = full = None
             for ws in list(s.connections):
-                if ws in self.reveal:
-                    if full is None:
-                        full = self.view(s.index, True)
-                    msg = full
-                else:
-                    if plain is None:
-                        plain = self.view(s.index, False)
-                    msg = plain
-                jobs.append(self.send(ws, msg))
+                jobs.append(self.send(ws, msg_for(s.index, ws)))
         for ws in list(self.spectators):
-            if ws in self.reveal:
-                jobs.append(self.send(ws, self.view(-1, True)))
-            else:
-                jobs.append(self.send(ws, self.view(-1, False)))
+            jobs.append(self.send(ws, msg_for(-1, ws)))
         if jobs:
             await asyncio.gather(*jobs)
 
@@ -1145,6 +1185,9 @@ class Room:
             if not self.can_manage(self.idents.get(ws)):
                 await self.send(ws, {"type": "error", "message": "只有房主或开这张桌的人可以重新发牌"})
                 return
+            if self.guest_limited(ws):
+                await self.send(ws, {"type": "error", "message": "微信登录之后才能重新发牌"})
+                return
             self.pending_redeal = True
             await self.notify({"type": "redeal"})
             return
@@ -1152,6 +1195,9 @@ class Room:
             # the host, or the device that opened this table, plays the round again
             if not self.can_manage(self.idents.get(ws)):
                 await self.send(ws, {"type": "error", "message": "只有房主或开这张桌的人可以重玩这局"})
+                return
+            if self.guest_limited(ws):
+                await self.send(ws, {"type": "error", "message": "微信登录之后才能重玩这局"})
                 return
             self.tape = None      # the round is played again, not played back
             self.pending_replay = True
@@ -1168,6 +1214,9 @@ class Room:
             return
         if act == "reveal":
             # open cards: this viewer sees every hand. The AI is not affected in any way.
+            if self.guest_limited(ws):
+                await self.send(ws, {"type": "error", "message": "微信登录之后才能看明牌"})
+                return
             if msg.get("on"):
                 self.reveal.add(ws)
             else:

@@ -41,6 +41,12 @@ export default {
   '其他设备在首页点“房主登录”输入它，就和这台{d}一样是房主。修改或清除密码会让已登录的设备全部退出。': 'Other devices enter it under "Host login" on the home page and become hosts just like this {d}. Changing or clearing the password logs all of them out.',
   '清除密码': 'Clear password',
   '保存': 'Save',
+  // 必须微信登录才能玩
+  '必须微信登录才能玩': 'WeChat login required to play',
+  '打开后开桌和入座都要先微信登录（局域网的地址不受影响 —— 微信登录在局域网里用不了）': 'When on, opening and joining a table needs a WeChat login (LAN addresses are exempt — WeChat login does not work there)',
+  // 游客限制
+  '限制游客用辅助功能': 'Limit what guests may use',
+  '没微信登录的人不能用记牌器、出牌统计、重新发牌、重玩这局和明牌（房主和局域网不受影响）': 'Players without a WeChat login cannot use the card counter, the play stats, redeal, replay or open cards (the host and the LAN are exempt)',
   // table list
   '等人加入（{a}/{b}）': 'Waiting for players ({a}/{b})',
   '已暂停（{who}）': 'Paused ({who})',
@@ -178,6 +184,12 @@ export default {
   '用微信昵称': 'your WeChat name',
   '你已经在桌上': 'You are already at this table',
   '保存': 'Save',
+  // 必须微信登录才能玩
+  '必须微信登录才能玩': 'WeChat login required to play',
+  '打开后开桌和入座都要先微信登录（局域网的地址不受影响 —— 微信登录在局域网里用不了）': 'When on, opening and joining a table needs a WeChat login (LAN addresses are exempt — WeChat login does not work there)',
+  // 游客限制
+  '限制游客用辅助功能': 'Limit what guests may use',
+  '没微信登录的人不能用记牌器、出牌统计、重新发牌、重玩这局和明牌（房主和局域网不受影响）': 'Players without a WeChat login cannot use the card counter, the play stats, redeal, replay or open cards (the host and the LAN are exempt)',
   // 备用登录（发消息）
   '发消息登录': 'Log in by message',
   '这条路不用授权弹窗：给测试号发一串码，服务器就认出你了。': 'No pop-up needed: send the code to the test account and the server will recognize you.',
@@ -185,6 +197,11 @@ export default {
   '在微信里搜索并关注 {w}，给它发一条消息，内容就是上面这串码': 'Search for and follow {w} in WeChat, then send it a message containing the code above',
   '在微信里给测试号发一条消息，内容就是上面这串码': 'Send the test account a message in WeChat containing the code above',
   '还没收到消息，再等等，或者确认码发对了': 'Not received yet — wait a moment, or check that the code was sent correctly',
+  '还没扫，或者还没扫成功，再扫一次试试': 'Not scanned yet — scan it again',
+  '我已扫码': 'I scanned it',
+  '微信扫码登录': 'Log in by scanning',
+  '微信授权只能在微信里打开：手机扫这个码，在微信里点一下「允许」，这台电脑就登录好了。': 'WeChat authorization only works inside WeChat: scan this code with your phone, tap "Allow" there, and this computer will be signed in.',
+  '用手机微信扫上面的二维码，在微信里点一下「允许」就自动连上这台电脑': 'Scan the QR code above with WeChat on your phone, tap "Allow" there, and this computer signs in automatically',
   '认出来了，正在进去…': 'That is you, signing in…',
   '我已发送': 'I sent it',
   // cards / util

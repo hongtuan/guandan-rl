@@ -3,7 +3,7 @@ import { sound } from './sound.js';
 import { mountTable } from './table.js';
 import { mountTrain } from './train.js';
 
-import { api, toast, h, seatStore, nameStore, modal, fillModelSelect, getMe, adminToken, host, wxState, setWx, wxLogin, wxLoginByMessage } from './util.js';
+import { api, toast, h, seatStore, nameStore, modal, fillModelSelect, getMe, adminToken, host, wxState, setWx, wxLogin, wxLoginByCode } from './util.js';
 import { T, tr, lang, setLang } from './i18n.js';
 import { historyPanel } from './history.js';
 
@@ -95,7 +95,7 @@ function wxLinks(me) {
   if (!w.logged_in) {
     return [h('span', { class: 'dim' }, T('用微信登录，记住你开的牌桌')),
       link(T('微信登录'), () => wxLogin('#/')),
-      link(T('发消息登录'), () => wxLoginByMessage())];
+      link(T('发消息登录'), () => wxLoginByCode({ scan: false }))];
   }
   return [h('span', {}, T('已微信登录：{n}', { n: w.nickname || T('微信用户') })),
     link(T('改昵称'), () => wxRename(w)),
@@ -173,7 +173,8 @@ function permLogin() {
 
 function permSettings(me) {
   let m;
-  const st = { guest_create: me.guest_create, guest_train: me.guest_train, record_history: me.record_history !== false };
+  const st = { guest_create: me.guest_create, guest_train: me.guest_train, record_history: me.record_history !== false,
+               require_login: !!me.require_login, guest_restrict: me.guest_restrict !== false };
   const check = (key, text, sub) => {
     const cb = h('input', { type: 'checkbox', onchange: (e) => { st[key] = e.target.checked; } });
     cb.checked = !!st[key];
@@ -196,7 +197,9 @@ function permSettings(me) {
     h('div', { class: 'perm-list' },
       check('guest_create', T('其他设备可以开桌'), T('手机等设备可以自己开一桌，并且只能管理（暂停、结束、关闭）自己开的牌桌')),
       me.train === false ? null : check('guest_train', T('其他设备可以使用训练中心'), T('关闭时只有房主能开始、停止训练和整理模型')),
-      check('record_history', T('自动记录每局牌到服务端'), T('每一局牌结束时在服务器的 playHistory 目录里存一个文件（开桌时还可以单独关掉）'))),
+      check('record_history', T('自动记录每局牌到服务端'), T('每一局牌结束时在服务器的 playHistory 目录里存一个文件（开桌时还可以单独关掉）')),
+      check('require_login', T('必须微信登录才能玩'), T('打开后开桌和入座都要先微信登录（局域网的地址不受影响 —— 微信登录在局域网里用不了）')),
+      check('guest_restrict', T('限制游客用辅助功能'), T('没微信登录的人不能用记牌器、出牌统计、重新发牌、重玩这局和明牌（房主和局域网不受影响）'))),
     h('div', { class: 'field', style: { marginTop: '12px' } }, h('label', {}, T('房主密码')), pin,
       h('span', { class: 'hint' }, T('其他设备在首页点“房主登录”输入它，就和这台{d}一样是房主。修改或清除密码会让已登录的设备全部退出。', { d: dev() }))),
     h('div', { class: 'actions' },

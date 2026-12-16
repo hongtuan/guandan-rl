@@ -135,13 +135,15 @@ def take_next(state: str | None) -> str:
 
 
 # ---------------------------------------------------------------- 授权链接
-def auth_url(redirect_uri: str, state: str) -> str:
+def auth_url(redirect_uri: str, state: str, scope: str = "snsapi_userinfo") -> str:
     """微信授权页的地址。前端拿到以后自己跳过去（不要用服务端的 302 转发 ——
-    微信 2022 年 7 月起把「不是用户主动点出来的」 snsapi_userinfo 降级成网页快照页模式，
-    那样拿到的昵称不是真人）。"""
+    微信 2022 年 7 月起把「不是玩家主动点出来的」 snsapi_userinfo 降级成网页快照页模式，
+    那样拿到的昵称不是真人）。
+
+    scope=snsapi_base 是**静默**授权（用户无感知，只给 openid）—— 扫码回传用它。"""
     c = config()
     q = {"appid": c["appid"], "redirect_uri": redirect_uri, "response_type": "code",
-         "scope": "snsapi_userinfo", "state": state}
+         "scope": scope, "state": state}
     return AUTHORIZE + "?" + urllib.parse.urlencode(q) + "#wechat_redirect"
 
 
@@ -186,6 +188,10 @@ def exchange(code: str) -> dict:
         raise WeChatError("微信没有返回用户信息，请重新登录一次")
     u = _get(USERINFO_URL, {"access_token": access_token, "openid": openid, "lang": "zh_CN"})
     if u.get("errcode"):
+        # 10005: 这个 token 的 scope 不是 snsapi_userinfo（静默授权就是这样）⇒ 只要 openid
+        if u["errcode"] == 10005:
+            return {"openid": openid, "unionid": d.get("unionid") or "",
+                    "nickname": "", "avatar": ""}
         raise WeChatError(_ERRORS.get(u["errcode"], f"取微信昵称失败（错误码 {u['errcode']}）"))
     return {"openid": openid, "unionid": u.get("unionid") or d.get("unionid") or "",
             "nickname": u.get("nickname") or "", "avatar": u.get("headimgurl") or ""}
@@ -289,6 +295,20 @@ def claim_code(content: str, openid: str) -> bool:
     return True
 
 
+def bind_code(code: str, openid: str) -> bool:
+    """扫码回传：手机在微信里静默授权拿到 openid，把它绑到这个码上。
+
+    电脑上的二维码就是这个码 —— 手机扫了、电脑就能认出来。
+    """
+    v = _PENDING.get((code or "").strip())
+    if v is None or v["openid"]:
+        return False
+    if time.time() - v["created"] > CODE_TTL:
+        return False
+    v["openid"] = openid
+    return True
+
+
 def peek_code(code: str) -> str:
     """网页来问：这个码对上了哪个微信账号（还没领走）。"""
     v = _PENDING.get((code or "").strip())
@@ -297,6 +317,12 @@ def peek_code(code: str) -> str:
     if time.time() - v["created"] > CODE_TTL:
         return ""
     return v["openid"]
+
+
+def code_exists(code: str) -> bool:
+    """这个码还在（还没被人领走、也没过期）。"""
+    v = _PENDING.get((code or "").strip())
+    return bool(v) and time.time() - v["created"] <= CODE_TTL
 
 
 def drop_code(code: str):

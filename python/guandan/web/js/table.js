@@ -322,8 +322,10 @@ export function mountTable(app, roomId, watch) {
       : T('第 {n} 场  胜场 {a} : {b}', { n: s.match_no, a: s.score[ot], b: s.score[1 - ot] }) + (scored ? T('  总分 {a} : {b}', { a: s.totals[ot], b: s.totals[1 - ot] }) : '');
     meta.replaceChildren(h('div', {}, h('b', {}, modeName), T('  第 {n} 局', { n: s.round_no })), h('div', {}, line2 + (s.think === 'deep' ? T('  AI 推演搜索') : '') + '  ' + limitText(s)));
     // only the host may deal again or play the round once more
-    redealBtn.style.display = (s.status === 'playing' && S.canManage) ? '' : 'none';
-    replayBtn.style.display = (s.status === 'playing' && S.canManage) ? '' : 'none';
+    // 受限的游客（没微信登录）：重新发牌和重玩这局不给用 —— 按钮直接不出现
+    const may = s.status === 'playing' && S.canManage && !s.limited;
+    redealBtn.style.display = may ? '' : 'none';
+    replayBtn.style.display = may ? '' : 'none';
   }
 
   // How long a human player may think: "不限时" or the number of seconds.
@@ -536,6 +538,7 @@ export function mountTable(app, roomId, watch) {
   function toggleReveal() {
     const s = S.s;
     if (!s) return false;
+    if (s.limited) return false;      // 受限的游客：静默不动，不提示
     const on = s.mode === 'teach' ? S.reveal : !!s.revealed;
     const next = !on;
     if (s.mode === 'teach') {
@@ -646,7 +649,8 @@ export function mountTable(app, roomId, watch) {
         R.push(h('button', { class: 'btn small', onclick: () => { S.sel.clear(); renderHand(); renderActions(); } }, T('重选')));
       }
     }
-    if (you() >= 0 && s.played) {
+    // 受限的游客（没微信登录）：记牌器和出牌统计不给用 —— 服务端也不发数据
+    if (you() >= 0 && s.played && !s.limited) {
       R.push(h('button', { class: 'btn small' + (S.counter ? ' primary' : ''), title: T('显示其他三家还剩哪些牌'),
         onclick: () => { S.counter = !S.counter; pref.set('counter', S.counter); renderCounter(); renderActions(); } }, T('记牌器')));
       R.push(h('button', { class: 'btn small' + (S.stats ? ' primary' : ''), title: T('显示每家领出几次、出过哪些牌型'),
@@ -1240,6 +1244,7 @@ export function mountTable(app, roomId, watch) {
 
   // ------------------------------------------------------------ misc
   function redealTable() {
+    if (S.s && S.s.limited) return;      // 受限的游客：不能重新发牌
     const box = h('div', {}, h('h2', {}, T('重新发牌？')), h('div', { class: 'sub' }, T('不满意当前发到手的牌，要求重新发牌')));
     const m = modal(box, { onClose: () => {} });
     box.appendChild(h('div', { class: 'actions' },
@@ -1250,6 +1255,7 @@ export function mountTable(app, roomId, watch) {
   // Play a round again: `ended` is the round that just ended (the button in the result
   // dialog), otherwise the round that is being played.
   function replayRound(ended) {
+    if (S.s && S.s.limited) return;      // 受限的游客：不能重玩这局
     const box = h('div', {}, h('h2', {}, T('重玩这局？')), h('div', { class: 'sub' }, T('感觉没发挥好，要求重玩这局牌')));
     const m = modal(box, { onClose: () => {} });
     box.appendChild(h('div', { class: 'actions' },
@@ -1376,7 +1382,10 @@ export function mountTable(app, roomId, watch) {
   // the host, or the device that opened this table, can end it for good
   function canEnd() { return !!S.canManage; }
   // ... and it can also play the round that just ended again (to compare the AI's thinking)
-  function canReplay() { return !!S.canManage && !!S.s && S.s.status === 'playing'; }
+  function canReplay() {
+    // 受限的游客（没微信登录）不能重玩这局
+    return !!S.canManage && !!S.s && S.s.status === 'playing' && !S.s.limited;
+  }
   function loadPerm() {
     api.get('/api/room' + (roomId ? '?id=' + encodeURIComponent(roomId) : '')).then((r) => {
       S.canManage = !!r.can_manage;
