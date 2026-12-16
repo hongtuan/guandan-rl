@@ -1,0 +1,6 @@
+# Windows 上 clone 时别把 shell 脚本换成 CRLF（bash 会报 "\r: command not found"）。
+# Keep the shell scripts LF even when core.autocrlf=true on Windows, and the batch
+# files CRLF (cmd.exe is happier with them).
+*.sh text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf

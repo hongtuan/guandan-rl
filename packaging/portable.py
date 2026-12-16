@@ -18,6 +18,10 @@ import sys
 import urllib.request
 import webbrowser
 
+# Imported at module level on purpose: PyInstaller only bundles the multiprocessing
+# runtime hook (which diverts the helper processes) when it sees the import.
+import multiprocessing
+
 IS_WINDOWS = sys.platform == "win32"
 
 
@@ -82,7 +86,54 @@ def run_module():
     return 0
 
 
+def mp_child_guard():
+    """Handle the child processes that multiprocessing starts.
+
+    Training spawns actor processes (torch.multiprocessing, spawn context) and every
+    spawn re-launches this program:
+
+      * the worker child:
+        "program --multiprocessing-fork tracker_fd=.. pipe_handle=.."
+        -> multiprocessing.freeze_support() takes over and runs the worker;
+      * the resource tracker:
+        "program -B -S -I -c 'from multiprocessing.resource_tracker import main;main(N)'"
+        PyInstaller's own runtime hook usually diverts this one, but it compares the
+        interpreter flags against subprocess._args_from_interpreter_flags(), which does
+        not match what multiprocessing actually passes, so the helper would run main()
+        again -- and start a second server. We divert it ourselves.
+
+    Without this, a frozen build that trains turns into a process bomb: every child
+    runs main() again and spawns a child of its own.
+    """
+    argv = sys.argv
+    if "-c" in argv:
+        i = argv.index("-c")
+        cmd = argv[i + 1] if i + 1 < len(argv) else ""
+        if "multiprocessing.resource_tracker" in cmd:
+            import multiprocessing.resource_tracker as rt
+            try:
+                n = int(cmd.rsplit("main(", 1)[1].split(")")[0])
+            except Exception:
+                n = 0
+            rt.main(n)
+            os._exit(0)
+        if "multiprocessing.spawn" in cmd:
+            import multiprocessing.spawn as sp
+            sp.spawn_main()
+            os._exit(0)
+    if getattr(sys, "frozen", False):
+        # The child of a spawn must not import the parent's __main__ again: in a frozen
+        # build that would run this file a second time. Pretending __main__ is a module
+        # makes multiprocessing skip that step (it only skips it for a .exe on Windows).
+        mod = sys.modules.get("__main__")
+        if mod is not None and getattr(mod, "__spec__", None) is None:
+            import importlib.machinery
+            mod.__spec__ = importlib.machinery.ModuleSpec("__main__", None)
+        multiprocessing.freeze_support()
+
+
 def main():
+    mp_child_guard()
     for st in (sys.stdout, sys.stderr):
         try:
             st.reconfigure(encoding="utf-8", errors="replace")
