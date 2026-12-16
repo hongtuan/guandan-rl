@@ -9,6 +9,7 @@ pub mod game;
 pub mod moves;
 pub mod search;
 pub mod strategy;
+pub mod treturn;
 pub mod venv;
 
 #[cfg(feature = "python")]

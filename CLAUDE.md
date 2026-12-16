@@ -84,6 +84,8 @@ python -m maturin build --release --out dist
 - 记录写在**部署目录**的 `playHistory/` 里（免安装版 = exe 同级；源码 = 项目根目录；
   `GUANDAN_PLAY_HISTORY_DIR` 可改；不可写时回退到 `<GUANDAN_HOME>/playHistory`）。
   文件名 `gdh_YYYY_MM_DD_HH_mm_ss.json`，同一秒不覆盖（后一个加 `_2`）。
+  ⚠️ **现在是所有牌桌共用一个平铺目录**（记录里带 `table.room` 桌号，但目录不隔离、
+  列表也看不出桌）；按桌隔离的方案见 [`docs/room_history.md`](docs/room_history.md)（**暂未实施**）。
 - 手动保存：牌桌 💾「保存对局」→ `POST /api/room/save`；自动记录：开桌时的「记录牌局历史」
   开关（全局默认在房主权限设置里），每局结束时自动存一份，备注写级牌 + 最终排名。
 - 导入复盘：`POST /api/history/import`；**录像回放**：`POST /api/room/load` 把记录用
@@ -213,6 +215,8 @@ docs/              架构 / 训练 / 模型 / 规则 / 对战测评 / 安卓说�
 - [`docs/TRAINING.md`](docs/TRAINING.md) —— DMC、TD(λ)、搜索、各项实验记录
 - [`docs/MODEL.md`](docs/MODEL.md) —— 模型结构、参数量、版本间的成绩对比
 - [`docs/RULES.md`](docs/RULES.md) —— 掼蛋规则（含进贡 / 同花顺 / 天王炸等边角）
+- [`docs/room_history.md`](docs/room_history.md) —— **方案（暂未实施）**：牌局记录按牌桌彻底隔离
+  （每张桌一个目录、记录按「表键/文件名」定位、旧文件清理）
 - [`README.md`](README.md) —— 安装 / 使用 / 命令行一览（Windows 免安装版、安卓 App）
 
 ## 任务总结
