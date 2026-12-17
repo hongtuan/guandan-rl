@@ -564,7 +564,10 @@ export function openReview(rec, opts = {}) {
   const playToTable = () => {
     m.close();
     if (opts.roomId) playBackByRecord(rec, opts);
-    else if (opts.onPlayBack) opts.onPlayBack({ content: JSON.stringify(rec) });
+    else if (opts.onPlayBack) {
+      // 有文件名就报文件名（服务端知道那份记录在哪儿 ⇒ 点评写回那个文件，不另写一份）
+      opts.onPlayBack(rec.file ? { name: rec.file } : { content: JSON.stringify(rec) });
+    }
     else toast(T('手上没有牌桌，先开一桌吧'), 'err');
   };
   if (opts.roomId || opts.onPlayBack) {

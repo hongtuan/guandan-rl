@@ -165,6 +165,8 @@ class Room:
         # the file the server wrote for that round on its own ("记录牌局历史"): a comment
         # the player writes afterwards goes into that file
         self.ended_record_file = ""
+        self.playback = False      # 这一局是录像回放（不是自己打的一局 ⇒ 不写新文件）
+        self.playback_file = ""   # 录像来自哪个文件（点评写回那个文件，不另写一份）
         # the note that file had before any comment (the automatic one, plus what a player
         # wrote while the round was being played): a comment is put in front of it
         self.ended_record_note = ""
@@ -291,6 +293,7 @@ class Room:
         self.turn_started = None
         self.tape = None      # the cards are different now, a recording does not fit them
         self.tape_paused = False
+        self.playback = False
         self.snapshot_round()   # the re-dealt cards are the ones a replay must give
         self.ended_start = None  # the round that was thrown away is not replayable any more
         self.new_event({"type": "deal", "redeal": True})
@@ -354,6 +357,7 @@ class Room:
             # 重玩这局：AI 重新想，录像里的决策不作数
             # （录像回放时磁带还在 ⇒ 决策记录留着，回放时看的就是它）
             self.ai_log = {}
+            self.playback = False
         elif self.replay_rec is not None:
             # 录像回放：重新装一遍录像里的决策（新桌子的 AI 在装载之前已经想过一手，
             # 那是这张桌的，不是录像里的，混在一起会看出错的手）
@@ -524,6 +528,9 @@ class Room:
         self.tape_i = 0
         self.tape_paused = False
         self.tape_shown = 0
+        # 回放不是自己打的一局：打完了**不写新的记录文件**（那一局已经有一份记录了）
+        self.playback = not replay
+        self.playback_file = str(rec.get("file") or "")
         # 记录里 AI 当时的决策：回放时点 AI 头像旁的按钮就能看它为什么那么出
         self.load_ai_log([] if replay else rec.get("ai_log"))
         # 录像里的座位名字：回放时桌上是现在这张桌的人名，决策记录里要写录像里的那个
@@ -910,7 +917,12 @@ class Room:
             self.ended_game = g.copy()
             self.ended_score = self.score_state()
             self.ended_ai_log = self.ai_log_entries()
-            if self.record_history:
+            if self.playback:
+                # 录像回放：这一局已经有一份记录了，别再写一份重复的
+                # 点评和逐步点评写回**原来那个文件**（没有就从这一局现写一份）
+                self.ended_record_file = self.playback_file
+                self.playback = False
+            elif self.record_history:
                 self.save_round_history()   # 记录牌局历史: every round is written to the server
         elif g.trick_id != before_trick:
             self.event["trick_end"] = True

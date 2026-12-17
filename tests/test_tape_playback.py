@@ -237,6 +237,71 @@ def test_a_round_played_again_has_no_decisions_of_the_recording():
     assert table.tape_ai_seats() == []
 
 
+# ------------------------------------------------------------------ no new files
+def make_room_with_history():
+    seats = [{"kind": "ai"} for _ in range(4)]
+    return Room("real", seats, hint_model=None, length="full", seed=7,
+                record_history=True)
+
+
+def play_the_tape(table):
+    """Play the recording out move by move (what the table does on its own)."""
+    while table.tape is not None:
+        seat = table.game.current
+        mv = table.next_tape_move(seat)
+        if mv is None:
+            break
+        table._apply(seat, mv, "tape")
+        table.tape_shown += 1
+
+
+def test_the_playback_does_not_write_a_new_record_file():
+    """回放不是自己打的一局 ⇒ 不写新的记录文件（那一局已经有一份了）。
+
+    以前每回放一次就多一个文件，牌局记录里全是重复的。"""
+    r = make_room()                # 打这一局的桌子不记历史（我们要的是「只有一份」）
+    assert play_the_round(r)
+    rec = history.build_record(r, include_history=True)
+    name, _ = history.write_record(rec, source="auto")     # 原来那份记录
+    files_before = [f["name"] for f in history.list_records()]
+    assert files_before == [name], files_before
+
+    table = make_room_with_history()
+    table.load_record(rec)
+    asyncio.run(table.do_replay())
+    play_the_tape(table)
+    assert table.game.phase >= 2, "the round did not end"
+
+    files_after = [f["name"] for f in history.list_records()]
+    assert files_after == files_before, f"the playback wrote a new file: {files_after}"
+
+
+def test_a_comment_on_a_played_back_round_goes_into_the_original_file():
+    """点评写回**原来那个文件**（不是新写一份重复的）。"""
+    r = make_room()
+    assert play_the_round(r)
+    rec = history.build_record(r, include_history=True)
+    name, _ = history.write_record(rec, source="auto")
+
+    table = make_room_with_history()
+    table.load_record(rec)
+    asyncio.run(table.do_replay())
+    play_the_tape(table)
+
+    table.comment_round("看这局回放的想法")
+    after = history.read_record(name)
+    assert after["note"].startswith("看这局回放的想法"), after["note"]
+    assert [f["name"] for f in history.list_records()] == [name], "a second file was written"
+
+
+def test_a_new_game_writes_its_record_again():
+    """回放完了之后，正常打的局照旧写记录（别把自动记录关掉了）。"""
+    table = make_room_with_history()
+    assert play_the_round(table)
+    files = [f["name"] for f in history.list_records()]
+    assert len(files) == 1, files
+
+
 def test_the_state_says_that_a_recording_is_played_back():
     """The frontend shows the pause button of the playback only during a playback."""
     r = make_room()
@@ -366,6 +431,7 @@ Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'node', vib
                                                 configurable: true, writable: true });
 globalThis.screen = { width: 1200, height: 900 };
 globalThis.location = { protocol: 'http:', host: 'localhost', origin: 'http://localhost', hash: '' };
+globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ can_manage: true }) });
 globalThis.requestAnimationFrame = (fn) => setTimeout(() => fn(Date.now()), 16);
 globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
 """
@@ -382,6 +448,9 @@ globalThis.WebSocket = class {
 
 const app = document.createElement('div');
 mountTable(app, 'testroom', true);
+// the table asks the server whether this device may manage it (the fetch stub answers)
+// — give it a moment, otherwise the buttons of the host are not drawn
+await new Promise((r) => setTimeout(r, 50));
 
 function state(over) {
   return Object.assign({
@@ -443,11 +512,15 @@ feed(state());
 const topbar = byClass('topbar');
 const tapeBtn = buttonsIn(topbar).find((b) => titleOf(b) === '暂停回放');
 const tablePause = buttonsIn(topbar).find((b) => titleOf(b) === '暂停');
+const deal = buttonsIn(topbar).find((b) => titleOf(b) === '重新发牌');
+const again = buttonsIn(topbar).find((b) => titleOf(b) === '重玩这局');
 console.log(JSON.stringify({
   phase: 'norun',
   tapeBtn: !!tapeBtn,
   tapeBtnShown: tapeBtn ? tapeBtn.style.display !== 'none' : null,
   tablePauseShown: tablePause ? tablePause.style.display !== 'none' : null,
+  dealShown: deal ? deal.style.display !== 'none' : null,
+  againShown: again ? again.style.display !== 'none' : null,
   humanHasLog: buttonsIn(seat(0)).some((b) => String(b.className || '').includes('ailog')),
   aiHasLog: buttonsIn(seat(2)).some((b) => String(b.className || '').includes('ailog')),
 }));
@@ -457,12 +530,16 @@ feed(state({ seq: 2, tape: true, tape_ai: [1, 2], tape_paused: false }));
 const btn2 = buttonsIn(byClass('topbar')).find((b) => titleOf(b) === '暂停回放');
 const shown = btn2 ? btn2.style.display !== 'none' : null;
 const tablePause2 = buttonsIn(byClass('topbar')).find((b) => titleOf(b) === '暂停');
+const deal2 = buttonsIn(byClass('topbar')).find((b) => titleOf(b) === '重新发牌');
+const again2 = buttonsIn(byClass('topbar')).find((b) => titleOf(b) === '重玩这局');
 btn2 && btn2.listeners.click && btn2.listeners.click[0]({});
 console.log(JSON.stringify({
   phase: 'tape',
   tapeBtnShown: shown,
   tapeBtnText: btn2 ? btn2.text : null,
   tablePauseShown: tablePause2 ? tablePause2.style.display !== 'none' : null,
+  dealShown: deal2 ? deal2.style.display !== 'none' : null,
+  againShown: again2 ? again2.style.display !== 'none' : null,
   seat1HasLog: buttonsIn(seat(1)).some((b) => String(b.className || '').includes('ailog')),
   seat0HasLog: buttonsIn(seat(0)).some((b) => String(b.className || '').includes('ailog')),
   sent: sent.slice(),
@@ -549,6 +626,8 @@ def test_the_table_draws_the_pause_button_of_the_playback(tmp_path):
         "the pause button shows up even without a recording"
     assert by_phase["norun"]["tablePauseShown"] is True, \
         "the pause button of the table is missing"
+    assert by_phase["norun"]["dealShown"] is True, "the deal button is missing"
+    assert by_phase["norun"]["againShown"] is True, "the replay button is missing"
     assert by_phase["norun"]["humanHasLog"] is False, \
         "a human player gets a decision button without a recording"
     assert by_phase["norun"]["aiHasLog"] is True, "the AI has no decision button"
@@ -557,6 +636,9 @@ def test_the_table_draws_the_pause_button_of_the_playback(tmp_path):
     assert by_phase["tape"]["tapeBtnShown"] is True, "the pause button is not shown"
     assert by_phase["tape"]["tablePauseShown"] is False, \
         "the table and the playback both have a pause button in the top bar"
+    # 回放时不该有「重新发牌 / 重玩这局」：这一局不是自己打的
+    assert by_phase["tape"]["dealShown"] is False, "the deal button is there during the playback"
+    assert by_phase["tape"]["againShown"] is False, "the replay button is there during the playback"
     assert by_phase["tape"]["tapeBtnText"] == "⏸", by_phase["tape"]
     sent = by_phase["tape"]["sent"]
     assert {"action": "tape_pause", "on": True} in sent, sent

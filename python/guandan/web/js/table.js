@@ -326,7 +326,8 @@ export function mountTable(app, roomId, watch) {
     meta.replaceChildren(h('div', {}, h('b', {}, modeName), T('  第 {n} 局', { n: s.round_no })), h('div', {}, line2 + (s.think === 'deep' ? T('  AI 推演搜索') : '') + '  ' + limitText(s)));
     // only the host may deal again or play the round once more
     // 受限的游客（没微信登录）：重新发牌和重玩这局不给用 —— 按钮直接不出现
-    const may = s.status === 'playing' && S.canManage && !s.limited;
+    // 录像回放时也不给：这一局不是自己打的，发牌/重玩对它没有意义
+    const may = s.status === 'playing' && S.canManage && !s.limited && !s.tape;
     redealBtn.style.display = may ? '' : 'none';
     replayBtn.style.display = may ? '' : 'none';
     // 录像回放：顶栏的 ⏸ 变成「暂停回放」（两个暂停键别挤在一起）
