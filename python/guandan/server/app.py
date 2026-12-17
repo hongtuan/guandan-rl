@@ -704,7 +704,8 @@ def api_room_create(body: dict, request: Request):
     room = Room(mode, seats, hint_model=model_default, timeout=timeout,
                 ai_speed=float(body.get("ai_speed", 1.0)),
                 length="quick" if body.get("length") == "quick" else "full",
-                think="deep" if body.get("think") == "deep" else "fast",
+                think=(body.get("think") if body.get("think") in ("fast", "deep", "fused", "rule")
+                       else "fast"),
                 scoring_name=body.get("scoring") or "none",
                 record_history=bool(body.get("record_history", perm.load()["record_history"])))
     room.owner = me["device"]

@@ -25,6 +25,10 @@ pub const R_NET: &str = "net";
 pub const R_SEARCH: &str = "search";
 /// The strategy replaced the network's / the search's choice.
 pub const R_ALT: &str = "alt";
+/// The rule layer (see `rules.rs`) chose the move.
+pub const R_RULE: &str = "rule";
+/// The 还贡 card was chosen by the rule (see `treturn.rs`).
+pub const R_TRIBUTE: &str = "tribute";
 /// Rule 1: the move has as many cards as an opponent has left.
 pub const R_AVOID_FEED: &str = "avoid_feed";
 /// Rule 1 exception: the opponent most likely cannot beat this type.

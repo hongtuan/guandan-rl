@@ -953,6 +953,98 @@ impl PyFastNet {
     }
 }
 
+/// The rule layer (理牌 + 出牌规则): the rule score of every candidate move.
+///
+/// `moves` is a list of (kind, key, cards). `weights` may set the points of the rule
+/// layer ("hands", "dead", "bomb", "sf", "go_out", "small_lead", "small_follow",
+/// "keep_bomb", "pass"); the defaults are `guandan_core::rules::RuleCfg::default()`.
+/// `hard_margin` is how far the best move must be ahead of the second best before the
+/// rules play it without asking the network (0 = never).
+///
+/// Returns `{"scores": [...], "chosen": index, "confidence": float, "hard": index or None,
+/// "hands": int, "dead": int}`.
+#[pyfunction]
+#[pyo3(signature = (game, me, moves, weights = None, hard_margin = 0.0))]
+fn rule_evaluate<'py>(
+    py: Python<'py>,
+    game: &PyGame,
+    me: u8,
+    moves: Vec<PyMove>,
+    weights: Option<Bound<'py, PyDict>>,
+    hard_margin: f32,
+) -> PyResult<Bound<'py, PyDict>> {
+    let mut mvs = Vec::with_capacity(moves.len());
+    for (kind, key, cards) in moves {
+        mvs.push(from_py(kind, key, cards)?);
+    }
+    let mut cfg = crate::rules::RuleCfg::default();
+    if let Some(d) = weights {
+        for (k, v) in d.iter() {
+            let name: String = k.extract()?;
+            let x: f32 = v.extract()?;
+            match name.as_str() {
+                "hands" => cfg.w_hands = x,
+                "dead" => cfg.w_dead = x,
+                "bomb" => cfg.w_bomb = x,
+                "sf" => cfg.w_sf = x,
+                "go_out" => cfg.w_go_out = x,
+                "small_lead" => cfg.w_small_lead = x,
+                "small_follow" => cfg.w_small_follow = x,
+                "keep_bomb" => cfg.w_keep_bomb = x,
+                "pass" => cfg.w_pass = x,
+                _ => return Err(PyValueError::new_err(format!("unknown rule weight: {name}"))),
+            }
+        }
+    }
+    let v = crate::rules::evaluate(&game.g, me, &mvs, &cfg, hard_margin);
+    let out = PyDict::new(py);
+    out.set_item("scores", v.scores.clone())?;
+    out.set_item("chosen", v.chosen)?;
+    out.set_item("confidence", v.confidence)?;
+    out.set_item("hard", v.hard)?;
+    out.set_item("hands", v.hands)?;
+    out.set_item("dead", v.dead)?;
+    Ok(out)
+}
+
+/// The decomposition of a hand (理牌): the groups it can be played in and the leftovers.
+#[pyfunction]
+#[pyo3(signature = (hand, level))]
+fn rule_decompose<'py>(py: Python<'py>, hand: Vec<u8>, level: u8) -> PyResult<Bound<'py, PyDict>> {
+    let h = hand_from_cards(&hand);
+    let d = crate::rules::decompose(&h, level);
+    let out = PyDict::new(py);
+    out.set_item("hands", d.hands)?;
+    out.set_item("dead", d.dead)?;
+    out.set_item("bombs", d.bombs)?;
+    out.set_item("max_bomb", d.max_bomb)?;
+    out.set_item("sfs", d.sfs)?;
+    let mut groups: Vec<Bound<'py, PyDict>> = Vec::with_capacity(d.groups.len());
+    for g in d.groups.iter() {
+        let gd = PyDict::new(py);
+        gd.set_item("kind", g.kind as u8)?;
+        gd.set_item("key", g.key)?;
+        gd.set_item("cards", g.cards.clone())?;
+        groups.push(gd);
+    }
+    out.set_item("groups", PyList::new(py, groups)?)?;
+    Ok(out)
+}
+
+/// The rule-based 还贡 (tribute return) choice (see treturn.rs).
+///
+/// The card a player gives back when the tribute is returned. The rule version returns the
+/// smallest card that does not break a bomb / straight / tube / plate; the network's search
+/// needs minutes for the same decision and, on the positions measured, rarely changes it.
+///
+/// Returns the move `(kind, key, cards)`, or `None` when the position is not a return
+/// position or has no legal return.
+#[pyfunction]
+#[pyo3(signature = (game))]
+fn rule_return_choice(game: &PyGame) -> Option<PyMove> {
+    crate::treturn::return_choice(&game.g).map(|m| to_py(&m))
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyGame>()?;
@@ -966,6 +1058,9 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(card_label, m)?)?;
     m.add_function(wrap_pyfunction!(kind_name, m)?)?;
     m.add_function(wrap_pyfunction!(apply_strategy, m)?)?;
+    m.add_function(wrap_pyfunction!(rule_evaluate, m)?)?;
+    m.add_function(wrap_pyfunction!(rule_decompose, m)?)?;
+    m.add_function(wrap_pyfunction!(rule_return_choice, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

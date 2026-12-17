@@ -401,6 +401,8 @@ async function viewSetup() {
       radios('adv-think', [
         { value: 'fast', title: T('神经网络'), desc: T('推荐：多世界推演 + 残局精确搜索，响应快。') },
         { value: 'deep', title: T('深度残局搜索'), desc: T('推演更广、残局搜索从 30 张开始，更强。') },
+        { value: 'fused', title: T('规则辅助'), desc: T('规则和网络一起决定（理牌、拆牌代价），两者一致时跳过搜索，更省 CPU。') },
+        { value: 'rule', title: T('纯规则'), desc: T('只用规则出牌，不加载模型，最省资源，牌力弱一些。') },
       ], cfg.think, (v) => { cfg.think = v; changed(); }),
       h('div', { class: 'grid2', style: { marginTop: '14px' } },
         h('div', { class: 'field' }, h('label', {}, T('AI 模型')),

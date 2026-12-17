@@ -211,6 +211,70 @@ def search_config(spec: str = "fast") -> dict:
     return cfg
 
 
+# --------------------------------------------------------------------- the rule layer
+# The rule layer (理牌 + 出牌规则) lives in the Rust core (src/rules.rs): it breaks the hand
+# into the groups it can be played in (how many hands it takes to empty it, how many lonely
+# cards are stuck in it, whether a move breaks a bomb or a straight flush) and scores every
+# legal move by the structure it leaves behind.
+#
+# The network judges the position but does not see that structure, so the two are mixed:
+# `weight` is how much the rules may say (0 = the network alone, 1 = the rules alone).
+RULE_WEIGHTS = {
+    "hands": 1.0,        # every hand less in the rest of the hand
+    "dead": 0.5,         # every lonely card less
+    "bomb": 0.5,         # every bomb card broken
+    "sf": 0.25,          # every straight-flush card broken
+    "go_out": 4.0,       # going out at once
+    "small_lead": 0.3,   # leading with a small card
+    "small_follow": 0.2, # following with a small card
+    "keep_bomb": 1.0,    # keeping the bombs when an opponent is close
+    "pass": 1.5,         # giving up the lead
+}
+
+# The rule layer of the play modes:
+#   weight      how much the rules may say (0 = the network alone, 1 = the rules alone)
+#   hard_margin how far the best rule move must be ahead of the second one before it is
+#               played without asking the network (0 = never let the rules play alone)
+#   gate_search whether the search may be skipped when the rules and the network agree
+#   tribute_rule whether 还贡 (the tribute return) is decided by the rule (src/treturn.rs)
+#
+# ⚠️ `tribute_rule` is NOT a play-strength knob, it is a cost control: the search for the
+# 还贡 decision needs 43-147 s (measured) and its result is never used -- the server gives
+# up after AI_THINK_LIMIT (30 s) and plays the network's quick value instead, and on the six
+# positions measured the search did not change the network's move at all. So the rule plays
+# there whatever the play mode is. Turn it off with {"tribute_rule": False} to get the old
+# path (a burnt minute of CPU and a 30 s stall per 还贡) back.
+RULE_OFF = {"weight": 0.0, "hard_margin": 0.0, "gate_search": False, "tribute_rule": True}
+RULE_FUSED = {"weight": 0.35, "hard_margin": 3.0, "gate_search": True, "tribute_rule": True}
+RULE_ONLY = {"weight": 1.0, "hard_margin": 0.0, "gate_search": True, "tribute_rule": True}
+
+
+def _norm(v):
+    """The candidate values scaled to 0..1 (all zeros when they are all the same)."""
+    v = np.asarray(v, np.float32)
+    if v.size == 0:
+        return v
+    lo = float(v.min())
+    hi = float(v.max())
+    if hi - lo < 1e-6:
+        return np.zeros_like(v)
+    return (v - lo) / (hi - lo)
+
+
+def fuse_values(q, rule_scores, weight):
+    """The network's value and the rule score of every candidate, mixed.
+
+    Both are scaled to 0..1 first, so `weight` is exactly "how much the rules may say":
+    0 leaves the network's order untouched, 1 lets the rules decide alone, and in between
+    the rules break the network's near-ties.
+    """
+    if not weight or rule_scores is None:
+        return np.asarray(q, np.float32)
+    zq = _norm(q)
+    zr = _norm(rule_scores)
+    return (1.0 - weight) * zq + weight * zr
+
+
 def _attach_oracle_dict(fnet: "_core.FastNet", od: dict):
     def lin(p):
         w = np.ascontiguousarray(od[p + ".weight"], dtype=np.float32)
@@ -301,10 +365,19 @@ def build_fastnet(model) -> "_core.FastNet | None":
 class GameAgent:
     """Wraps a model for single-game decisions in the battle server. Both PyTorch and portable
     (PyTorch-free) builds share the pure-Rust `_core.FastNet` engine for fast CPU inference,
-    incremental-LSTM mid-game/return rollout search, SMC belief filtering, and exact endgame search."""
+    incremental-LSTM mid-game/return rollout search, SMC belief filtering, and exact endgame search.
 
-    def __init__(self, path_or_model, device="cpu", search: dict | None = None, endgame: dict | None = None):
+    `rule` is the rule layer's setting (see RULE_OFF / RULE_FUSED / RULE_ONLY): how much the
+    rules may say, when they may play without the network, and whether the search may be
+    skipped when the rules and the network agree."""
+
+    def __init__(self, path_or_model, device="cpu", search: dict | None = None, endgame: dict | None = None,
+                 rule: dict | None = None):
         self.endgame = endgame
+        self.rule = dict(rule) if rule else dict(RULE_OFF)
+        self.rule_weights = dict(self.rule.get("weights", RULE_WEIGHTS))
+        # 还贡 is decided by the rule (src/treturn.rs) unless it is turned off
+        self.tribute_rule = bool(self.rule.get("tribute_rule", True))
         self.numpy = torch is None
         if isinstance(path_or_model, str):
             if self.numpy:
@@ -382,9 +455,15 @@ class GameAgent:
         """The move the AI plays and why (the battle server shows the reason in the teaching
         view).
 
-        The network proposes a move, the search improves on it when the round is nearly over,
-        and the playing strategy (guandan_core.strategy, see src/strategy.rs) vetoes the moves
-        that would feed an opponent or steal the partner's lead.
+        The network proposes a move, the rule layer (guandan_core.rules, see src/rules.rs)
+        mixes its own view of the hand's structure into the choice, the search improves on it
+        when the round is nearly over, and the playing strategy (guandan_core.strategy, see
+        src/strategy.rs) vetoes the moves that would feed an opponent or steal the partner's
+        lead.
+
+        还贡 (the tribute return) is decided by the rule alone (guandan_core.treturn, see
+        src/treturn.rs): the network's search for it is far slower than the server's patience
+        and never changes the network's move.
 
         `quick` skips the search: the network's move plus the strategy, in milliseconds.
         The torch search agent (only used by the offline evaluation scripts) plays the plain
@@ -395,6 +474,10 @@ class GameAgent:
             mv = ranked[0][0]
             return mv, {"source": "search", "reason": {"code": "search"}, "alts": []}
         eg = self.endgame
+        rl = self.rule
+        weight = float(rl.get("weight", 0.0))
+        hard_margin = float(rl.get("hard_margin", 0.0))
+        gate_search = bool(rl.get("gate_search", False))
         ph = game.phase
         cl = game.cards_left()
         in_eg = bool(eg and ph == 1 and cl <= eg["cards"])
@@ -402,6 +485,31 @@ class GameAgent:
         max_mid_c = (eg.get("mid_max_cards", 56) if (self.fastnet is not None and self.fastnet.has_oracle()) else early_c) if eg else 56
         in_mid = bool(eg and not in_eg and self.fastnet is not None and eg.get("mid_rollout", False)
                       and (ph == 0 or (ph == 1 and cl <= max_mid_c)))
+        moves = game.legal_moves()
+        if not len(moves):
+            return (0, 0, []), {"source": "net", "reason": {"code": "forced"}, "alts": []}
+
+        # 还贡 (the tribute return, phase 0): the rule version (src/treturn.rs) returns the
+        # smallest card that does not break a bomb / straight / tube / plate, in microseconds.
+        # The network's search for the same decision needs 43-147 s and never changes the
+        # network's move (measured on six positions), and the server gives up on it after
+        # AI_THINK_LIMIT anyway -- so it is pure burnt CPU and a 30 s stall per 还贡.
+        if ph == 0 and self.tribute_rule:
+            mv = _core.rule_return_choice(game)
+            if mv is not None:
+                return mv, {"source": "tribute", "reason": {"code": "tribute_rule"}, "alts": []}
+
+        # the rule layer: it does not touch the network, so it is cheap
+        rule = None
+        if weight > 0:
+            rule = _core.rule_evaluate(game, game.current, [tuple(m) for m in moves],
+                                        self.rule_weights, hard_margin)
+            if rule["hard"] is not None:
+                # the rules are sure enough: play it without asking the network
+                scores = np.asarray(rule["scores"], np.float32)
+                return self.apply_strategy(game, moves, scores, int(rule["hard"]), "rule", None,
+                                           values=scores)
+
         # the belief about the hidden hands is needed by the strategy (to judge whether an
         # opponent can beat a type), so it is always asked for
         moves, q, lg = self._forward(game, want_belief=True)
@@ -410,7 +518,15 @@ class GameAgent:
         net = int(np.argmax(q))
         chosen = net
         source = "net"
-        if len(moves) > 1 and eg and not quick:
+        values = np.asarray(q, np.float32)
+        if rule is not None:
+            # the rules and the network are mixed: the rules may break the network's
+            # near-ties (or overrule it, when their weight is the bigger one)
+            values = fuse_values(q, rule["scores"], weight)
+            chosen = int(np.argmax(values))
+            if chosen != net:
+                source = "rule"
+        if len(moves) > 1 and eg and not quick and not self._skip_search(rule, net, chosen):
             ql = (q * 3.0).tolist()
             th = eg.get("threads", self.threads)
             try:
@@ -497,18 +613,31 @@ class GameAgent:
                             source = "search"
             except Exception:
                 pass  # the network's move is always a safe fallback
-        return self.apply_strategy(game, moves, q, chosen, source, lg)
+        return self.apply_strategy(game, moves, q, chosen, source, lg, values=values)
 
-    def apply_strategy(self, game, moves, q, preferred, source, lg):
+    def _skip_search(self, rule, net, chosen) -> bool:
+        """Whether the search can be skipped: when the rules and the network agree on the
+        move, the search (which is what costs the CPU) rarely finds anything better.
+
+        Only when the rule layer is on and the gate is open."""
+        if not self.rule.get("gate_search") or rule is None:
+            return False
+        return int(rule["chosen"]) == int(chosen)
+
+    def apply_strategy(self, game, moves, q, preferred, source, lg, values=None):
         """The playing strategy on top of the network / the search (see src/strategy.rs).
+
+        `values` is the score the strategy picks the move by (the network's value mixed with
+        the rule score); `q` is the network's value, which the table shows.
 
         Returns (move, info). `info` describes why the move was played and what the strategy
         thought of the other moves: the battle server shows it in the teaching view."""
         if len(moves) <= 1:
             return moves[preferred], {"source": source, "reason": {"code": "forced"}, "alts": []}
+        vals = list(q) if values is None else list(values)
         try:
             res = _core.apply_strategy(
-                game, game.current, [tuple(m) for m in moves], [float(x) for x in q],
+                game, game.current, [tuple(m) for m in moves], [float(x) for x in vals],
                 preferred, list(lg) if lg is not None else None, seed=random.getrandbits(63))
         except Exception:
             traceback.print_exc()
@@ -525,7 +654,7 @@ class GameAgent:
             reason["code"] = "alt"
             reason["veto"] = dict(pv) if pv.get("code") and pv["code"] != "ok" else None
         alts = []
-        for i in np.argsort(-np.asarray(q))[:5]:
+        for i in np.argsort(-np.asarray(vals))[:5]:
             i = int(i)
             if i == chosen:
                 continue
@@ -536,6 +665,76 @@ class GameAgent:
                 "veto": dict(vi) if vi.get("code") and vi["code"] != "ok" else None,
             })
         return moves[chosen], {"source": source, "reason": reason, "alts": alts}
+
+
+class RuleAgent:
+    """The pure rule player: no network, no search, no model file at all.
+
+    The rules (see src/rules.rs) decide every move; the playing strategy (src/strategy.rs)
+    still vetoes the moves that would feed an opponent or steal the partner's lead. This is
+    the cheapest way to play: one rule evaluation per move and nothing else.
+    """
+
+    def __init__(self, rule: dict | None = None):
+        self.rule = dict(rule) if rule else dict(RULE_ONLY)
+        self.rule_weights = dict(self.rule.get("weights", RULE_WEIGHTS))
+        self.endgame = None
+        self.fastnet = None
+        self.searcher = None
+        self.model = None
+        self.meta = {}
+        self.path = None
+        self.threads = 1
+        self.numpy = True
+
+    def choose_with_info(self, game, quick: bool = False):
+        """The move the rules play and why."""
+        moves = game.legal_moves()
+        if not len(moves):
+            return (0, 0, []), {"source": "rule", "reason": {"code": "forced"}, "alts": []}
+        r = _core.rule_evaluate(game, game.current, [tuple(m) for m in moves], self.rule_weights, 0.0)
+        scores = np.asarray(r["scores"], np.float32)
+        chosen = int(r["chosen"])
+        # the strategy still has the last word (it may veto the move the rules like)
+        res = _core.apply_strategy(
+            game, game.current, [tuple(m) for m in moves], [float(x) for x in scores],
+            chosen, None, seed=random.getrandbits(63))
+        picked = int(res["chosen"])
+        verdicts = res["verdicts"]
+        reason = {"code": "rule"}
+        v = verdicts[picked]
+        if v.get("code") and v["code"] != "ok":
+            reason = dict(v)
+        if picked != chosen:
+            reason = dict(reason)
+            reason["code"] = "alt"
+            pv = verdicts[chosen]
+            reason["veto"] = dict(pv) if pv.get("code") and pv["code"] != "ok" else None
+        alts = []
+        for i in np.argsort(-scores)[:5]:
+            i = int(i)
+            if i == picked:
+                continue
+            vi = verdicts[i]
+            alts.append({
+                "kind": int(moves[i][0]), "key": int(moves[i][1]), "cards": list(moves[i][2]),
+                "q": round(float(scores[i]), 3),
+                "veto": dict(vi) if vi.get("code") and vi["code"] != "ok" else None,
+            })
+        return moves[picked], {"source": "rule", "reason": reason, "alts": alts}
+
+    def quick_move(self, game):
+        return self.choose_with_info(game, quick=True)[0]
+
+    def evaluate(self, game):
+        """[(move, value)] sorted by value descending (the value is the rule score)."""
+        moves = game.legal_moves()
+        if not len(moves):
+            return []
+        r = _core.rule_evaluate(game, game.current, [tuple(m) for m in moves], self.rule_weights, 0.0)
+        scores = r["scores"]
+        order = sorted(range(len(moves)), key=lambda i: -scores[i])
+        return [(moves[i], float(scores[i])) for i in order]
 
 
 def rule_move(game):

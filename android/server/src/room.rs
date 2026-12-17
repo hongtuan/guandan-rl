@@ -193,7 +193,7 @@ impl Room {
             id: random_hex(3),
             mode: if o.mode == "teach" { "teach" } else { "real" }.to_string(),
             length,
-            think: if o.think == "deep" { "deep" } else { "fast" }.to_string(),
+            think: if matches!(o.think.as_str(), "deep" | "fused" | "rule") { o.think.clone() } else { "fast".to_string() },
             scoring: scoring_name,
             totals: [0, 0],
             timeout: o.timeout,
@@ -831,9 +831,9 @@ async fn think<T: Send + 'static>(ctx: &Arc<Ctx>, f: impl FnOnce() -> T + Send +
 }
 
 async fn ai_move(room: &RoomRef, ctx: &Arc<Ctx>, p: usize) -> (Move, agent::AgentInfo) {
-    let (g, deep) = {
+    let (g, mode) = {
         let r = lock(room);
-        (r.game.clone(), r.think == "deep")
+        (r.game.clone(), r.think.clone())
     };
     let net = ctx.net.clone();
     let g2 = g.clone();
@@ -841,7 +841,7 @@ async fn ai_move(room: &RoomRef, ctx: &Arc<Ctx>, p: usize) -> (Move, agent::Agen
     let g3 = g2.clone();
     let net2 = net.clone();
     let quick = think(ctx, move || agent::choose_net(&net2, &g3)).await;
-    let search = think(ctx, move || agent::choose_with_info(&net, &g2, deep));
+    let search = think(ctx, move || agent::choose_with_info(&net, &g2, &mode));
     match tokio::time::timeout(Duration::from_secs_f64(AI_THINK_LIMIT), search).await {
         Ok(Some((m, info))) => (m, info),
         Ok(None) => {

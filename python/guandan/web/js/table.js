@@ -1318,6 +1318,9 @@ export function mountTable(app, roomId, watch) {
     const code = r.code;
     if (code === 'net') return T('网络首选出牌');
     if (code === 'search') return T('搜索推演后选定');
+    if (code === 'rule') return T('规则选定（理牌后按规则出牌）');
+    if (code === 'tribute') return T('还贡（按规则还最小牌）');
+    if (code === 'fused') return T('规则与网络融合后选定');
     if (code === 'alt') {
       const v = r.veto;
       return v && v.code ? T('策略改选：{why}', { why: reasonText(v) }) : T('策略改选（首选被否决）');

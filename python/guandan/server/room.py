@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from .. import _core
 from .. import scoring
-from ..agents import GameAgent, ENDGAME_FAST, ENDGAME_DEEP
+from ..agents import GameAgent, RuleAgent, ENDGAME_FAST, ENDGAME_DEEP, RULE_FUSED
 from . import accounts
 from . import history
 from . import perm
@@ -43,14 +43,22 @@ TAPE_DELAY = 3.0
 
 
 def get_agent(path: str, think: str = "fast") -> GameAgent:
-    # both modes play the network's move and switch to the exact endgame search near the end of
-    # a round; "deep" searches earlier and with more sampled deals. (The play-out search of
-    # SEARCH_SETTINGS loses to the plain network once the network is strong, so it is no longer
-    # used when playing.)
+    # "fast" / "deep": the network plays the move and switches to the exact endgame search
+    # near the end of a round; "deep" searches earlier and with more sampled deals. (The
+    # play-out search of SEARCH_SETTINGS loses to the plain network once the network is
+    # strong, so it is no longer used when playing.)
+    # "fused": the same, but the rule layer (src/rules.rs) is mixed into the choice and the
+    # search is skipped when the rules and the network agree.
+    # "rule": the rules alone -- no model, no network, no search (the cheapest way to play).
     key = (path, think)
     if key not in _agents:
-        eg = ENDGAME_DEEP if think == "deep" else ENDGAME_FAST
-        _agents[key] = GameAgent(path, "cpu", endgame=dict(eg))
+        if think == "rule":
+            _agents[key] = RuleAgent()
+        elif think == "fused":
+            _agents[key] = GameAgent(path, "cpu", endgame=dict(ENDGAME_FAST), rule=dict(RULE_FUSED))
+        else:
+            eg = ENDGAME_DEEP if think == "deep" else ENDGAME_FAST
+            _agents[key] = GameAgent(path, "cpu", endgame=dict(eg))
     return _agents[key]
 
 
@@ -84,7 +92,7 @@ class Room:
         self.id = room_id or secrets.token_hex(3)
         self.mode = mode
         self.length = length  # quick: random level, independent deals; full: play from 2 to A
-        self.think = "deep" if think == "deep" else "fast"
+        self.think = think if think in ("fast", "deep", "fused", "rule") else "fast"
         # multipliers only apply to quick games (single deals); the AI plays the same either way
         self.scoring = scoring_name if (length == "quick" and scoring.get(scoring_name)) else "none"
         self.totals = [0, 0]  # accumulated scores per team when a scoring system is used

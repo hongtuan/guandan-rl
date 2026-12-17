@@ -16,7 +16,7 @@ import time
 import numpy as np
 
 from . import _core
-from .agents import BatchPolicy, subset_obs
+from .agents import BatchPolicy, subset_obs, fuse_values, RULE_WEIGHTS
 from .model import STATE_DIM, HIST_LEN, HIST_DIM, ACTION_DIM
 
 
@@ -30,6 +30,45 @@ class NetPlayer:
         _, _, s, h, a, off = obs
         ss, hh, aa, oo = subset_obs(s, h, a, off, rows)
         return self.policy.choose(ss, hh, aa, oo)
+
+
+class RuleNetPlayer:
+    """The network's value mixed with the rule layer (see src/rules.rs).
+
+    `weight` is how much the rules may say: 0 = the network alone, 1 = the rules alone.
+    `hard_margin` is how far the best rule move must be ahead before it is played without
+    the network (0 = never). The rule layer is cheap (a fraction of a millisecond), so it
+    can be evaluated for every candidate of every table.
+    """
+
+    def __init__(self, model, device="cpu", weight=0.35, hard_margin=0.0,
+                 weights=None, gate_search=False):
+        self.policy = BatchPolicy(model, device)
+        self.weight = weight
+        self.hard_margin = hard_margin
+        self.weights = dict(weights or RULE_WEIGHTS)
+        self.gate_search = gate_search
+
+    def act(self, ro, obs, rows):
+        _, _, s, h, a, off = obs
+        ss, hh, aa, oo = subset_obs(s, h, a, off, rows)
+        q = self.policy.q_values(ss, hh, aa, oo)
+        idx = obs[0]
+        out = np.zeros(len(rows), np.int64)
+        for k, r in enumerate(rows):
+            g = ro.game(int(idx[r]))
+            moves = g.legal_moves()
+            if len(moves) < 2:
+                continue
+            rr = _core.rule_evaluate(g, g.current, [tuple(m) for m in moves],
+                                      self.weights, self.hard_margin)
+            if rr["hard"] is not None:
+                out[k] = int(rr["hard"])
+                continue
+            qk = q[oo[k]:oo[k + 1]]
+            fused = fuse_values(qk, rr["scores"], self.weight)
+            out[k] = int(np.argmax(fused))
+        return out
 
 
 class RulePlayer:

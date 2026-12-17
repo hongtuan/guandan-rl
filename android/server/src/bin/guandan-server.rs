@@ -27,13 +27,14 @@ fn main() {
         let bytes = std::fs::read(&model).expect("model");
         let net = guandan_server::net::Net::load(&bytes).expect("load");
         let deep = args.iter().any(|a| a == "--deep");
+        let mode = if deep { "deep" } else { "fast" };
         let (mut searched, mut changed, mut worst) = (0u32, 0u32, 0f64);
         for seed in 0..rounds.parse::<u64>().unwrap() {
             let mut g = guandan_core::game::Game::new(seed + 1, guandan_core::game::Rules::default());
             while matches!(g.phase, guandan_core::game::Phase::Play | guandan_core::game::Phase::Return) {
                 let left: u32 = g.hands.iter().map(guandan_core::cards::hand_count).sum();
                 let t = std::time::Instant::now();
-                let m = guandan_server::agent::choose(&net, &g, deep);
+                let m = guandan_server::agent::choose(&net, &g, mode);
                 let dt = t.elapsed().as_secs_f64();
                 if g.phase == guandan_core::game::Phase::Play && left <= if deep { 24 } else { 20 } && g.legal_moves().len() > 1 {
                     searched += 1;
