@@ -863,8 +863,9 @@ def like_key(request: Request) -> str:
 
 
 @app.get("/api/history")
-def api_history(request: Request, sort: str = "time"):
-    """The records on the server: newest first, or most liked first (`sort=likes`)."""
+def api_history(request: Request, sort: str = "hot"):
+    """The records on the server: the most liked first (`sort=hot`, the default) or
+    the newest first (`sort=time`)."""
     return {"dir": history.history_dir(), "sort": sort,
             "files": history.list_records(sort=sort, who=like_key(request))}
 

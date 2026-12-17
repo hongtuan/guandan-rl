@@ -152,6 +152,8 @@ function historyRow(f, opts) {
         likeBtn.classList.toggle('on', !!r.liked);
         likeLabel.textContent = String(r.likes);
         toast(r.liked ? T('已点赞') : T('已取消点赞'));
+        // 「最热」的顺序变了 ⇒ 重新排一次（按时间排的顺序没变，不用动）
+        if (opts.onLiked) opts.onLiked();
       } catch (e) { toast(tr(e.message), 'err'); }
       likeBtn.disabled = false;
     },
@@ -620,16 +622,17 @@ export async function historyPanel(opts = {}) {
   const list = h('div', { class: 'result-list' });
   const bar = h('div', { class: 'hist-bar' });
   box.append(bar, list);
-  let sort = 'time';
+  // 「最热」= 赞多的在前，一样多新的在前（综合排序）；「最新」= 纯按时间
+  let sort = 'hot';
   const drawBar = () => {
     const btn = (key, text) => h('button', {
       class: 'btn small' + (sort === key ? ' primary' : ''),
-      onclick: () => { if (sort === key) return; sort = key; reload(); },
+      onclick: () => { if (sort === key) return; sort = key; drawBar(); reload(); },
     }, text);
     bar.replaceChildren(
       h('span', { class: 'dim' }, T('排序')),
-      btn('time', T('按时间')),
-      btn('likes', T('按点赞')),
+      btn('hot', T('最热')),
+      btn('time', T('最新')),
     );
   };
   const reload = async () => {
@@ -649,6 +652,7 @@ export async function historyPanel(opts = {}) {
     list.replaceChildren(pagedList(files, {
       ...opts,
       isAdmin: !!opts.isAdmin,
+      onLiked: sort === 'hot' ? () => reload() : null,   // 赞了之后「最热」要重排
       onDelete: async (f) => {
         if (!confirm(T('删掉这一局的记录？删了就找不回来了。'))) return;
         try {

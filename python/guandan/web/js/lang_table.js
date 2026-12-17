@@ -246,6 +246,8 @@ export default {
   '排序': 'Sort',
   '按时间': 'By time',
   '按点赞': 'By likes',
+  '最热': 'Most liked',
+  '最新': 'Newest',
   '给这一局点赞': 'Like this round',
   '已点赞': 'Liked',
   '已取消点赞': 'Like removed',

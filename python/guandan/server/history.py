@@ -302,12 +302,12 @@ def summary(rec: dict) -> dict:
     }
 
 
-def list_records(limit: int = 200, sort: str = "time", who: str = "") -> list[dict]:
+def list_records(limit: int = 200, sort: str = "hot", who: str = "") -> list[dict]:
     """The records on the server.
 
-    `sort` is "time" (newest first) or "likes" (most liked first; the same number
-    of likes keeps the newer one first). `who` is the person asking: the records say
-    whether that person liked them."""
+    `sort` is "hot" (the most liked first; the same number of likes keeps the newer
+    one first) or "time" (the newest first). `who` is the person asking: the records
+    say whether that person liked them."""
     d = history_dir()
     out = []
     try:
@@ -331,10 +331,14 @@ def list_records(limit: int = 200, sort: str = "time", who: str = "") -> list[di
                 item["liked"] = liked_by(rec, who)
         except Exception:
             item["error"] = "文件读不出来"
+        # 这一局是什么时候打的（不是文件最后一次被改的时间 —— 点了赞文件就变了）
+        item["created_ts"] = int(item.get("created_ts") or item["mtime"] or 0)
         out.append(item)
-    if sort == "likes":
-        # 赞多的在前；一样多时新的在前
-        out.sort(key=lambda it: (-int(it.get("likes") or 0), -int(it.get("mtime") or 0)))
+    if sort == "time":
+        out.sort(key=lambda it: -int(it.get("created_ts") or 0))
+    else:
+        # 综合排序：赞多的在前，一样多时新的在前
+        out.sort(key=lambda it: (-int(it.get("likes") or 0), -int(it.get("created_ts") or 0)))
     return out[:limit]
 
 

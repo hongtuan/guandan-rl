@@ -220,8 +220,8 @@ def test_a_guest_may_not_like(monkeypatch):
 
 
 # ------------------------------------------------------------------ 排序
-def test_the_list_can_be_sorted_by_likes(monkeypatch):
-    """按点赞排序：赞多的在前；一样多时新的在前。"""
+def test_the_list_is_sorted_by_likes_and_time_together(monkeypatch):
+    """综合排序：赞多的在前；赞一样多时新的在前（这才是默认的顺序）。"""
     from guandan.server import app as app_mod
 
     names = []
@@ -235,14 +235,30 @@ def test_the_list_can_be_sorted_by_likes(monkeypatch):
     patch_ident(monkeypatch, user={"uid": "o:one", "nickname": "小明"})
     app_mod.api_history_like({"name": names[0], "on": True}, FakeRequest())
 
-    by_time = app_mod.api_history(FakeRequest())["files"]
-    # 同一秒里写的几个文件，名字后面加了 _2 _3（新的在后面）⇒ 倒着排就是新的在前
-    assert [f["name"] for f in by_time][0] == names[-1], "by time the newest comes first"
+    # 默认：综合排序（赞多在前，一样多新的在前）
+    hot = app_mod.api_history(FakeRequest())["files"]
+    assert hot[0]["name"] == names[-1], hot
+    assert hot[0]["likes"] == 3
+    assert hot[-1]["likes"] == 0
+    # 赞一样多的中间那一个（1 个赞）排在 0 个赞的前面
+    assert [f["likes"] for f in hot] == [3, 1, 0], hot
 
-    by_likes = app_mod.api_history(FakeRequest(), sort="likes")["files"]
-    assert by_likes[0]["name"] == names[-1], by_likes
-    assert by_likes[0]["likes"] == 3
-    assert by_likes[-1]["likes"] == 0
+    # 纯按时间：新的在前（不看赞）
+    by_time = app_mod.api_history(FakeRequest(), sort="time")["files"]
+    assert [f["name"] for f in by_time][0] == names[-1], "by time the newest comes first"
+    assert [f["likes"] for f in by_time] == [3, 0, 1], by_time
+
+
+def test_a_like_does_not_change_the_time_order(monkeypatch):
+    """点赞会改文件（文件时间变了），但这一局是什么时候打的不能变。"""
+    from guandan.server import app as app_mod
+
+    name, _ = write_record()
+    before = app_mod.api_history(FakeRequest())["files"][0]["created_ts"]
+    patch_ident(monkeypatch, user={"uid": "o:one", "nickname": "小明"})
+    app_mod.api_history_like({"name": name, "on": True}, FakeRequest())
+    after = app_mod.api_history(FakeRequest())["files"][0]["created_ts"]
+    assert after == before, "the time of the round changed when somebody liked it"
 
 
 # ------------------------------------------------------------------ 界面
@@ -287,14 +303,18 @@ globalThis.location = { hash: '', origin: 'http://localhost', protocol: 'http:',
 Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'node' },
                                                 configurable: true, writable: true });
 globalThis.confirm = () => true;
-globalThis.fetch = async (url) => ({
-  ok: true, status: 200,
-  json: async () => ({
-    dir: '/tmp', sort: 'time',
-    files: [{ name: 'gdh_2026_12_17_10_00_00.json', size: 100, mtime: 1, likes: 7, liked: false,
-              created_at: '2026-12-17T10:00:00', round_no: 1, level_name: '2', seats: ['甲', '乙'] }],
-  }),
-});
+globalThis.__urls = [];
+globalThis.fetch = async (url) => {
+  globalThis.__urls.push(url);
+  return {
+    ok: true, status: 200,
+    json: async () => ({
+      dir: '/tmp', sort: 'time',
+      files: [{ name: 'gdh_2026_12_17_10_00_00.json', size: 100, mtime: 1, likes: 7, liked: false,
+                created_at: '2026-12-17T10:00:00', round_no: 1, level_name: '2', seats: ['甲', '乙'] }],
+    }),
+  };
+};
 """
 
 CHECK_PANEL = """
@@ -318,12 +338,21 @@ function textOf(el) {
 }
 const like = byClass('like');
 const bar = byClass('hist-bar');
+const buttons = bar ? bar.children.filter((c) => c.tagName === 'BUTTON') : [];
+const before = buttons.map((b) => b.className);
+// click the second one (最新): it must light up and the list must be read again
+if (buttons[1] && buttons[1].listeners.click) buttons[1].listeners.click[0]({});
+await new Promise((r) => setTimeout(r, 80));
+const after = (byClass('hist-bar') ? byClass('hist-bar').children : [])
+  .filter((c) => c.tagName === 'BUTTON').map((b) => b.className);
 console.log(JSON.stringify({
   hasLike: !!like,
   likeText: like ? textOf(like) : null,
   hasBar: !!bar,
   barText: bar ? textOf(bar) : null,
   hasDelete: !!byClass('danger'),
+  before, after,
+  urls: globalThis.__urls,
 }));
 process.exit(0);
 """
@@ -352,6 +381,11 @@ def test_the_record_list_shows_the_likes_and_the_sort(tmp_path):
     assert "7" in got["likeText"], got       # the number of likes
     assert got["hasBar"] is True, got         # the sort bar
     assert got["hasDelete"] is True, got      # the administrator can delete a record
+    # 点一下排序：按钮要变亮，列表要重新读（原来点了没反应，看着像坏了）
+    assert got["before"] != got["after"], got
+    assert any("primary" in c for c in got["after"]), got
+    assert len(got["urls"]) >= 2, got
+    assert "sort=time" in got["urls"][-1], got
 
 
 def test_the_record_row_has_a_like_button_and_the_admin_a_delete_button():
@@ -363,7 +397,9 @@ def test_the_record_row_has_a_like_button_and_the_admin_a_delete_button():
     assert "T('删除')" in row
     # the sort bar
     assert "'/api/history?sort=' + encodeURIComponent(sort)" in src, "the list cannot be sorted"
-    assert "T('按点赞')" in src and "T('按时间')" in src
+    assert "T('最热')" in src and "T('最新')" in src, "the sort bar has no buttons"
+    # 点一下之后按钮要变亮（原来点了没反应，看起来像坏了）
+    assert "sort = key; drawBar(); reload();" in src, "the sort button does not light up"
     # the home page tells the panel who the administrator is
     main = open(os.path.join(JS_DIR, "main.js"), encoding="utf-8").read()
     assert "isAdmin: !!(me.admin || me.wx_admin)" in main, "the administrator cannot delete records"
