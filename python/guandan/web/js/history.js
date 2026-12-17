@@ -468,7 +468,8 @@ export function openReview(rec, opts = {}) {
       ? T('第 {t} 轮 · 第 {n} 手 · {who} · {what}', { t: ent.trick, n: idx + 1, who, what })
       : T('第 {n} 手 · {who} · {what}', { n: idx + 1, who, what });
     if (ent) {
-      whyLines(ent).forEach((line, i) => {
+      // 备选只列两条（完整的三条在牌桌的「AI 决策记录」里）—— 窗口要放得下
+      whyLines(ent, 2).forEach((line, i) => {
         aiBox.appendChild(h('div', { class: i === 0 ? 'why-lead' : (i === 1 ? 'why-line' : 'why-alt') }, line));
       });
     } else if (isAiSeat(rec, mv.seat)) {

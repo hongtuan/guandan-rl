@@ -7,6 +7,7 @@ hand showed one card too many.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 
@@ -380,3 +381,23 @@ def test_the_review_shows_the_note_of_a_step(tmp_path):
     """The note a player wrote on a step is in the box of that step."""
     got = run_why(tmp_path)
     assert got["note"] == "这一步该过", got
+
+
+def test_the_review_window_fits_without_scrolling():
+    """复盘窗口要放得下（不出滚动条）：牌桌不能吃掉所有高度，标题和间距都是紧的，
+    点评框的按钮和输入框并排。"""
+    css = open(os.path.join(JS_DIR, "../css/app.css"), encoding="utf-8").read()
+    board = re.search(r"\.rv-board \{[^}]*\}", css)
+    assert board, "the review board has no style"
+    assert "max-height" in board.group(0), "the board can take as much height as it likes"
+    assert "min-height" in board.group(0), "the board could get too short for the cards"
+    # the title of the window is smaller than the default one of the other windows
+    title = re.search(r"\.review h2 \{[^}]*\}", css)
+    assert title and "font-size" in title.group(0), "the title of the review is not smaller"
+    # the note box: the button sits next to the text field (one row instead of two)
+    assert ".note-row" in css, "the note box has no row of its own"
+    src = open(os.path.join(JS_DIR, "comment.js"), encoding="utf-8").read()
+    assert "note-row" in src, "the note box is not a row"
+    # the alternatives are shortened in the review (the full list is in the decision log)
+    hist = open(os.path.join(JS_DIR, "history.js"), encoding="utf-8").read()
+    assert "whyLines(ent, 2)" in hist, "the review lists all the alternatives"

@@ -30,7 +30,7 @@ export function createNoteBox(opts) {
       btn.disabled = false;
     }
   };
-  const el = h('div', { class: 'field' }, ta, h('div', { class: 'actions' }, btn));
+  const el = h('div', { class: 'field' }, h('div', { class: 'note-row' }, ta, btn));
   return {
     el,
     ta,

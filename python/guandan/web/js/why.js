@@ -132,10 +132,12 @@ export function altLines(entry, limit) {
 }
 
 // The whole decision, as the lines it is shown in.
-export function whyLines(entry) {
+// `altLimit` caps how many of the alternatives are listed (the review window shows
+// fewer than the decision log, to keep the window short).
+export function whyLines(entry, altLimit) {
   const e = entry || {};
   const out = [conclusionText(e)];
   for (const l of dataLines(e)) out.push(l);
-  for (const l of altLines(e)) out.push(l);
+  for (const l of altLines(e, altLimit)) out.push(l);
   return out;
 }
