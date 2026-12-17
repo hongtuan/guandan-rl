@@ -36,6 +36,10 @@ case "$ARCH" in
 esac
 OUT="$REPO_ROOT/dist/linux"
 BUILD="$REPO_ROOT/build/linux"
+# 内部红线：包里要求的 glibc 不能高于它，否则我们自己的机器装不上。
+# lh135 的 glibc 是 2.39（最老的一台），lh226 / svHost 是 2.41。
+# 超过这个数时打包会红字提示（可以用 GLIBC_MAX=2.31 之类覆盖）。
+GLIBC_MAX="${GLIBC_MAX:-2.39}"
 PYTHON_BIN="auto"
 ONEFILE=0
 WITH_TORCH=0
@@ -52,7 +56,8 @@ usage() {
 选项 / Options:
   --out DIR          输出目录（默认 dist/linux）
   --python VER       用来建构建环境的 python：版本号（3.12）或可执行文件路径
-                     （默认 auto：有 uv 就用 uv 的独立 Python 3.12，兼容性最好）
+                     （默认 auto：有 uv 就用 uv 的独立 Python 3.12 —— 它的 libpython
+                       只要 glibc 2.17；libstdc++ 仍然跟着打包机器）
   --arch NAME        架构名，写进包名（默认按 uname -m 自动判断）
   --onefile          打单文件版（一个可执行文件）而不是目录版
   --with-torch       把 PyTorch 也打进去（能训练，包会大到几个 GB）
@@ -116,13 +121,17 @@ if [ "$PREBUILT_ENGINE" = 0 ]; then
 fi
 
 # 选一个用来建构建环境的 Python：
-#   auto -> 有 uv 就用 uv 的独立 Python（glibc 基线 2.17，能跑在 CentOS 7 上），
+#   auto -> 有 uv 就用 uv 的独立 Python（**libpython** 的 glibc 基线 2.17），
 #           没有 uv 就用系统的 python3
 #   其它 -> 当作版本号（3.12）或者可执行文件路径
+#
+# ⚠️ 注意：uv 的独立 Python 只降低**包里 libpython 的**要求；libstdc++ / libgcc_s 仍然是
+#    从打包机器带进包的（numpy 的扩展要 libstdc++）⇒ **整包门槛由打包机器的 glibc 决定**。
+#    要整包能跑老系统（CentOS 7 等），得在同样老的系统上打包（见 packaging/linux/README.txt）。
 if [ "$PYTHON_BIN" = "auto" ]; then
   if command -v uv >/dev/null 2>&1; then
     PYTHON_BIN="3.12"
-    log "用 uv 的独立 Python 3.12 建构建环境（glibc 基线低，兼容老系统）/ using uv's standalone Python 3.12 (low glibc baseline, runs on older distros)"
+    log "用 uv 的独立 Python 3.12 建构建环境（libpython 的 glibc 基线 2.17；libstdc++ 仍跟着打包机器）/ using uv's standalone Python 3.12 (libpython's glibc baseline is 2.17; libstdc++ still follows the build machine)"
   else
     PYTHON_BIN="$(command -v python3 || true)"
     [ -n "$PYTHON_BIN" ] || die "找不到 python3 / python3 not found"
@@ -373,6 +382,12 @@ fi
 GLIBC_INFO="$(glibc_requirement "${SCAN_DIRS[@]}")"
 GLIBC_REQ="$(printf '%s' "$GLIBC_INFO" | head -1)"
 GLIBC_WHO="$(printf '%s' "$GLIBC_INFO" | tail -1)"
+# 门槛检查：包里要求的 glibc 高于红线 ⇒ 我们的机器（或客户的老机器）装不上
+GLIBC_TOO_HIGH=0
+if [ "$GLIBC_REQ" != "unknown" ] && [ "$(printf '%s\n%s\n' "$GLIBC_MAX" "$GLIBC_REQ" | sort -V | tail -1)" = "$GLIBC_REQ" ] \
+   && [ "$GLIBC_REQ" != "$GLIBC_MAX" ]; then
+  GLIBC_TOO_HIGH=1
+fi
 PKG_SIZE="$(du -sh "$TARBALL" | cut -f1)"
 REL_SIZE="$(du -sh "$RELEASE" | cut -f1)"
 FILE_COUNT="$(find "$RELEASE" -type f | wc -l | tr -d ' ')"
@@ -384,6 +399,12 @@ printf '   大小 / size       : %s (解包后 %s，%s 个文件)\n' "$PKG_SIZE"
 printf '   架构 / arch       : %s\n' "$ARCH"
 printf '   版本 / version    : %s\n' "$VERSION"
 printf '   glibc 要求 / needs: %s (目标机的 glibc 不能比它低；来自 %s)\n' "$GLIBC_REQ" "$GLIBC_WHO"
+if [ "$GLIBC_TOO_HIGH" = 1 ]; then
+  printf '\n'
+  warn "这个包要求的 glibc 高于红线 $GLIBC_MAX —— 我们的机器（lh135 = 2.39）和客户的老机器装不上！"
+  warn "原因多半是打包机器太新：libstdc++ / libgcc_s 是从打包机器带进包的。"
+  warn "要支持老系统：在同样老的系统上打包（见 packaging/linux/README.txt），或把 GLIBC_MAX 调高等于它。"
+fi
 printf '   校验和 / sha256   : %s\n' "$(cut -d' ' -f1 < "$TARBALL.sha256")"
 echo
 echo "   部署 / deploy:"
