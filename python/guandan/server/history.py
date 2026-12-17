@@ -225,6 +225,38 @@ def rewrite_record(name: str, rec: dict) -> str:
     return path
 
 
+# ------------------------------------------------------------------ 点赞
+def like_count(rec: dict) -> int:
+    """这一局被点了多少个赞。"""
+    likes = rec.get("likes")
+    return len(likes) if isinstance(likes, dict) else 0
+
+
+def liked_by(rec: dict, who: str) -> bool:
+    """这个人点过这一局没有。"""
+    if not who:
+        return False
+    likes = rec.get("likes")
+    return bool(isinstance(likes, dict) and likes.get(who))
+
+
+def set_like(rec: dict, who: str, on: bool) -> bool:
+    """点赞 / 取消点赞。返回点完之后的状态（True = 已赞）。
+
+    点赞的人记在记录文件里（`rec["likes"]`），所以下载下来的记录也带着它。"""
+    if not who:
+        return False
+    likes = rec.get("likes")
+    if not isinstance(likes, dict):
+        likes = {}
+    if on:
+        likes[who] = {"at": time.time()}
+    else:
+        likes.pop(who, None)
+    rec["likes"] = likes
+    return bool(on)
+
+
 def notes_of(rec: dict) -> dict:
     """The notes the players wrote on the moves of the round: {move index: {text, by, at}}."""
     n = rec.get("notes")
@@ -264,13 +296,18 @@ def summary(rec: dict) -> dict:
         "level_name": rec.get("level_name", ""),
         "note": rec.get("note", ""),
         "move_count": rec.get("move_count", 0),
+        "likes": like_count(rec),
         "seats": [names.get(i, "") for i in range(4)],
         "result": [{"seat": int(p), "place": places.get(int(p), "")} for p in order[:4]],
     }
 
 
-def list_records(limit: int = 200) -> list[dict]:
-    """The records on the server, newest first."""
+def list_records(limit: int = 200, sort: str = "time", who: str = "") -> list[dict]:
+    """The records on the server.
+
+    `sort` is "time" (newest first) or "likes" (most liked first; the same number
+    of likes keeps the newer one first). `who` is the person asking: the records say
+    whether that person liked them."""
     d = history_dir()
     out = []
     try:
@@ -291,12 +328,28 @@ def list_records(limit: int = 200) -> list[dict]:
                 rec = json.load(f)
             if isinstance(rec, dict):
                 item.update(summary(rec))
+                item["liked"] = liked_by(rec, who)
         except Exception:
             item["error"] = "文件读不出来"
         out.append(item)
-        if len(out) >= limit:
-            break
-    return out
+    if sort == "likes":
+        # 赞多的在前；一样多时新的在前
+        out.sort(key=lambda it: (-int(it.get("likes") or 0), -int(it.get("mtime") or 0)))
+    return out[:limit]
+
+
+def delete_record(name: str) -> bool:
+    """Delete a record file (the administrator's privilege: cleaning up the data).
+
+    Returns False when there is no such file."""
+    name = str(name or "")
+    if not NAME_RE.match(name):
+        raise ValueError("文件名不对")
+    path = os.path.join(history_dir(), name)
+    if not os.path.isfile(path):
+        return False
+    os.remove(path)
+    return True
 
 
 def read_record(name: str) -> dict:

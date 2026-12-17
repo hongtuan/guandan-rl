@@ -525,8 +525,15 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .hist-row { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center; padding: 9px 12px; border-radius: 10px; background: rgba(0, 0, 0, 0.2); border: 1px solid transparent; }
 .hist-row .t { font-size: 13.5px; }
 .hist-row .n { grid-column: 1 / -1; font-size: 12px; color: var(--text-3); }
-.hist-row .acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.hist-row .acts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .hist-row .acts .btn { text-decoration: none; }
+/* the like button: it lights up when this round is liked */
+.hist-row .acts .like { gap: 4px; }
+.hist-row .acts .like .ico { font-size: 13px; line-height: 1; }
+.hist-row .acts .like.on { color: var(--brass-hi); border-color: rgba(233, 207, 146, 0.45); background: rgba(233, 207, 146, 0.12); }
+/* the sort bar above the list of saved rounds */
+.hist-bar { display: flex; gap: 6px; align-items: center; margin: 0 0 8px; }
+.hist-bar .btn.primary { font-weight: 700; }
 .review-note { font-size: 13px; color: var(--text-2); text-align: center; margin: 4px 0; line-height: 1.5; white-space: pre-wrap; }
 /* 复盘窗口：纵向尽量紧凑，别出现滚动条（标题、说明、牌桌、AI 面板、点评框都算高度） */
 .review h2 { font-size: 20px; margin-bottom: 2px; }

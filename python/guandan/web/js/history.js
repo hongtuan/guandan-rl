@@ -141,14 +141,34 @@ function historyRow(f, opts) {
   title.push(T('第 {n} 局', { n: f.round_no }));
   title.push(T('打 {r}', { r: f.level_name || '' }));
   const who = (f.seats || []).filter(Boolean).map((n) => tr(n)).join(T('、'));
+  // 赞：点了变亮，再点一下取消
+  const likeBtn = h('button', {
+    class: 'btn small like' + (f.liked ? ' on' : ''), title: T('给这一局点赞'),
+    onclick: async () => {
+      likeBtn.disabled = true;
+      try {
+        const r = await api.post('/api/history/like', { name: f.name, on: !f.liked });
+        f.likes = r.likes; f.liked = r.liked;
+        likeBtn.classList.toggle('on', !!r.liked);
+        likeLabel.textContent = String(r.likes);
+        toast(r.liked ? T('已点赞') : T('已取消点赞'));
+      } catch (e) { toast(tr(e.message), 'err'); }
+      likeBtn.disabled = false;
+    },
+  });
+  const likeLabel = h('span', {}, String(f.likes || 0));
+  likeBtn.append(h('span', { class: 'ico' }, '👍'), likeLabel);   // appendChild 只能加一个
   const row = h('div', { class: 'hist-row' },
     h('div', { class: 't' }, title.join(' '), who ? h('span', { class: 'dim' }, ' · ' + who) : null),
     h('div', { class: 'acts' },
+      likeBtn,
       h('button', { class: 'btn small', onclick: () => importRecord({ name: f.name }, opts) }, T('复盘')),
       // 回放：就在这张牌桌上放；手上没有桌就开一桌新的放（AI 不用重新想）
       h('button', { class: 'btn small', onclick: () => { if (opts.close) opts.close(); playBackTo(f.name, opts); } }, T('回放')),
       opts.onReplay ? h('button', { class: 'btn small', onclick: () => opts.onReplay(f.name) }, T('重玩')) : null,
-      h('a', { class: 'btn small ghost', href: '/api/history/' + encodeURIComponent(f.name), download: f.name }, T('下载'))),
+      h('a', { class: 'btn small ghost', href: '/api/history/' + encodeURIComponent(f.name), download: f.name }, T('下载')),
+      // 系统管理员可以删掉这份记录（清理数据）
+      opts.isAdmin ? h('button', { class: 'btn small danger', onclick: () => opts.onDelete && opts.onDelete(f, row) }, T('删除')) : null),
     h('div', { class: 'n' }, (f.created_at || '').replace('T', ' ') + (f.note ? ' · ' + f.note.replace(/\s+/g, ' ').slice(0, 60) : '')));
   return row;
 }
@@ -598,21 +618,49 @@ export async function historyPanel(opts = {}) {
   const box = h('div', { class: 'panel' });
   box.appendChild(h('h2', {}, T('牌局记录')));
   const list = h('div', { class: 'result-list' });
-  box.appendChild(list);
-  list.appendChild(h('div', { class: 'muted' }, T('正在读取…')));
-  let data;
-  try {
-    data = await api.get('/api/history');
-  } catch (e) {
-    list.replaceChildren(h('div', { class: 'muted' }, tr(e.message)));
-    return box;
-  }
-  const files = data.files || [];
-  if (!files.length) {
-    list.replaceChildren(h('div', { class: 'muted' }, T('还没有保存过牌局。开桌时打开「记录牌局历史」，每一局结束后就会存到这里。')));
-    return box;
-  }
-  list.replaceChildren(pagedList(files, opts));
+  const bar = h('div', { class: 'hist-bar' });
+  box.append(bar, list);
+  let sort = 'time';
+  const drawBar = () => {
+    const btn = (key, text) => h('button', {
+      class: 'btn small' + (sort === key ? ' primary' : ''),
+      onclick: () => { if (sort === key) return; sort = key; reload(); },
+    }, text);
+    bar.replaceChildren(
+      h('span', { class: 'dim' }, T('排序')),
+      btn('time', T('按时间')),
+      btn('likes', T('按点赞')),
+    );
+  };
+  const reload = async () => {
+    list.replaceChildren(h('div', { class: 'muted' }, T('正在读取…')));
+    let data;
+    try {
+      data = await api.get('/api/history?sort=' + encodeURIComponent(sort));
+    } catch (e) {
+      list.replaceChildren(h('div', { class: 'muted' }, tr(e.message)));
+      return;
+    }
+    const files = data.files || [];
+    if (!files.length) {
+      list.replaceChildren(h('div', { class: 'muted' }, T('还没有保存过牌局。开桌时打开「记录牌局历史」，每一局结束后就会存到这里。')));
+      return;
+    }
+    list.replaceChildren(pagedList(files, {
+      ...opts,
+      isAdmin: !!opts.isAdmin,
+      onDelete: async (f) => {
+        if (!confirm(T('删掉这一局的记录？删了就找不回来了。'))) return;
+        try {
+          await api.post('/api/history/delete', { name: f.name });
+          toast(T('已删除'));
+          reload();
+        } catch (e) { toast(tr(e.message), 'err'); }
+      },
+    }));
+  };
+  drawBar();
+  await reload();
   return box;
 }
 

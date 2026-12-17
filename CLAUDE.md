@@ -273,6 +273,39 @@ python -m maturin build --release --out dist
 - 防回归：`tests/test_ai_thinking.py`（12 例）、`tests/test_history.py`（+5）、
   `tests/test_room_comment.py`（+11）、`tests/test_web_review.py`（+2）。
 
+## 系统管理员（微信登录的那一套）与牌局记录的**点赞**（2026-12-17）
+
+### 微信的唯一标识
+
+微信登录给的是**唯一标识**：`openid`（有 `unionid` 就用它）⇒ 服务器算成
+`uid`（`o:<openid>` / `u:<unionid>`，见 `accounts.uid_for()`），记在
+`guandan_data/users.json` 里，会话 cookie `gd_wx` 指向它。
+⇒ **换手机、清缓存、换浏览器都还是同一个人**；昵称会变，uid 不会。
+
+### 谁是系统管理员
+
+- `perm.py` 的设置里两个名单：**`admins`**（微信 uid）和 **`admin_names`**（微信昵称，
+  默认 `["阿团哥"]`）；
+- 认的时候**只认微信的昵称**（`wx_nickname`，玩家改不了）——
+  ⚠️ 玩家自己在应用里改的名字**不算数**，否则谁都能改成「阿团哥」来当管理员；
+- 第一次登录认出来之后，`remember_admin()` 把他的 **uid 记进 `admins`** ⇒
+  以后就算改了昵称也还是管理员；
+- 房主的「权限设置」里可以勾人（`GET /api/accounts` 列出登录过的人）；
+- 特权：**可以删除牌局记录文件**（`POST /api/history/delete`，清理数据），
+  以及改权限设置。
+
+### 点赞
+
+- 赞记在**这一局自己的记录文件**里（`rec["likes"]` = {谁: {at}}）⇒ 下载下来的记录也带着；
+- 点赞的人：登录了就是他的 uid，没登录就是这台设备的 id（一个设备算一个）；
+- 列表里显示赞数，按时间 / 按点赞排序（`GET /api/history?sort=likes`）；
+- 没登录的公网游客不能点赞（和「点评」同一套规矩：`can_write_note`）。
+
+代码：`server/perm.py`（管理员名单）、`server/history.py`（`set_like` / `like_count` /
+`list_records(sort=)` / `delete_record`）、`server/app.py`（`/api/history/like`、
+`/api/history/delete`、`/api/accounts`）、`web/js/history.js`（赞的按钮 + 排序条）。
+防回归：`tests/test_admin_likes.py`（12 例）。
+
 ## ⚠️ 测试执行策略（继承工作区规矩）
 只跑**定向子集**（点名具体测试文件），别跑全量套件 —— 工作区的 PreToolUse 钩子
 `.claude/hooks/guard-full-tests.sh` 会**直接拦截** `pytest tests/` 这类命令。

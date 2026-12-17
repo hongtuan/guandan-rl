@@ -78,6 +78,7 @@ async function viewHome() {
         onReplay: replayRecord,
         onPlayBack: playBackRecord,     // 手上没有牌桌也能回放（开一桌新的）
         onPlay: mine ? () => { location.hash = `#/table/${mine.room}`; } : null,
+        isAdmin: !!(me.admin || me.wx_admin),   // 系统管理员可以删牌局记录
       })
         .then((p) => { if (!stopped) historySlot.replaceChildren(p); }).catch(() => {});
     }
@@ -145,10 +146,13 @@ async function joinSeat(roomId, seat) {
 // other devices manage only the tables they opened
 function permLinks(me) {
   const link = (text, fn) => h('a', { href: '#', onclick: (e) => { e.preventDefault(); fn(); } }, text);
-  if (me.admin) {
-    return [h('span', {}, me.local ? T('你是房主（运行游戏的{d}）', { d: dev() }) : T('你已用房主密码登录')),
+  if (me.admin || me.wx_admin) {
+    const who = me.wx_admin && !me.admin
+      ? T('你是系统管理员：可以清理牌局记录')
+      : (me.local ? T('你是房主（运行游戏的{d}）', { d: dev() }) : T('你已用房主密码登录'));
+    return [h('span', {}, who),
       link(T('权限设置'), () => permSettings(me)),
-      me.local ? null : link(T('退出房主'), async () => { try { await api.post('/api/perm/logout'); } catch {} adminToken.clear(); route(); })].filter(Boolean);
+      me.local ? null : (me.admin ? link(T('退出房主'), async () => { try { await api.post('/api/perm/logout'); } catch {} adminToken.clear(); route(); }) : null)].filter(Boolean);
   }
   return [h('span', {}, me.guest_create ? T('你是普通玩家：可以加入、观战，管理自己开的牌桌') : T('你是普通玩家：可以加入、观战')),
     me.pin_set ? link(T('房主登录'), permLogin) : null].filter(Boolean);
@@ -180,12 +184,32 @@ function permLogin() {
 function permSettings(me) {
   let m;
   const st = { guest_create: me.guest_create, guest_train: me.guest_train, record_history: me.record_history !== false,
-               require_login: !!me.require_login, guest_restrict: me.guest_restrict !== false };
+               require_login: !!me.require_login, guest_restrict: me.guest_restrict !== false,
+               admins: (me.admins || []).slice() };
   const check = (key, text, sub) => {
     const cb = h('input', { type: 'checkbox', onchange: (e) => { st[key] = e.target.checked; } });
     cb.checked = !!st[key];
     return h('label', { class: 'perm-row' }, cb, h('span', {}, h('b', {}, text), h('span', { class: 'dim' }, sub)));
   };
+  // 系统管理员：登录过微信的人，勾上就是
+  const adminBox = h('div', { class: 'perm-list' }, h('span', { class: 'dim' }, T('正在读取…')));
+  api.get('/api/accounts').then((r) => {
+    const users = r.users || [];
+    if (!users.length) {
+      adminBox.replaceChildren(h('span', { class: 'dim' }, T('还没有人登录过微信。')));
+      return;
+    }
+    adminBox.replaceChildren(...users.map((u) => {
+      const cb = h('input', { type: 'checkbox', onchange: (e) => {
+        const set = new Set(st.admins);
+        if (e.target.checked) set.add(u.uid); else set.delete(u.uid);
+        st.admins = [...set];
+      } });
+      cb.checked = st.admins.indexOf(u.uid) >= 0;
+      return h('label', { class: 'perm-row' }, cb,
+        h('span', {}, h('b', {}, u.nickname || u.uid), h('span', { class: 'dim' }, u.uid)));
+    }));
+  }).catch(() => { adminBox.replaceChildren(h('span', { class: 'dim' }, T('读不到登录过的人。'))); });
   const pin = h('input', { type: 'password', inputmode: 'numeric', autocomplete: 'new-password', maxlength: 32,
     placeholder: me.pin_set ? T('已设置（留空不改）') : T('至少 4 位，不设就只有这台{d}是房主', { d: dev() }) });
   const save = async (body) => {
@@ -206,6 +230,9 @@ function permSettings(me) {
       check('record_history', T('自动记录每局牌到服务端'), T('每一局牌结束时在服务器的 playHistory 目录里存一个文件（开桌时还可以单独关掉）')),
       check('require_login', T('必须微信登录才能玩'), T('打开后开桌和入座都要先微信登录（局域网的地址不受影响 —— 微信登录在局域网里用不了）')),
       check('guest_restrict', T('限制游客用辅助功能'), T('没微信登录的人不能用记牌器、出牌统计、重新发牌、重玩这局和明牌（房主和局域网不受影响）'))),
+    h('div', { class: 'field', style: { marginTop: '12px' } },
+      h('label', {}, T('系统管理员')), adminBox,
+      h('span', { class: 'hint' }, T('勾上的人（微信登录过的）就是系统管理员：可以删除牌局记录来清理数据。认的是微信的 uid，换手机还是同一个人。'))),
     h('div', { class: 'field', style: { marginTop: '12px' } }, h('label', {}, T('房主密码')), pin,
       h('span', { class: 'hint' }, T('其他设备在首页点“房主登录”输入它，就和这台{d}一样是房主。修改或清除密码会让已登录的设备全部退出。', { d: dev() }))),
     h('div', { class: 'actions' },

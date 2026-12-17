@@ -86,8 +86,10 @@ def ident(conn) -> dict:
     host = conn.client.host if conn.client else None
     token = conn.headers.get("x-guandan-admin") or conn.query_params.get("admin")
     device = (conn.headers.get("x-guandan-device") or conn.query_params.get("device") or "")[:64]
+    user = wx_user(conn)
     return {"admin": perm.is_admin(host, token, own_ips()), "local": perm.is_local(host, own_ips()),
-            "device": device, "host": host, "token": token, "user": wx_user(conn),
+            "device": device, "host": host, "token": token, "user": user,
+            "wx_admin": perm.is_wx_admin(user),   # 微信登录的系统管理员
             "public": is_public_host(conn)}
 
 
@@ -177,10 +179,13 @@ def api_me(request: Request):
     st = perm.load()
     user = i["user"]
     uid = user.get("uid") if user else None
-    return {"admin": i["admin"], "local": i["local"], "pin_set": bool(st["pin_hash"]),
+    return {"admin": i["admin"], "local": i["local"], "wx_admin": i.get("wx_admin", False),
+            "pin_set": bool(st["pin_hash"]),
             "guest_create": st["guest_create"], "guest_train": st["guest_train"],
             "record_history": st["record_history"], "require_login": st.get("require_login", False),
             "guest_restrict": st.get("guest_restrict", True),
+            # 管理员名单（uid）只给管理员看
+            "admins": st.get("admins", []) if (i.get("admin") or i.get("wx_admin")) else [],
             "wx": {"configured": wechat.configured(), "logged_in": bool(user),
                    "nickname": accounts.display_name(user), "avatar": (user or {}).get("avatar") or "",
                    "wx_nickname": (user or {}).get("wx_nickname") or ""},
@@ -204,15 +209,28 @@ def api_perm_logout(request: Request):
 
 @app.post("/api/perm/settings")
 def api_perm_settings(body: dict, request: Request):
-    need_admin(request, "修改权限设置")
+    # 房主和系统管理员（微信登录的那一套）都能改
+    i = ident(request)
+    if not (i.get("admin") or i.get("wx_admin")):
+        raise HTTPException(403, "只有房主和系统管理员可以修改权限设置")
     perm.update(body.get("guest_create"), body.get("guest_train"), body.get("record_history"),
-                body.get("require_login"), body.get("guest_restrict"))
+                body.get("require_login"), body.get("guest_restrict"),
+                admins=body.get("admins"), admin_names=body.get("admin_names"))
     if "pin" in body:
         pin = str(body.get("pin") or "").strip()
         if pin and len(pin) < 4:
             raise HTTPException(400, "房主密码至少 4 位")
         perm.set_pin(pin)
     return api_me(request)
+
+
+@app.get("/api/accounts")
+def api_accounts(request: Request):
+    """登录过的人（管理员在权限设置里挑管理员时用）。"""
+    i = ident(request)
+    if not (i.get("admin") or i.get("wx_admin")):
+        raise HTTPException(403, "只有系统管理员可以看这些")
+    return {"users": accounts.all_users()}
 
 
 # ------------------------------------------------------------------ 微信登录
@@ -269,6 +287,7 @@ def api_wechat_callback(request: Request, code: str = "", state: str = ""):
     except wechat.WeChatError as e:
         raise HTTPException(400, str(e))
     user = accounts.upsert(info["openid"], info["unionid"], info["nickname"], info["avatar"])
+    perm.remember_admin(user)     # 按昵称认的管理员：登录这一次就把 uid 记下来
     token = accounts.new_session(user["uid"])
     resp = RedirectResponse(wechat.take_next(state) or "/#/", status_code=302)
     # nginx 在前面终结了 https ⇒ 看 X-Forwarded-Proto，别看请求自己的 scheme
@@ -352,7 +371,7 @@ def api_wechat_handoff_cb(request: Request, code: str = "", state: str = "", sid
         info = wechat.exchange(code)
     except wechat.WeChatError as e:
         return _wx_page(str(e), ok=False)
-    accounts.upsert(info["openid"], info["unionid"], info["nickname"], info["avatar"])
+    perm.remember_admin(accounts.upsert(info["openid"], info["unionid"], info["nickname"], info["avatar"]))
     if not wechat.bind_code(sid, info["openid"]):
         return _wx_page("这个码已经用过了，请回到电脑重新生成二维码。", ok=False)
     return _wx_page("认出来了！回到电脑继续就行。", ok=True)
@@ -425,7 +444,7 @@ async def api_wechat_hook_post(request: Request):
     msg = wechat.parse_message(body)
     if msg.get("from"):
         name = wechat.follower_name(msg["from"])
-        accounts.upsert(msg["from"], "", name, "")
+        perm.remember_admin(accounts.upsert(msg["from"], "", name, ""))
         # 玩家可能把备用登录的 6 位码发过来了 —— 对上了就记住他
         if wechat.claim_code(msg.get("content") or "", msg["from"]):
             return Response(wechat.reply_text(msg.get("to", ""), msg.get("from", ""),
@@ -830,10 +849,61 @@ def api_room_save(body: dict, request: Request):
             "dir": history.history_dir()}
 
 
+def like_key(request: Request) -> str:
+    """点赞的人是谁：登录了就是他的 uid（换手机还是同一个人），没登录就是这台设备。
+
+    没有身份就点不了赞 —— 不然一个人可以点无数次。"""
+    i = ident(request)
+    user = i.get("user") or {}
+    uid = user.get("uid")
+    if uid:
+        return "u:" + str(uid)
+    dev = str(i.get("device") or "").strip()
+    return ("d:" + dev) if dev else ""
+
+
 @app.get("/api/history")
-def api_history():
-    """The records on the server, newest first."""
-    return {"dir": history.history_dir(), "files": history.list_records()}
+def api_history(request: Request, sort: str = "time"):
+    """The records on the server: newest first, or most liked first (`sort=likes`)."""
+    return {"dir": history.history_dir(), "sort": sort,
+            "files": history.list_records(sort=sort, who=like_key(request))}
+
+
+@app.post("/api/history/like")
+def api_history_like(body: dict, request: Request):
+    """给一局牌点赞 / 取消点赞。
+
+    赞记在这一局自己的记录文件里（`rec["likes"]`）⇒ 下载下来的记录也带着。"""
+    if not can_write_note(request):
+        raise HTTPException(403, "登录之后才能点赞")
+    who = like_key(request)
+    if not who:
+        raise HTTPException(400, "认不出是谁点的赞")
+    name = str(body.get("name") or "")
+    try:
+        rec = history.read_record(name)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    on = bool(body.get("on", True))
+    history.set_like(rec, who, on)
+    history.rewrite_record(name, rec)
+    return {"ok": True, "likes": history.like_count(rec), "liked": on, "file": name}
+
+
+@app.post("/api/history/delete")
+def api_history_delete(body: dict, request: Request):
+    """删除一份记录文件 —— 系统管理员的特权（清理数据）。"""
+    i = ident(request)
+    if not (i.get("admin") or i.get("wx_admin")):
+        raise HTTPException(403, "只有系统管理员可以删除牌局记录")
+    name = str(body.get("name") or "")
+    try:
+        ok = history.delete_record(name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not ok:
+        raise HTTPException(404, "没有这份记录")
+    return {"ok": True, "deleted": name}
 
 
 def can_write_note(request: Request) -> bool:

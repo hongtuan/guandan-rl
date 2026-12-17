@@ -168,6 +168,21 @@ def by_openid(openid: str) -> dict | None:
     return None
 
 
+def all_users() -> list:
+    """登录过的人：昵称 + uid（管理员在权限设置里挑管理员时用）。"""
+    out = []
+    for u in _load()["users"].values():
+        out.append({
+            "uid": u.get("uid") or "",
+            "nickname": display_name(u),
+            "wx_nickname": u.get("wx_nickname") or "",
+            "created": u.get("created") or 0,
+            "last_login": u.get("last_login") or 0,
+        })
+    out.sort(key=lambda u: u["last_login"], reverse=True)
+    return out
+
+
 def set_nickname(uid: str, name: str) -> str:
     """玩家自己改昵称 —— 改的是账号名，不是座位上的临时名。"""
     data = _load()
