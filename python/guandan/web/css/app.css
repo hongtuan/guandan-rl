@@ -1,4 +1,4 @@
-/* 掼蛋 AI — card-room look: ink-green felt, ivory cards, cinnabar and brass */
+/* 掼蛋搭子 — card-room look: ink-green felt, ivory cards, cinnabar and brass */
 :root {
   --felt-0: #0a261e;
   --felt-1: #0f3a2d;
@@ -135,7 +135,8 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .fan .card { position: absolute; left: 50%; bottom: 0; --cw: 86px; --ch: 122px; transform-origin: 50% 120%; animation: fanout 0.9s cubic-bezier(.2, .9, .25, 1.15) both; }
 @keyframes fanout { from { transform: translateX(-50%) rotate(0deg); } }
 .brand { font-family: var(--serif); font-size: clamp(56px, 12vw, 104px); font-weight: 900; letter-spacing: 0.18em; margin: 6px 0 0; line-height: 1.05; text-indent: 0.18em; color: var(--ivory); text-shadow: 0 3px 0 rgba(0, 0, 0, 0.35); }
-.tagline { color: var(--text-2); font-size: 16px; margin: 10px 0 30px; letter-spacing: 0.06em; }
+.subtitle { color: var(--text-2); font-size: 15px; margin: 12px 0 0; letter-spacing: 0.06em; }
+.tagline { color: var(--text-2); font-size: 16px; margin: 6px 0 30px; letter-spacing: 0.06em; }
 .home-actions { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
 .home-actions .btn { font-size: 18px; padding: 0.8em 2.1em; }
 .join-strip { margin: 26px auto 0; max-width: 520px; display: flex; gap: 12px; align-items: center; justify-content: center; padding: 12px 16px; border: 1px dashed var(--line-2); border-radius: 12px; flex-wrap: wrap; }
@@ -822,6 +823,7 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   }
   .fan { display: none; }
   .brand { font-size: 36px; }
+  .subtitle { margin: 8px 0 0; font-size: 12px; }
   .tagline { margin: 2px 0 10px; font-size: 12.5px; }
   .home-actions .btn { font-size: 15px; padding: 0.5em 1.6em; }
   .tables { margin-top: 12px; }
@@ -904,6 +906,7 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
 @media (max-height: 520px) {
   .home { padding-left: max(20px, env(safe-area-inset-left)); padding-right: max(20px, env(safe-area-inset-right)); }
   .brand { font-size: 44px; }
+  .subtitle { margin: 8px 0 0; font-size: 12.5px; }
   .tagline { margin: 6px 0 18px; font-size: 13px; }
   .home-actions .btn { font-size: 16px; padding: 0.6em 2.2em; }
   .home-perm { margin-top: 16px; }

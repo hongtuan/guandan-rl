@@ -10,7 +10,7 @@ import { historyPanel } from './history.js';
 const SEAT_POS = ['下南', '右东', '上北', '左西'];
 const app = document.getElementById('app');
 let cleanup = null;
-document.title = T('掼蛋 AI');
+document.title = T('掼蛋搭子');
 document.addEventListener('pointerdown', () => sound.unlock(), { once: true });
 
 // "this computer" / "this phone": the device that runs the server
@@ -45,6 +45,7 @@ async function viewHome() {
   app.replaceChildren(h('div', { class: 'home' }, langSwitch(), h('div', { class: 'home-inner' },
     fan,
     h('h1', { class: 'brand' }, T('掼蛋')),
+    h('p', { class: 'subtitle' }, T('掼蛋搭子 —— 在线掼蛋，人机同乐')),
     tagline,
     h('div', { class: 'home-actions' },
       canCreate ? h('a', { class: 'btn primary', href: '#/play' }, T('开一桌'))

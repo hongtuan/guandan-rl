@@ -210,3 +210,23 @@ def test_the_setup_page_draws_and_opens_a_table(tmp_path):
     res = json.loads(out.stdout.strip().splitlines()[-1])
 
     assert res["n"] == 0, res["problems"]
+
+
+def test_the_program_is_called_guandan_mate():
+    """名字是「掼蛋搭子 / Guandan Mate」，首页有一句副标题，旧的名字不再出现。"""
+    def source(name):
+        with open(os.path.join(JS_DIR, name), encoding="utf-8") as f:
+            return f.read()
+
+    src = source("main.js")
+    assert "T('掼蛋搭子')" in src, "the name of the program is not 掼蛋搭子"
+    assert "掼蛋搭子 —— 在线掼蛋，人机同乐" in src, "the home page has no subtitle"
+    assert "掼蛋 AI" not in src, "the old name is still on the page"
+    lang = source("lang_main.js")
+    assert "'掼蛋搭子': 'Guandan Mate'" in lang, "the English name is not Guandan Mate"
+    assert "Guandan AI" not in lang, "the old English name is still there"
+    html = open(os.path.join(JS_DIR, "../index.html"), encoding="utf-8").read()
+    assert "<title>掼蛋搭子</title>" in html, "the tab title is not the new name"
+    # the subtitle has a style of its own
+    css = open(os.path.join(JS_DIR, "../css/app.css"), encoding="utf-8").read()
+    assert ".subtitle {" in css, "the subtitle has no style"

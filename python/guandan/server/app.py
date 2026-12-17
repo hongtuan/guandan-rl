@@ -26,7 +26,7 @@ from . import room as room_mod
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 
-app = FastAPI(title="Guandan RL", version=__version__)
+app = FastAPI(title="Guandan Mate", version=__version__)
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 
 
@@ -362,7 +362,7 @@ def _wx_handoff_page(auth_url: str) -> str:
     """给手机看的一页：点一下按钮才开始授权（跟首页那个「微信登录」一个路子）。"""
     return ("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-            "<title>掼蛋 AI · 微信登录</title></head><body "
+            "<title>掼蛋搭子 · 微信登录</title></head><body "
             "style=\"font-family:system-ui,-apple-system,sans-serif;text-align:center;"
             "padding:56px 24px;background:#f6f3ec;color:#2b2b2b\">"
             "<div style=\"font-size:38px\">🀄</div>"
@@ -381,7 +381,7 @@ def _wx_page(text: str, ok: bool = True) -> Response:
     color = "#2e9e5b" if ok else "#c2372b"
     html = ("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-            "<title>掼蛋 AI</title></head><body style=\"font-family:system-ui,sans-serif;"
+            "<title>掼蛋搭子</title></head><body style=\"font-family:system-ui,sans-serif;"
             "text-align:center;padding:40px 20px;background:#f6f3ec\">"
             f"<div style=\"font-size:40px;color:{color}\">{'✓' if ok else '✗'}</div>"
             f"<p style=\"font-size:17px;color:#333\">{text}</p></body></html>")
@@ -432,7 +432,7 @@ async def api_wechat_hook_post(request: Request):
                                               "收到你的码了，回去点「我已发送」就能进。"),
                             media_type="application/xml")
     return Response(wechat.reply_text(msg.get("to", ""), msg.get("from", ""),
-                                      "已经认出你了：打开掼蛋 AI，点「微信登录」就能进。"),
+                                      "已经认出你了：打开掼蛋搭子，点「微信登录」就能进。"),
                     media_type="application/xml")
 
 

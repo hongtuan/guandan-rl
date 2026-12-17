@@ -16,7 +16,7 @@ def cmd_serve(args):
     appmod.STATE["port"] = args.port
     ips = appmod.lan_ips()
     print("=" * 60)
-    print(" 掼蛋 AI 已启动 / Guandan AI is running")
+    print(" 掼蛋搭子已启动 / Guandan Mate is running")
     print(f"   本机打开 / This device:   http://127.0.0.1:{args.port}/")
     for ip in ips:
         print(f"   局域网加入 / LAN:         http://{ip}:{args.port}/   (同一 WiFi 的手机/电脑 / phones and computers on the same WiFi)")
@@ -70,7 +70,7 @@ def _utf8_stdio():
 def main(argv=None):
     _utf8_stdio()
     argv = list(sys.argv[1:] if argv is None else argv)
-    ap = argparse.ArgumentParser(prog="guandan", description="掼蛋 AI：训练与对战")
+    ap = argparse.ArgumentParser(prog="guandan", description="掼蛋搭子：训练与对战")
     sub = ap.add_subparsers(dest="cmd")
     sp = sub.add_parser("serve", help="启动 Web 界面（训练中心 + 对战，支持局域网）")
     sp.add_argument("--host", default="0.0.0.0")

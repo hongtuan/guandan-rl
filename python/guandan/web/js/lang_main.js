@@ -1,8 +1,8 @@
 // English for main.js, cards.js and util.js (keys: the Chinese text in the code)
 export default {
-  '掼蛋 AI': 'Guandan AI',
+  '掼蛋搭子': 'Guandan Mate',
   '掼蛋': 'Guandan',
-  '纯自对弈强化学习训练的掼蛋 AI，同一 WiFi 下多人联机': 'A Guandan AI trained purely by self-play reinforcement learning. Play together on the same WiFi',
+  '掼蛋搭子 —— 在线掼蛋，人机同乐': 'Guandan Mate —— play Guandan online, humans and AI together',
   '开一桌': 'New table',
   '房主没有开放其他设备开桌': 'The host does not let other devices open tables',
   '房主没有开放其他设备开桌，请让房主开桌后扫码加入': 'The host does not let other devices open tables. Ask the host to open one, then scan its QR code to join',
