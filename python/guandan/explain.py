@@ -30,16 +30,16 @@ GAP_SMALL = 0.10
 # 各 reason 码的中文说法（码来自 src/strategy.rs，和前端的 reasonText 对应）
 REASON_TEXT = {
     "forced": "只有这一手可出",
-    "timeout": "思考超时，按网络快招出牌",
+    "timeout": "思考超时，按 AI 快招出牌",
     "tribute_rule": "还贡（按规则还最小牌）",
     "tribute": "还贡（按规则还最小牌）",
     "search": "搜索推演后选定",
     "rule": "规则选定（理牌后按规则出牌）",
-    "fused": "规则与网络融合后选定",
+    "fused": "规则与 AI 融合后选定",
     "partner": "队友出的牌，不抢（谁打谁收）",
     "partner_go": "接了就能走完，拿最好的名次",
     "partner_clean": "接了正好把难出的牌走掉",
-    "net": "按网络首选出牌",
+    "net": "按 AI 首选出牌",
 }
 
 
@@ -172,14 +172,14 @@ def conclusion_text(why: dict | None, reason: dict | None, source: str = "net") 
         return REASON_TEXT["net"]
     top = w.get("top_q")
     if top is not None and float(top) > float(q) + 1e-6:
-        return f"网络首选是别的（{fmt_val(top)}），这手 {fmt_val(q)}"
+        return f"AI 首选是别的（{fmt_val(top)}），这手 {fmt_val(q)}"
     gap = w.get("gap")
     if gap is not None and float(gap) < GAP_SMALL:
-        return (f"网络评分最高的一手，但和次选只差 {fmt_gap(gap)}"
+        return (f"AI 评分最高的一手，但和次选只差 {fmt_gap(gap)}"
                 " —— 局面接近，没有明显更好的选择")
     if gap is not None and float(gap) >= GAP_BIG:
-        return f"网络评分最高的一手（期望 {fmt_val(q)}，比次选高 {fmt_gap(gap)}）"
-    return f"网络评分最高的一手（期望 {fmt_val(q)}）"
+        return f"AI 评分最高的一手（期望 {fmt_val(q)}，比次选高 {fmt_gap(gap)}）"
+    return f"AI 评分最高的一手（期望 {fmt_val(q)}）"
 
 
 def data_lines(why: dict | None) -> list[str]:
@@ -195,7 +195,7 @@ def data_lines(why: dict | None) -> list[str]:
         top = w.get("top_q")
         alt = w.get("alt_q")
         if top is not None and float(top) > float(q) + 1e-6:
-            line += f"（网络首选 {fmt_val(top)}，这手不是网络的首选）"
+            line += f"（AI 首选 {fmt_val(top)}，这手不是 AI 的首选）"
         elif alt is not None:
             line += f"（次选 {fmt_val(alt)}）"
         out.append(line)

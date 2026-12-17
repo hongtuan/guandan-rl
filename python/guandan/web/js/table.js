@@ -1008,7 +1008,7 @@ export function mountTable(app, roomId, watch) {
     const node = rv.rank === 1
       ? h('span', {}, T('AI 点评：与 AI 首选一致（共 {total} 种出法）', { total: rv.total }))
       : rv.searched === false
-        ? h('span', {}, T('AI 点评：这一手不在 AI 重点推演的几手之内（网络估计 {q}）；AI 首选「{best}」期望 {bq}', { q: fmt(rv.chosen_q), best: tr(rv.best.desc), bq: fmt(rv.best.q) }))
+        ? h('span', {}, T('AI 点评：这一手不在 AI 重点推演的几手之内（AI 估计 {q}）；AI 首选「{best}」期望 {bq}', { q: fmt(rv.chosen_q), best: tr(rv.best.desc), bq: fmt(rv.best.q) }))
         : h('span', {}, T('AI 点评：你的出法在 {total} 种中排第 {rank}，期望 {q}；AI 首选「{best}」期望 {bq}', { total: rv.total, rank: rv.rank, q: fmt(rv.chosen_q), best: tr(rv.best.desc), bq: fmt(rv.best.q) }));
     toast(node, '', 5200);
   }

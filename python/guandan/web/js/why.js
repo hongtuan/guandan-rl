@@ -21,7 +21,7 @@ export function fmtGap(v) {
 
 // The reason of a decision, in words (the codes come from src/strategy.rs).
 export function reasonText(r) {
-  if (!r || !r.code || r.code === 'ok') return T('按网络首选出牌');
+  if (!r || !r.code || r.code === 'ok') return T('按 AI 首选出牌');
   const code = r.code;
   if (code === 'avoid_feed') return T('对手还剩 {n} 张，这个牌型正好 {n} 张，不送牌', { n: r.count });
   if (code === 'safe_type') return T('对手大概率要不起这个牌型（把握 {p}%）', { p: r.percent == null ? 0 : r.percent });
@@ -29,16 +29,16 @@ export function reasonText(r) {
   if (code === 'partner_go') return T('接了就能走完，拿最好的名次');
   if (code === 'partner_clean') return T('接了正好把难出的牌走掉');
   if (code === 'forced') return T('只有这一手可出');
-  if (code === 'timeout') return T('思考超时，按网络快招出牌');
+  if (code === 'timeout') return T('思考超时，按 AI 快招出牌');
   if (code === 'search') return T('搜索推演后选定');
   if (code === 'rule') return T('规则选定（理牌后按规则出牌）');
-  if (code === 'fused') return T('规则与网络融合后选定');
+  if (code === 'fused') return T('规则与 AI 融合后选定');
   if (code === 'tribute' || code === 'tribute_rule') return T('还贡（按规则还最小牌）');
   if (code === 'alt') {
     const v = r.veto;
     return v && v.code ? T('策略改选：{why}', { why: reasonText(v) }) : T('策略改选（首选被否决）');
   }
-  return T('按网络首选出牌');
+  return T('按 AI 首选出牌');
 }
 
 // The one line that says why this move was played.
@@ -55,20 +55,20 @@ export function conclusionText(entry) {
   if (e.source === 'tribute') return T('还贡（按规则还最小牌）');
   if (e.source === 'search') return T('搜索推演后选定');
   if (w && w.value_kind === 'rule') return T('规则选定（理牌后按规则出牌）');
-  if (e.source === 'rule') return T('规则与网络融合后选定');
-  if (!w || w.q == null) return T('按网络首选出牌');
+  if (e.source === 'rule') return T('规则与 AI 融合后选定');
+  if (!w || w.q == null) return T('按 AI 首选出牌');
   const q = Number(w.q);
   if (w.top_q != null && Number(w.top_q) > q + 1e-6) {
-    return T('网络首选是别的（{top}），这手 {q}', { top: fmtVal(w.top_q), q: fmtVal(w.q) });
+    return T('AI 首选是别的（{top}），这手 {q}', { top: fmtVal(w.top_q), q: fmtVal(w.q) });
   }
   const gap = w.gap == null ? null : Number(w.gap);
   if (gap != null && gap < GAP_SMALL) {
-    return T('网络评分最高的一手，但和次选只差 {gap} —— 局面接近，没有明显更好的选择', { gap: fmtGap(w.gap) });
+    return T('AI 评分最高的一手，但和次选只差 {gap} —— 局面接近，没有明显更好的选择', { gap: fmtGap(w.gap) });
   }
   if (gap != null && gap >= GAP_BIG) {
-    return T('网络评分最高的一手（期望 {q}，比次选高 {gap}）', { q: fmtVal(w.q), gap: fmtGap(w.gap) });
+    return T('AI 评分最高的一手（期望 {q}，比次选高 {gap}）', { q: fmtVal(w.q), gap: fmtGap(w.gap) });
   }
-  return T('网络评分最高的一手（期望 {q}）', { q: fmtVal(w.q) });
+  return T('AI 评分最高的一手（期望 {q}）', { q: fmtVal(w.q) });
 }
 
 // What the hand looks like after the move.
@@ -96,7 +96,7 @@ export function dataLines(entry) {
       ? T('规则评分 {q}', { q: fmtVal(w.q) })
       : T('期望升级 {q}', { q: fmtVal(w.q) });
     if (w.top_q != null && Number(w.top_q) > Number(w.q) + 1e-6) {
-      line += T('（网络首选 {top}，这手不是网络的首选）', { top: fmtVal(w.top_q) });
+      line += T('（AI 首选 {top}，这手不是 AI 的首选）', { top: fmtVal(w.top_q) });
     } else if (w.alt_q != null) {
       line += T('（次选 {alt}）', { alt: fmtVal(w.alt_q) });
     }

@@ -86,3 +86,19 @@ def test_the_ai_log_shows_the_plays_as_text_and_says_which_trick():
     row = re.search(r"\.ai-decision \{[^}]*\}", css)
     assert row, "the AI's decisions have no style"
     assert "grid-template-columns" not in row.group(0), "the decisions are still in columns"
+
+
+def test_the_decision_text_says_ai_not_network():
+    """「网络」在中文里常指互联网，而这个游戏恰恰是局域网联机的 —— 界面上说「AI」。
+
+    「推演」也不能拿来指网络的评分：这个项目里「推演」= 搜索（残局精确解 +
+    多世界推演），而那个「期望升级」永远是网络前向出来的。
+    """
+    why = source("why.js")
+    for text in re.findall(r"T\('([^']+)'", why):
+        assert "网络" not in text, f"the interface says 网络: {text}"
+        assert "推演评分" not in text, f"the network's score is called a rollout: {text}"
+    # the server's wording is the same
+    py = source("../../explain.py")
+    for text in re.findall(r'"([^"\n]*(?:选定|出牌|快招|首选)[^"\n]*)"', py):
+        assert "网络" not in text, f"the server says 网络: {text}"
