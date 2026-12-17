@@ -419,7 +419,10 @@ export function openReview(rec, opts = {}) {
       }
     },
   });
-  box.appendChild(h('div', { class: 'ai-box' }, aiHead, aiBox, noteBox.el));
+  // 窗口下面那一块（AI 的想法、点评框、步进条）：比窗口窄一点，居中，看起来更聚拢
+  const bottom = h('div', { class: 'review-bottom' });
+  bottom.appendChild(h('div', { class: 'ai-box' }, aiHead, aiBox, noteBox.el));
+  box.appendChild(bottom);
 
   // Where a note goes: a record that is a file on the server gets it in that file; the
   // round that just ended on a table gets it in that table's record file.
@@ -517,13 +520,13 @@ export function openReview(rec, opts = {}) {
   const jump = (i) => { show(i, false); reschedule(); };
   slider.oninput = () => jump(+slider.value);
 
-  box.appendChild(h('div', { class: 'review-step' },
+  bottom.appendChild(h('div', { class: 'review-step' },
     h('button', { class: 'btn small', onclick: prev }, T('上一步')),
     slider,
     h('button', { class: 'btn small', onclick: next }, T('下一步')),
     playBtn,
     counter));
-  box.appendChild(h('div', { class: 'review-hint' }, T('按空格键播放或暂停，每手牌之间会停一下')));
+  bottom.appendChild(h('div', { class: 'review-hint' }, T('按空格键播放或暂停，每手牌之间会停一下')));
 
   // the space bar starts and stops the replay, the arrow keys go back and forth, and the
   // ESC key closes the window (it is a modal: clicking outside does not close it)

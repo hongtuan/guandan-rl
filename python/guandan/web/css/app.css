@@ -533,6 +533,9 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .ai-why .why-lead { color: var(--brass-hi); }
 .ai-why .why-line { color: var(--text-2); }
 .ai-why .why-alt { color: var(--text-3); font-size: 12px; }
+/* the lower part of the review window (the AI's reasoning, the note, the controls):
+   narrower than the window and centred — the table keeps the full width */
+.review-bottom { width: 80%; margin: 0 auto; }
 /* the review window: what the AI thought of the step, and the note on it */
 .ai-box { display: grid; gap: 5px; margin: 6px 0 2px; padding: 8px 10px; border-radius: 12px; background: rgba(0, 0, 0, 0.2); text-align: left; }
 .ai-box .ai-head { font-size: 12px; color: var(--text-3); }
@@ -684,6 +687,8 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
 }
 @media (max-width: 560px) {
   .wait-grid { grid-template-columns: 1fr; }
+  /* a narrow screen: the lower part of the review takes the whole width again */
+  .review-bottom { width: 100%; }
 }
 @media (max-width: 560px) {
   .topbar .btn.icon { padding: 0.35em 0.6em; }

@@ -401,3 +401,10 @@ def test_the_review_window_fits_without_scrolling():
     # the alternatives are shortened in the review (the full list is in the decision log)
     hist = open(os.path.join(JS_DIR, "history.js"), encoding="utf-8").read()
     assert "whyLines(ent, 2)" in hist, "the review lists all the alternatives"
+    # the lower part of the window (the AI's reasoning, the note, the controls) is
+    # narrower than the window and centred
+    bottom = re.search(r"\.review-bottom \{[^}]*\}", css)
+    assert bottom, "the lower part of the review has no width of its own"
+    assert "80%" in bottom.group(0), "the lower part is not narrower than the window"
+    assert "auto" in bottom.group(0), "the lower part is not centred"
+    assert "review-bottom" in hist, "the lower part is not used"
