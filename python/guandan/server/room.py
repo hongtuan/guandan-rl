@@ -178,6 +178,9 @@ class Room:
         # a recorded round played back move by move (录像回放), and the record it came from
         self.tape: list[dict] | None = None
         self.tape_i = 0
+        self.tape_paused = False   # 录像回放暂停（和「暂停牌桌」是两回事）
+        self.tape_shown = 0        # 回放已经放到第几手（决策记录只给到这儿）
+        self.tape_names: dict[int, str] = {}   # 录像里的座位名字
         self.replay_rec: dict | None = None
         self.snapshot_round()
 
@@ -251,7 +254,12 @@ class Room:
 
     def can_run(self):
         """Play goes on unless someone pressed pause or nobody is at the table."""
-        return self.manual_pause is None and self.someone_here()
+        if self.manual_pause is not None:
+            return False
+        if self.tape is not None:
+            # 录像回放：有人看着就放（旁观也算，不用真的坐在桌上）
+            return self.someone_here() or bool(self.spectators)
+        return self.someone_here()
 
     async def hold(self):
         """Pause while nobody is at the table (play when you like, stop when you leave) or while
@@ -282,6 +290,7 @@ class Room:
         self.deadline = None
         self.turn_started = None
         self.tape = None      # the cards are different now, a recording does not fit them
+        self.tape_paused = False
         self.snapshot_round()   # the re-dealt cards are the ones a replay must give
         self.ended_start = None  # the round that was thrown away is not replayable any more
         self.new_event({"type": "deal", "redeal": True})
@@ -341,7 +350,10 @@ class Room:
         self.review = None
         self.deadline = None
         self.turn_started = None
-        self.ai_log = {}
+        if self.tape is None:
+            # 重玩这局：AI 重新想，录像里的决策不作数
+            # （录像回放时磁带还在 ⇒ 决策记录留着，回放时看的就是它）
+            self.ai_log = {}
         self.new_event({"type": "deal", "replay": True})
         await self.broadcast()
 
@@ -506,12 +518,53 @@ class Room:
         self.manual_note = str(rec.get("note") or "")
         self.tape = None if replay else list(rec.get("moves") or [])
         self.tape_i = 0
+        self.tape_paused = False
+        self.tape_shown = 0
+        # 记录里 AI 当时的决策：回放时点 AI 头像旁的按钮就能看它为什么那么出
+        self.load_ai_log([] if replay else rec.get("ai_log"))
+        # 录像里的座位名字：回放时桌上是现在这张桌的人名，决策记录里要写录像里的那个
+        self.tape_names = {}
+        for st in (rec.get("seats") or []):
+            try:
+                self.tape_names[int(st.get("seat"))] = str(st.get("name") or "")
+            except (TypeError, ValueError):
+                continue
         self.replay_rec = rec
         if rec.get("match_no"):
             self.match_no = int(rec["match_no"])
         # the running loop takes the new round up, the same way as the "复盘重玩" button
         self.pending_replay = True
         self.replay_ended = False
+
+    def load_ai_log(self, entries):
+        """把一份记录里的 AI 决策装进来（按座位分开）。
+
+        回放的时候用它：桌上的「AI 决策记录」按钮看的就是这份记录里的决策，
+        不是这一局重新想的（回放时 AI 根本不用想）。"""
+        self.ai_log = {}
+        for e in entries or []:
+            self.ai_log.setdefault(int(e.get("seat", 0)), []).append(dict(e))
+        for seat in self.ai_log:
+            self.ai_log[seat].sort(key=lambda x: int(x.get("i", 0)))
+
+    def tape_ai_seats(self):
+        """录像里哪几个座位有 AI 的决策记录（回放时前端据此给出按钮）。"""
+        if self.tape is None:
+            return []
+        return sorted(self.ai_log.keys())
+
+    async def wait_tape(self):
+        """等一会儿再放下一手（录像回放）。
+
+        暂停时**冻住**这个计时：继续之后接着走完剩下的一半，不是重新计时。"""
+        left = TAPE_DELAY
+        while left > 0 and not self.closed:
+            if self.tape_paused:
+                await asyncio.sleep(0.2)
+                continue
+            step = min(0.2, left)
+            await asyncio.sleep(step)
+            left -= step
 
     def next_tape_move(self, p: int):
         """The next move of the recording (录像回放). None when the recording is over."""
@@ -722,6 +775,8 @@ class Room:
             "revealed": bool(all_hands),
             "hint_available": bool(self.hint_model),
             "tape": self.tape is not None,   # a recording is played back
+            "tape_paused": self.tape_paused,   # the playback is paused
+            "tape_ai": self.tape_ai_seats(),   # the seats whose decisions the recording has
         }
         lm = g.last_move()
         st["last_move"] = dict(self.move_info(*lm), player=g.last_player) if lm else None
@@ -1117,12 +1172,13 @@ class Room:
                     if mv is None:
                         await self.broadcast()   # the recording is over
                         continue
-                    await asyncio.sleep(TAPE_DELAY)
+                    await self.wait_tape()
                     if not self.can_run():
                         continue
                     if self.closed:
                         break
                     self._apply(p, mv, "tape")
+                    self.tape_shown += 1
                     await self.broadcast()
                     continue
                 if seat.kind == "ai":
@@ -1284,8 +1340,20 @@ class Room:
             p = int(msg.get("seat", -1))
             if p < 0 or p > 3:
                 return
-            await self.send(ws, {"type": "ai_log", "seat": p, "log": self.ai_log.get(p, []),
-                                 "seq": self.seq})
+            log = self.ai_log.get(p, [])
+            if self.tape is not None:
+                # 回放：只给已经放出来的那几手（和真打牌时一样）
+                log = [e for e in log if int(e.get("i", 0)) < self.tape_shown]
+            await self.send(ws, {"type": "ai_log", "seat": p, "log": log,
+                                 "seq": self.seq,
+                                 "name": self.tape_names.get(p, "") if self.tape is not None else ""})
+            return
+        if act == "tape_pause":
+            # pause / continue the playback (录像回放). Not the same as pausing the table.
+            if self.tape is None:
+                return
+            self.tape_paused = bool(msg.get("on"))
+            await self.broadcast()
             return
         if act == "reveal":
             # open cards: this viewer sees every hand. The AI is not affected in any way.

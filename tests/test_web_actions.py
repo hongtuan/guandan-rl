@@ -77,12 +77,12 @@ def test_there_is_no_save_button_on_the_table():
 
 
 def test_the_top_bar_has_only_the_buttons_that_are_still_needed():
-    """顶栏只剩真正用得上的：重新发牌、重玩这局、暂停、全屏、帮助、音效。"""
+    """顶栏只剩真正用得上的：重新发牌、重玩这局、暂停（回放时变成「暂停回放」）、全屏、帮助、音效。"""
     src = source("table.js")
     bar = body(src, "const topbar = h('div'", "const board = h('div'")
     for gone in ("timeoutBtn", "saveBtn", "importBtn"):
         assert gone not in bar, f"the top bar still has {gone}"
-    for stays in ("redealBtn", "replayBtn", "pauseBtn"):
+    for stays in ("redealBtn", "replayBtn", "pauseBtn", "tapeBtn"):
         assert stays in bar, f"the top bar lost {stays}"
     # the turn clock is set when the table is opened, not in the middle of a round
     assert "showTimeoutDialog" not in src, "the table still opens the turn clock dialog"

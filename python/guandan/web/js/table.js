@@ -55,6 +55,8 @@ export function mountTable(app, roomId, watch) {
   const meta = h('div', { class: 'meta' });
   const helpBtn = h('button', { class: 'btn small icon', title: T('规则与操作'), 'aria-label': T('规则与操作'), onclick: showHelp }, '?');
   const pauseBtn = h('button', { class: 'btn small icon', title: T('暂停'), 'aria-label': T('暂停牌桌'), onclick: () => send({ action: 'pause' }) }, '⏸');
+  // 录像回放专用的暂停键（和「暂停牌桌」不是一回事：它只停回放，计时也一起冻住）
+  const tapeBtn = h('button', { class: 'btn small icon', title: T('暂停回放'), 'aria-label': T('暂停回放'), onclick: () => send({ action: 'tape_pause', on: !(S.s && S.s.tape_paused) }) }, '⏸');
   // the host deals again at the same level
   const redealBtn = h('button', { class: 'btn small icon', title: T('重新发牌'), 'aria-label': T('重新发牌'), onclick: redealTable }, '🎲');
   // the host plays the running round again, to see whether the AI thinks the same way
@@ -76,7 +78,7 @@ export function mountTable(app, roomId, watch) {
     }).catch(() => {});
   }
   const counterEl = h('div', { class: 'counter', title: T('记牌器：其他三家手里还剩的牌（不含已出的牌和你的手牌）') });
-  const topbar = h('div', { class: 'topbar' }, backBtn, h('div', { class: 'grow' }, lvBox), meta, redealBtn, replayBtn, pauseBtn, fullBtn, helpBtn, soundBtn, counterEl);
+  const topbar = h('div', { class: 'topbar' }, backBtn, h('div', { class: 'grow' }, lvBox), meta, redealBtn, replayBtn, pauseBtn, tapeBtn, fullBtn, helpBtn, soundBtn, counterEl);
   const board = h('div', { class: 'board' });
   const seatEls = DIR.map((d) => h('div', { class: `seat ${d}` }));
   const zoneEls = DIR.map((d) => h('div', { class: `zone ${d}` }));
@@ -167,7 +169,7 @@ export function mountTable(app, roomId, watch) {
       return;
     }
     if (m.type === 'ai_log') {
-      showAiLog(m.seat, m.log);
+      showAiLog(m.seat, m.log, m.name);
       return;
     }
     if (m.type === 'ai_timeout') {
@@ -327,6 +329,12 @@ export function mountTable(app, roomId, watch) {
     const may = s.status === 'playing' && S.canManage && !s.limited;
     redealBtn.style.display = may ? '' : 'none';
     replayBtn.style.display = may ? '' : 'none';
+    // 录像回放：顶栏的 ⏸ 变成「暂停回放」（两个暂停键别挤在一起）
+    tapeBtn.style.display = s.tape ? '' : 'none';
+    tapeBtn.textContent = s.tape_paused ? '▶' : '⏸';
+    tapeBtn.title = s.tape_paused ? T('继续回放') : T('暂停回放');
+    tapeBtn.setAttribute('aria-label', tapeBtn.title);
+    pauseBtn.style.display = s.tape ? 'none' : '';
   }
 
   // How long a human player may think: "不限时" or the number of seconds.
@@ -411,7 +419,9 @@ export function mountTable(app, roomId, watch) {
         st.kind === 'human' && !st.connected ? h('div', { class: 'off' }, s.paused || s.status !== 'playing' ? T('离线') : T('离线 · 等待中')) : null);
       const kids = [av];
       // what the AI decided and why: a button next to its avatar
-      if (st.kind === 'ai') {
+      // 回放时也给：按钮下面看的是录像里 AI 当时的决策（不是这一局的）
+      const taped = s.tape && (s.tape_ai || []).includes(p);
+      if (st.kind === 'ai' || taped) {
         kids.push(h('button', {
           class: 'ailog', title: T('AI 决策记录'), 'aria-label': T('AI 决策记录'),
           onclick: (e) => { e.stopPropagation(); send({ action: 'ai_log', seat: p }); },
@@ -518,7 +528,8 @@ export function mountTable(app, roomId, watch) {
 
   function renderPause() {
     const s = S.s;
-    pauseBtn.style.display = s.status === 'playing' && !isPaused() && (you() >= 0 || S.canManage) ? '' : 'none';
+    // 回放时顶栏的 ⏸ 是「暂停回放」，「暂停牌桌」不出现
+    pauseBtn.style.display = s.status === 'playing' && !isPaused() && (you() >= 0 || S.canManage) && !s.tape ? '' : 'none';
     if (!isPaused() || s.phase >= 2) return;
     const box = h('div', { class: 'panel pause-box' },
       h('h2', {}, T('牌桌已暂停')),
@@ -1284,12 +1295,13 @@ export function mountTable(app, roomId, watch) {
   }
 
   // What an AI played and why: the button next to its avatar opens this.
-  function showAiLog(seat, log) {
+  function showAiLog(seat, log, recName) {
     const s = S.s;
-    const name = nameOf(seat);
+    // 回放时，录像里的那个人的名字才是对的（桌上的座位名是现在这张桌的）
+    const name = recName ? tr(recName) : nameOf(seat);
     const box = h('div');
     box.appendChild(h('h2', {}, T('{name} 的出牌记录', { name })));
-    box.appendChild(h('div', { class: 'sub' }, T('每一手牌和 AI 这么出的原因。')));
+    box.appendChild(h('div', { class: 'sub' }, s && s.tape ? T('录像回放：这是当时 AI 这么出的原因。') : T('每一手牌和 AI 这么出的原因。')));
     const list = h('div', { class: 'result-list' });
     const entries = (log || []).slice().reverse();
     if (!entries.length) {
