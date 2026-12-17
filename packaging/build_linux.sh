@@ -43,7 +43,8 @@ GLIBC_MAX="${GLIBC_MAX:-2.39}"
 PYTHON_BIN="auto"
 # 发布用的版本号：命令行 --version 或环境变量 GUANDAN_VERSION 优先，
 # 否则用仓库里 pyproject.toml 的版本（那是「本地开发版」的默认版本）。
-# 指定了就只在**构建期间**临时写进 pyproject.toml / __init__.py，打完立刻还原 ⇒ 仓库始终干净。
+# **仓库文件一个字都不改**：这一版的号写进发布目录里的 VERSION 文件，
+# 程序启动时读它（python/guandan/__init__.py 的 _version()）。
 VERSION_OVERRIDE="${GUANDAN_VERSION:-}"
 ONEFILE=0
 WITH_TORCH=0
@@ -60,8 +61,8 @@ usage() {
 选项 / Options:
   --out DIR          输出目录（默认 dist/linux）
   --version X.Y.Z    这次打包的版本号（默认用仓库里 pyproject.toml 的版本）。
-                     指定后**只在构建期间**临时写进 pyproject.toml / __init__.py，
-                     打完立刻还原 ⇒ 仓库不会因为发版变脏。
+                     这一版的号写进发布目录里的 VERSION 文件（程序读它），
+                     **仓库文件一个字都不改** ⇒ 发版不会把仓库弄脏。
   --python VER       用来建构建环境的 python：版本号（3.12）或可执行文件路径
                      （默认 auto：有 uv 就用 uv 的独立 Python 3.12 —— 它的 libpython
                        只要 glibc 2.17；libstdc++ 仍然跟着打包机器）
@@ -111,16 +112,12 @@ REPO_VERSION="$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' py
 VERSION="${VERSION_OVERRIDE:-$REPO_VERSION}"
 [ -n "$VERSION" ] || die "版本号为空 / empty version"
 
-# ------------------------------------------------- 版本临时写入 / the temporary version
-# 构建期的版本号要出现在 pyproject.toml 和 __init__.py 里（见 packaging/set_version.sh 的说明）。
-# 发布时我们**不想**因此把仓库改脏 ⇒ 只在构建期间写进去，打完（无论成功失败）立刻还原。
-restore_version() { bash packaging/set_version.sh --restore || true; }
-trap restore_version EXIT INT TERM
-if [ "$VERSION" != "$REPO_VERSION" ]; then
-  bash packaging/set_version.sh "$VERSION" >/dev/null
-  log "构建期间临时写入版本号 $VERSION（仓库里的是 $REPO_VERSION，打完还原）/ version $VERSION for this build only (the repo keeps $REPO_VERSION)"
-fi
-
+# ------------------------------------------------- 版本号 / the version
+# 发布版本号记在 **git tag** 里（vX.Y.Z），仓库文件**一个字都不改**：
+#   · 冻包里的版本号 = 发布目录里的 VERSION 文件（程序启动时读它，见
+#     python/guandan/__init__.py 的 _version()）
+#   · 包里的 wheel 用仓库里的版本号（那个只是构建产物里的元数据，不影响运行）
+# 所以这里不需要（也不应该）动 pyproject.toml —— 改了就得还原，中途被杀还会留脏。
 RELEASE_NAME="guandan-linux-$ARCH-v$VERSION"
 VENV="$BUILD/venv"
 WHEELS="$BUILD/wheels"
@@ -252,6 +249,10 @@ EXCLUDES=(--exclude-module tkinter --exclude-module pytest --exclude-module IPyt
 FREEZE_MODE=(--onedir)
 [ "$ONEFILE" = 1 ] && FREEZE_MODE=(--onefile)
 
+# 这一版的号写在这里，**打进包里**（程序启动时读它，见 python/guandan/__init__.py）：
+# 单文件版（用户只下载一个 exe）也得知道自己是谁。
+printf '%s\n' "$VERSION" > "$BUILD/VERSION"
+
 "$VENV_PY" -m PyInstaller \
   --noconfirm \
   "${FREEZE_MODE[@]}" \
@@ -262,6 +263,7 @@ FREEZE_MODE=(--onedir)
   --collect-submodules uvicorn \
   --collect-submodules websockets \
   --hidden-import qrcode.image.svg \
+  --add-data "$BUILD/VERSION:." \
   "${EXCLUDES[@]}" \
   --distpath "$BUILD/dist" \
   --workpath "$BUILD/work" \

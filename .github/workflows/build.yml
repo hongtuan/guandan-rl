@@ -86,6 +86,17 @@ jobs:
         with:
           name: wheel-windows-latest-x64
           path: wheel
+      - name: Write the version
+        # 冻出来的程序靠**旁边的 VERSION 文件**（或打进包里的那份）知道自己是哪一版
+        # ⇒ 仓库里的 pyproject.toml 一个字都不用改
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_NAME" == v* ]]; then
+            V="${GITHUB_REF_NAME#v}"
+          else
+            V=$(grep -m1 '^version' pyproject.toml | sed -E 's/version = "(.*)"/\1/')
+          fi
+          echo "$V" > VERSION
       - name: Build one-file exe
         shell: bash
         run: |
@@ -94,6 +105,7 @@ jobs:
           pyinstaller --noconfirm --onefile --console --name guandan_windows \
             --collect-all guandan --collect-submodules uvicorn --collect-submodules websockets \
             --hidden-import qrcode.image.svg --exclude-module torch --exclude-module tkinter \
+            --add-data "VERSION:." \
             --distpath dist packaging/portable.py
           ls -la dist
       - name: Smoke test

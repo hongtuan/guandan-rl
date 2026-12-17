@@ -1,38 +1,40 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# 写入 / 还原「构建用的版本号」。
+# 写入「构建用的版本号」—— 只写 **pyproject.toml** 一个文件。
 #
-# 构建期的版本号要出现在两个地方：
-#   pyproject.toml 的 [project].version      -> maturin 读它（wheel 的文件名与元数据）
-#   python/guandan/__init__.py 的 __version__ -> 冻进包里（服务器 /api/info 报的就是它）
+# 为什么只有它：maturin 从 pyproject.toml 读版本号，它决定 wheel / sdist 的
+# 文件名和元数据（CI 发布的发行版就靠它）。
 #
-# 发布的版本号记在 **git tag** 里（v1.16.21），发布流程不想因此把仓库改脏
-# ⇒ 只在构建期间写进去，打完（无论成功失败）用 --restore 还原。
+# 发布版本号的真相源是 **git tag**（vX.Y.Z），它到程序里有两条路，**都不用改仓库文件**：
+#   · 冻出来的程序读**发布目录里的 VERSION 文件**（见
+#     python/guandan/__init__.py 的 _version()）；
+#   · pip 装上的发行版读**它自己的包元数据**（也就是这里写进去的版本号）。
+#
+# ⇒ **本地打包（packaging/build_linux.sh）不需要这个脚本**：仓库文件一个字都不用改
+#   （改了就得还原，中途被杀还会留下脏文件）。
+#   CI 里用得上：那里要发布 wheel / sdist，版本号得进到包里 —— 工作区是一次性的，
+#   写完就是最终状态，不用还原。
 #
 # 用法 / Usage:
 #   packaging/set_version.sh <version>    写入（先备份到 build/linux/version-backup）
 #   packaging/set_version.sh --restore    还原（没有备份就什么都不做）
-#
-# CI 里也可以用（工作区是一次性的，不必还原）：写完就是最终状态。
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BACKUP="$ROOT/build/linux/version-backup"
 PYPROJECT="$ROOT/pyproject.toml"
-INIT="$ROOT/python/guandan/__init__.py"
 
 restore() {
   [ -f "$BACKUP/pyproject.toml" ] || return 0
   cp -p "$BACKUP/pyproject.toml" "$PYPROJECT"
-  cp -p "$BACKUP/__init__.py" "$INIT"
   rm -rf "$BACKUP"
   printf '版本号已还原，仓库保持干净 / version restored, the repo stays clean\n'
 }
 
 case "${1:-}" in
   --restore) restore; exit 0 ;;
-  -h | --help) sed -n '2,20p' "$0"; exit 0 ;;
+  -h | --help) sed -n '2,27p' "$0"; exit 0 ;;
 esac
 
 v="${1:?用法 / usage: set_version.sh <version> | --restore}"
@@ -44,11 +46,8 @@ esac
 restore
 mkdir -p "$BACKUP"
 cp -p "$PYPROJECT" "$BACKUP/pyproject.toml"
-cp -p "$INIT" "$BACKUP/__init__.py"
 
 sed -i -E "s|^version[[:space:]]*=[[:space:]]*\"[^\"]*\"|version = \"$v\"|" "$PYPROJECT"
-sed -i -E "s|^__version__[[:space:]]*=[[:space:]]*\"[^\"]*\"|__version__ = \"$v\"|" "$INIT"
 
 grep -q "^version = \"$v\"\$" "$PYPROJECT" || { echo "写不进 pyproject.toml / cannot write the version" >&2; exit 1; }
-grep -q "^__version__ = \"$v\"\$" "$INIT" || { echo "写不进 __init__.py / cannot write the version" >&2; exit 1; }
 printf '版本号已写入：%s\n' "$v"

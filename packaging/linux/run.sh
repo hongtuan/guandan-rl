@@ -11,6 +11,12 @@ export GUANDAN_HOME="${GUANDAN_HOME:-$ROOT/guandan_data}"
 PORT="${PORT:-8000}"
 HOST="${HOST:-0.0.0.0}"
 
+# 这一版的号（发布目录里的 VERSION 文件）。程序自己也会读那个文件，
+# 这里再放进环境变量，是为了子进程（比如训练脚本）也能看到。
+if [ -f "$ROOT/VERSION" ]; then
+  export GUANDAN_VERSION="$(cat "$ROOT/VERSION")"
+fi
+
 mkdir -p "$GUANDAN_HOME" "$ROOT/logs" "$ROOT/playHistory"
 cd "$ROOT"
 

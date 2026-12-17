@@ -308,18 +308,24 @@ Rust 侧 `cargo test` **不受该钩子约束**，但仍建议按改动范围跑
 | --- | --- |
 | 算下一版 | `git describe --tags --abbrev=0`（最近的 tag）+1；还没打过 tag 时退回 `pyproject.toml` |
 | 记录这一版 | 给当前 commit 打 tag **`vX.Y.Z`**（**一个字都不改仓库文件**） |
-| 打包 | `packaging/build_linux.sh --version X.Y.Z` → **构建期间**把版本临时写进 `pyproject.toml` + `__init__.py`（`packaging/set_version.sh`），**打完（无论成败）立刻还原**（trap 兜底） |
-| 服务器报自己的版本 | `__init__.py` 的 `__version__`（构建时烤进去的）⇒ `GET /api/info` |
+| 打包 | `packaging/build_linux.sh --version X.Y.Z` → 这一版的号写进**发布目录里的 `VERSION` 文件**（并打进冻包）⇒ **仓库文件一个字都不动** |
+| 服务器报自己的版本 | 程序运行时自己找：`python/guandan/__init__.py` 的 `_version()` —— 环境变量 `GUANDAN_VERSION` → 旁边的 `VERSION` 文件（冻包里那份）→ 装好的发行版的包元数据 → 文件里的默认值 ⇒ `GET /api/info` |
 | GitHub Release | CI 从 **tag** 取版本（`.github/workflows/build.yml`），不再 grep `pyproject.toml` |
 
 ⇒ **发完版仓库是干净的**，不用再补一次「版本号提交」。
+⇒ ⚠️ **打包期间也不改仓库文件**（2026-12-17 改的）：以前是「临时写进 `pyproject.toml`
++ `__init__.py`，打完还原」—— 中途被强杀会留下脏文件。现在**一个文件都不写**
+（`tests/test_version.py` 守着）。
 
 ⚠️ **仓库里 `pyproject.toml` 的版本号 = 「本地开发版」的默认值**（发布流程不管它；
 CI 在**非 tag** 的构建（分支上的 CI）也用它当版本号）。
 ⇒ 它会落后于已发布的版本，**不用特意去追**。
+⚠️ **CI 里 `packaging/set_version.sh` 还会写 `pyproject.toml`** —— 那是必要的：
+maturin 从它读版本号（wheel / sdist 的文件名和元数据）。CI 的工作区是一次性的，
+写完就是最终状态。**本地打包不需要它**。
 
 ⚠️ **发完版要把 tag 推上去**，否则 CI 不会发 GitHub Release：
-`git push origin v1.16.21`（`deploy.sh` 最后会把这行打出来）。
+`./push_src.sh`（项目脚本：推分支 + 推 annotated tag，幂等）。
 
 ⚠️ **`--no-build` = 「用当前版本重新部署服务器上已有的包」**（不改版本、不打包、不打 tag）；
 想「重新部署刚发的这一版」用 `./deploy.sh deploy` 更直白。
