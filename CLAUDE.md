@@ -248,8 +248,8 @@ Rust 侧 `cargo test` **不受该钩子约束**，但仍建议按改动范围跑
 - **上面这套手工流程已经包成 `./deploy.sh`（仓库根目录），优先用它**：
 
   ```bash
-  ./deploy.sh                  # 全流程：版本号+1 → 打包 → 上传 → 部署 → 验证
-  ./deploy.sh patch            # 版本号 +1（1.16.12 → 1.16.13）
+  ./deploy.sh                  # 全流程：打 tag → 打包 → 上传 → 部署 → 验证
+  ./deploy.sh patch            # 版本 +1（1.16.20 → 1.16.21）
   ./deploy.sh minor            # 次版本号 +1（→ 1.17.0）
   ./deploy.sh release 1.17.0   # 指定版本号
   ./deploy.sh build            # 只打包
@@ -260,9 +260,30 @@ Rust 侧 `cargo test` **不受该钩子约束**，但仍建议按改动范围跑
   ./deploy.sh --dry-run <动作>  # 演练，不真做
   ```
 
-  脚本会改 `pyproject.toml` 和 `__init__.py` 两处版本号（必须一致）、
-  打包、上传、解压、搬数据、删那个 tables.json、停旧起新，
+  脚本会**打 tag**、打包、上传、解压、搬数据、删那个 tables.json、停旧起新，
   最后**只**验证版本上线。动生产机之前会问一次（`--yes` 可跳过）。
+
+### ⭐ 版本号：真相源是 **git tag**，发版**不改仓库任何文件**
+
+| 环节 | 版本从哪来 |
+| --- | --- |
+| 算下一版 | `git describe --tags --abbrev=0`（最近的 tag）+1；还没打过 tag 时退回 `pyproject.toml` |
+| 记录这一版 | 给当前 commit 打 tag **`vX.Y.Z`**（**一个字都不改仓库文件**） |
+| 打包 | `packaging/build_linux.sh --version X.Y.Z` → **构建期间**把版本临时写进 `pyproject.toml` + `__init__.py`（`packaging/set_version.sh`），**打完（无论成败）立刻还原**（trap 兜底） |
+| 服务器报自己的版本 | `__init__.py` 的 `__version__`（构建时烤进去的）⇒ `GET /api/info` |
+| GitHub Release | CI 从 **tag** 取版本（`.github/workflows/build.yml`），不再 grep `pyproject.toml` |
+
+⇒ **发完版仓库是干净的**，不用再补一次「版本号提交」。
+
+⚠️ **仓库里 `pyproject.toml` 的版本号 = 「本地开发版」的默认值**（发布流程不管它；
+CI 在**非 tag** 的构建（分支上的 CI）也用它当版本号）。
+⇒ 它会落后于已发布的版本，**不用特意去追**。
+
+⚠️ **发完版要把 tag 推上去**，否则 CI 不会发 GitHub Release：
+`git push origin v1.16.21`（`deploy.sh` 最后会把这行打出来）。
+
+⚠️ **`--no-build` = 「用当前版本重新部署服务器上已有的包」**（不改版本、不打包、不打 tag）；
+想「重新部署刚发的这一版」用 `./deploy.sh deploy` 更直白。
 - ⚠️ **发布后只确认「新版本上线」，不要对 lh226 做功能测试或冒烟测试**
   （功能测试由用户做）。收尾只要三件事：`curl /api/info` 看 version 是目标版本、
   进程在听 8000、关键静态文件返回 200。

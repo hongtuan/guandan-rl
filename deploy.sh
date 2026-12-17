@@ -119,17 +119,15 @@ confirm() {   # 动生产机之前问一句
 
 # ---------------------------------------------------------------- 版本号 / version
 cur_version() {
+  # 已发布的版本以 **git tag** 为准（v1.16.20 这种）；还没有 tag 时退回仓库里的版本号。
+  # 仓库里的 pyproject.toml 版本是「本地开发版」的默认值，发布流程不会去改它。
+  local t
+  t="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+  if [ -n "$t" ]; then
+    echo "${t#v}"
+    return
+  fi
   sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' pyproject.toml | head -1
-}
-
-bump_version() {   # pyproject.toml 和 __init__.py 一起改成同一个版本号
-  local v="$1"
-  [ -n "$v" ] || die "版本号不能为空 / empty version"
-  grep -q "^version = \"$v\"$" pyproject.toml \
-    || sed -i "s/^version = \".*\"$/version = \"$v\"/" pyproject.toml
-  grep -q "^__version__ = \"$v\"$" python/guandan/__init__.py \
-    || sed -i "s/^__version__ = \".*\"$/__version__ = \"$v\"/" python/guandan/__init__.py
-  ok "版本号 / version = $v"
 }
 
 next_version() {   # patch: 1.16.12 -> 1.16.13   minor: -> 1.17.0
@@ -171,7 +169,9 @@ do_status() {
   ssh_read 'ls -1d ~/play/guandan-linux-*-v* 2>/dev/null | sed "s|.*/||" | sort -V | tail -8' | sed 's/^/    /'
 }
 
-do_bump() {
+do_tag() {
+  # 版本号不再写进仓库文件，而是**记在 git tag 里**（v1.16.21）：发布完仓库一个字都不改，
+  # 不用再补一次「版本号提交」。构建时由 build_linux.sh 临时写进去、打完还原。
   local cur new
   cur="$(cur_version)"
   if [ -n "$VERSION_ARG" ]; then
@@ -185,13 +185,18 @@ do_bump() {
     esac
   fi
   [ "$new" != "$cur" ] || die "版本号没变（$cur）"
-  log "版本号 $cur -> $new"
+  log "版本 $cur -> $new（记在 git tag v$new 里，仓库文件一个字都不改）"
   VERSION="$new"
   if [ "$DRY" = 1 ]; then
-    printf '%s dry-run%s 版本号改成 %s（演练不真改）\n' "$C_Y" "$C_0" "$new"
+    printf '%s dry-run%s 打 tag v%s（当前 commit）\n' "$C_Y" "$C_0" "$new"
     return 0
   fi
-  bump_version "$new"
+  if git rev-parse -q --verify "refs/tags/v$new" >/dev/null 2>&1; then
+    warn "tag v$new 已经存在，沿用它"
+  else
+    git tag -a "v$new" -m "release v$new" HEAD
+    ok "打了 tag v$new（当前 commit $(git rev-parse --short HEAD)）"
+  fi
 }
 
 do_build() {
@@ -204,7 +209,7 @@ do_build() {
     return 0
   fi
   export PATH="$HOME/.cargo/bin:$PATH"    # cargo 不在默认 PATH 里
-  bash packaging/build_linux.sh --out "$PKG_DIR"
+  bash packaging/build_linux.sh --out "$PKG_DIR" --version "$VERSION"
   [ -f "$pkg" ] || die "包没生成 / package missing: $pkg"
   ok "包 / package: $pkg"
   sha256sum "$pkg" | sed 's/^/  /'
@@ -335,16 +340,23 @@ case "$ACTION" in
   rollback) do_rollback ;;
   release)
     [ -n "$VERSION_ARG" ] || die "release 要给版本号：./deploy.sh release 1.17.0"
-    do_bump
-    do_build
-    do_upload
+    if [ "$SKIP_BUILD" = 1 ]; then
+      VERSION="$VERSION_ARG"
+      warn "跳过打包和上传（--no-build）"
+    else
+      do_tag
+      do_build
+      do_upload
+    fi
     do_deploy
     do_verify ;;
   patch | minor | major | all)
-    do_bump
     if [ "$SKIP_BUILD" = 1 ]; then
-      warn "跳过打包和上传（--no-build）"
+      # 不打包 ⇒ 不改版本：用当前版本重新部署服务器上已经有的那个包
+      VERSION="$(cur_version)"
+      warn "跳过打包和上传（--no-build）：用当前版本 v$VERSION 重新部署"
     else
+      do_tag
       do_build
       do_upload
     fi
@@ -355,3 +367,6 @@ case "$ACTION" in
 esac
 
 log "完成 / done"
+if [ "$DRY" = 0 ] && [ -n "${VERSION:-}" ]; then
+  echo "  发 GitHub Release 需要推这个 tag：git push origin v$VERSION"
+fi

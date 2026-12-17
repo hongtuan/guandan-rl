@@ -41,6 +41,10 @@ BUILD="$REPO_ROOT/build/linux"
 # 超过这个数时打包会红字提示（可以用 GLIBC_MAX=2.31 之类覆盖）。
 GLIBC_MAX="${GLIBC_MAX:-2.39}"
 PYTHON_BIN="auto"
+# 发布用的版本号：命令行 --version 或环境变量 GUANDAN_VERSION 优先，
+# 否则用仓库里 pyproject.toml 的版本（那是「本地开发版」的默认版本）。
+# 指定了就只在**构建期间**临时写进 pyproject.toml / __init__.py，打完立刻还原 ⇒ 仓库始终干净。
+VERSION_OVERRIDE="${GUANDAN_VERSION:-}"
 ONEFILE=0
 WITH_TORCH=0
 RUN_SMOKE=1
@@ -55,6 +59,9 @@ usage() {
 
 选项 / Options:
   --out DIR          输出目录（默认 dist/linux）
+  --version X.Y.Z    这次打包的版本号（默认用仓库里 pyproject.toml 的版本）。
+                     指定后**只在构建期间**临时写进 pyproject.toml / __init__.py，
+                     打完立刻还原 ⇒ 仓库不会因为发版变脏。
   --python VER       用来建构建环境的 python：版本号（3.12）或可执行文件路径
                      （默认 auto：有 uv 就用 uv 的独立 Python 3.12 —— 它的 libpython
                        只要 glibc 2.17；libstdc++ 仍然跟着打包机器）
@@ -80,6 +87,7 @@ while [ $# -gt 0 ]; do
     --onefile)      ONEFILE=1; shift ;;
     --with-torch)   WITH_TORCH=1; shift ;;
     --no-smoke)     RUN_SMOKE=0; shift ;;
+    --version)      VERSION_OVERRIDE="${2:?--version 需要版本号 / needs a version}"; shift 2 ;;
     --prebuilt-engine) PREBUILT_ENGINE=1; shift ;;
     --clean)        CLEAN=1; shift ;;
     -h | --help)    usage; exit 0 ;;
@@ -98,8 +106,20 @@ ok()   { printf '%s  ok%s %s\n' "$C_G" "$C_0" "$*"; }
 warn() { printf '%s warn%s %s\n' "$C_Y" "$C_0" "$*" >&2; }
 die()  { printf '%s fail%s %s\n' "$C_R" "$C_0" "$*" >&2; exit 1; }
 
-VERSION="$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' pyproject.toml | head -1)"
-[ -n "$VERSION" ] || die "读不到版本号 / cannot read the version from pyproject.toml"
+REPO_VERSION="$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' pyproject.toml | head -1)"
+[ -n "$REPO_VERSION" ] || die "读不到版本号 / cannot read the version from pyproject.toml"
+VERSION="${VERSION_OVERRIDE:-$REPO_VERSION}"
+[ -n "$VERSION" ] || die "版本号为空 / empty version"
+
+# ------------------------------------------------- 版本临时写入 / the temporary version
+# 构建期的版本号要出现在 pyproject.toml 和 __init__.py 里（见 packaging/set_version.sh 的说明）。
+# 发布时我们**不想**因此把仓库改脏 ⇒ 只在构建期间写进去，打完（无论成功失败）立刻还原。
+restore_version() { bash packaging/set_version.sh --restore || true; }
+trap restore_version EXIT INT TERM
+if [ "$VERSION" != "$REPO_VERSION" ]; then
+  bash packaging/set_version.sh "$VERSION" >/dev/null
+  log "构建期间临时写入版本号 $VERSION（仓库里的是 $REPO_VERSION，打完还原）/ version $VERSION for this build only (the repo keeps $REPO_VERSION)"
+fi
 
 RELEASE_NAME="guandan-linux-$ARCH-v$VERSION"
 VENV="$BUILD/venv"
