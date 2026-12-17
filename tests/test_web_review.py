@@ -383,6 +383,75 @@ def test_the_review_shows_the_note_of_a_step(tmp_path):
     assert got["note"] == "这一步该过", got
 
 
+# ------------------------------------------------------------------ back to the table
+CHECK_PLAY = """
+const { openReview } = await import(process.argv[2]);
+
+const rec = {
+  format: 'guandan-round-record', version: 1, level: 0, level_name: '2', match_no: 1, round_no: 1,
+  created_at: '2026-12-17T14:00:00',
+  seats: [{ seat: 0, name: '玩家' }, { seat: 1, name: 'AI 东' }],
+  hands: { '0': [], '1': [], '2': [], '3': [] },
+  moves: [{ i: 0, seat: 1, kind: 1, cards: [3], desc: '单张 2', pass: false, trick: 0 }],
+};
+
+// a device that is not sitting at any table: the window still has to offer the playback
+let called = null;
+openReview(rec, { onPlayBack: (body) => { called = body; } });
+
+function byClass(cls) {
+  let found = null;
+  const walk = (n) => {
+    if (found) return;
+    if (String(n.className || '').split(' ').includes(cls)) { found = n; return; }
+    for (const c of n.children || []) walk(c);
+  };
+  walk(globalThis.document.body);
+  return found;
+}
+const btn = byClass('modal-act');
+const text = btn ? (btn.children || []).map((c) => c.text || '').join('') : null;
+if (btn && btn.listeners && btn.listeners.click) btn.listeners.click[0]({});
+console.log(JSON.stringify({ has: !!btn, text, called: !!called, content: called ? typeof called.content : null }));
+process.exit(0);
+"""
+
+
+def run_play(tmp_path):
+    util, cards, history, _ = _modules(tmp_path)
+    script = tmp_path / "check_play.mjs"
+    script.write_text(STUB + CHECK_PLAY)
+    res = subprocess.run([node, str(script), str(history)],
+                         capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, res.stdout + res.stderr
+    return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+def test_the_record_list_can_play_a_round_back_without_a_table():
+    """记录列表里的「回放」不再要求手上正好有这张桌：没有就开一桌新的放。"""
+    hist = open(os.path.join(JS_DIR, "history.js"), encoding="utf-8").read()
+    row = hist[hist.index("function historyRow"):hist.index("// The saved rounds, five on a page")]
+    assert "T('回放')" in row, "the record list has no playback button"
+    assert "opts.roomId ?" not in row, "the playback button needs a table"
+    assert "playBackTo(" in row, "the playback button does not know where to play"
+    main = open(os.path.join(JS_DIR, "main.js"), encoding="utf-8").read()
+    assert "async function playBackRecord" in main, "there is no way to open a table for a playback"
+    assert "onPlayBack: playBackRecord" in main, "the record list does not know about it"
+    assert "host_plays: false" in main, "the device should only watch the playback"
+
+
+def test_the_review_window_has_a_button_to_play_the_round_back(tmp_path):
+    """复盘窗口的角上有一个「回放」键。
+
+    它在窗框上（不在会滚动的内容里）—— 底下那个按钮有时会被滚动条挡住。
+    手上没有牌桌时也能用：开一桌新的放这一局。"""
+    got = run_play(tmp_path)
+    assert got["has"] is True, "the review window has no button to play the round back"
+    assert got["text"] == "回放", got
+    assert got["called"] is True, "the button does nothing"
+    assert got["content"] == "string", "the record was not handed over"
+
+
 def test_the_review_window_fits_without_scrolling():
     """复盘窗口要放得下（不出滚动条）：牌桌不能吃掉所有高度，标题和间距都是紧的，
     点评框的按钮和输入框并排。"""

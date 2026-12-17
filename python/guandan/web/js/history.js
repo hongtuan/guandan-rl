@@ -145,7 +145,8 @@ function historyRow(f, opts) {
     h('div', { class: 't' }, title.join(' '), who ? h('span', { class: 'dim' }, ' · ' + who) : null),
     h('div', { class: 'acts' },
       h('button', { class: 'btn small', onclick: () => importRecord({ name: f.name }, opts) }, T('复盘')),
-      opts.roomId ? h('button', { class: 'btn small', onclick: () => { if (opts.close) opts.close(); playBack(f.name, opts); } }, T('回放')) : null,
+      // 回放：就在这张牌桌上放；手上没有桌就开一桌新的放（AI 不用重新想）
+      h('button', { class: 'btn small', onclick: () => { if (opts.close) opts.close(); playBackTo(f.name, opts); } }, T('回放')),
       opts.onReplay ? h('button', { class: 'btn small', onclick: () => opts.onReplay(f.name) }, T('重玩')) : null,
       h('a', { class: 'btn small ghost', href: '/api/history/' + encodeURIComponent(f.name), download: f.name }, T('下载'))),
     h('div', { class: 'n' }, (f.created_at || '').replace('T', ' ') + (f.note ? ' · ' + f.note.replace(/\s+/g, ' ').slice(0, 60) : '')));
@@ -194,6 +195,14 @@ async function playBack(name, opts) {
   } catch (e) {
     toast(tr(e.message), 'err');
   }
+}
+
+// 回放到牌桌：手上就有这张桌就放这张桌；没有就开一桌新的放（见 main.js 的 playBackRecord）
+function playBackTo(name, opts) {
+  if (opts.roomId) return playBack(name, opts);
+  if (opts.onPlayBack) return opts.onPlayBack({ name });
+  toast(T('手上没有牌桌，先开一桌吧'), 'err');
+  return Promise.resolve();
 }
 
 // ------------------------------------------------------------------ 复盘
@@ -546,8 +555,19 @@ export function openReview(rec, opts = {}) {
   m.el.querySelector('.modal').appendChild(closeBtn);
   closeBtn.onclick = () => m.close();
   widen(m);
+  // 回到桌面回放：放在窗框的角上（内容滚动了它也还在 —— 底下那个有时会被滚动条挡住）
+  const playToTable = () => {
+    m.close();
+    if (opts.roomId) playBackByRecord(rec, opts);
+    else if (opts.onPlayBack) opts.onPlayBack({ content: JSON.stringify(rec) });
+    else toast(T('手上没有牌桌，先开一桌吧'), 'err');
+  };
+  if (opts.roomId || opts.onPlayBack) {
+    const corner = h('button', { class: 'modal-act', title: opts.roomId ? T('回放到牌桌') : T('开一桌回放这一局'), 'aria-label': opts.roomId ? T('回放到牌桌') : T('开一桌回放这一局'), onclick: playToTable }, T('回放'));
+    m.el.querySelector('.modal').appendChild(corner);
+  }
   box.appendChild(h('div', { class: 'actions' },
-    opts.roomId ? h('button', { class: 'btn', onclick: () => { m.close(); playBackByRecord(rec, opts); } }, T('回放到牌桌')) : null));
+    opts.roomId ? h('button', { class: 'btn', onclick: playToTable }, T('回放到牌桌')) : null));
   document.addEventListener('keydown', onKey);
   show(0, false);
   return m;   // the caller can close the window (the table closes it when the next round starts)

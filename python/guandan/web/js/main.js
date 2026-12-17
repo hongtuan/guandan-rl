@@ -73,7 +73,12 @@ async function viewHome() {
       // back on that table
       const mine = seatStore.get();
       historyRoom = (mine || {}).room || '';
-      historyPanel({ ...(mine ? { roomId: mine.room, token: mine.token } : {}), onReplay: replayRecord })
+      historyPanel({
+        ...(mine ? { roomId: mine.room, token: mine.token } : {}),
+        onReplay: replayRecord,
+        onPlayBack: playBackRecord,     // 手上没有牌桌也能回放（开一桌新的）
+        onPlay: mine ? () => { location.hash = `#/table/${mine.room}`; } : null,
+      })
         .then((p) => { if (!stopped) historySlot.replaceChildren(p); }).catch(() => {});
     }
     if (!stopped) timer = setTimeout(refresh, 3000);
@@ -298,6 +303,34 @@ async function replayRecord(name) {
     // the record as the round that is played again (the AI thinks again)
     await api.post('/api/room/load', { room: r.room, token: r.token, content: JSON.stringify(rec), replay: true });
     if (r.token) seatStore.set({ room: r.room, seat: r.seat, token: r.token });
+    location.hash = `#/table/${r.room}`;
+  } catch (e) {
+    toast(tr(e.message), 'err');
+  }
+}
+
+// 把一局录像放回牌桌：手上没有牌桌就开一桌新的，专门放这一局。
+// 这是**回放**（磁带），不是「重玩」—— AI 不用重新想，放的是当时那一局，
+// 而且现在能暂停、能看当时 AI 的决策。
+async function playBackRecord(body) {
+  try {
+    const rec = body.content ? JSON.parse(body.content)
+      : await api.get('/api/history/' + encodeURIComponent(body.name));
+    const t = rec.table || {};
+    // 四个座位都用录像里的名字（这是一段录像，不是重新开局）
+    const seats = (rec.seats || []).map((s) => ({ kind: 'ai', name: s.name || '' }));
+    while (seats.length < 4) seats.push({ kind: 'ai' });
+    const r = await api.post('/api/room/create', {
+      mode: 'real',
+      length: t.length === 'quick' ? 'quick' : 'full',
+      think: t.think || 'fast',
+      scoring: t.scoring || 'none',
+      timeout: t.timeout || 0,
+      seats,
+      host_plays: false,       // 这台设备只是来看的（旁观 ⇒ 四家的牌都看得见）
+      name: nameStore.get() || T('房主'),
+    });
+    await api.post('/api/room/load', { room: r.room, content: JSON.stringify(rec) });
     location.hash = `#/table/${r.room}`;
   } catch (e) {
     toast(tr(e.message), 'err');

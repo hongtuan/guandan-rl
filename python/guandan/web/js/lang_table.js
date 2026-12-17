@@ -275,6 +275,8 @@ export default {
   '第 {a} / {b} 页': 'Page {a} / {b}',
   '这个文件里没有出牌历史。': 'This file has no moves in it.',
   '回放到牌桌': 'Play it on the table',
+  '开一桌回放这一局': 'Open a table and play this round back',
+  '手上没有牌桌，先开一桌吧': 'No table at hand — open one first',
   '最终排名：{r}': 'Final ranking: {r}',
   '{p} {d}': '{p} {d}',
   '录像回放中': 'Playing back a recording',

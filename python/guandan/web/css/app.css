@@ -485,6 +485,11 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
    content is scrolled (on a phone there is no ESC key). */
 .modal-x { position: absolute; top: 10px; right: 10px; z-index: 3; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line-2); border-radius: 8px; background: rgba(8, 30, 24, 0.92); color: var(--text-2); font-size: 13px; line-height: 1; cursor: pointer; }
 .modal-x:hover { color: var(--text); background: rgba(255, 255, 255, 0.12); }
+/* a button in the corner of a window, next to the ✕ (the review window: 回放到牌桌).
+   It belongs to the frame of the window, so it stays in the corner when the content
+   scrolls — the button at the bottom of the window can end up below the fold. */
+.modal-act { position: absolute; top: 10px; right: 46px; z-index: 3; height: 28px; padding: 0 10px; display: grid; place-items: center; font-size: 12px; white-space: nowrap; border: 1px solid var(--line-2); border-radius: 8px; background: rgba(8, 30, 24, 0.92); color: var(--text-2); cursor: pointer; }
+.modal-act:hover { color: var(--text); background: rgba(255, 255, 255, 0.12); }
 /* the review window scrolls inside its own frame, so that the close button stays put */
 .review { max-height: calc(90vh - 46px); overflow: auto; }
 @keyframes rise { from { transform: translateY(24px) scale(0.96); opacity: 0; } }
