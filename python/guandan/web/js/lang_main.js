@@ -185,7 +185,6 @@ export default {
   '昵称已改成：{n}': 'Name changed to: {n}',
   '退出微信登录': 'Log out of WeChat',
   '微信登录会读取你的微信昵称和头像，用来显示你的玩家名称，并记住你开的牌桌。这些信息只存在这台服务器上。': 'Logging in with WeChat reads your WeChat name and avatar, to show them as your player name and to remember the tables you open. This information is stored on this server only.',
-  '用微信昵称': 'your WeChat name',
   '你已经在桌上': 'You are already at this table',
   '保存': 'Save',
   // 必须微信登录才能玩

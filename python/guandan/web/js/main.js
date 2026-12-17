@@ -466,9 +466,11 @@ async function viewSetup() {
           h('div', { class: 'start-line', style: { marginTop: '14px' } },
             h('span', { class: 'lbl' }, T('你的昵称')),
             nameInput,
-            locked ? h('span', { class: 'dim' }, T('用微信昵称')) : null,
-            h('button', { class: 'btn', title: T('模式、出牌时限、计分、服务设置、AI 设置都在这里'), onclick: openAdvanced }, T('高级设置')),
-            h('button', { class: 'btn primary', disabled: !models.length, onclick: start }, humans === 0 ? T('开始观战') : T('开桌'))),
+            // the two buttons always stay on one line (narrow screens: the whole group
+            // moves to the next line, the two of them together)
+            h('div', { class: 'start-btns' },
+              h('button', { class: 'btn', title: T('模式、出牌时限、计分、服务设置、AI 设置都在这里'), onclick: openAdvanced }, T('高级设置')),
+              h('button', { class: 'btn primary', disabled: !models.length, onclick: start }, humans === 0 ? T('开始观战') : T('开桌')))),
           warn,
         ),
       ),

@@ -65,3 +65,24 @@ def test_the_ai_log_shows_why_the_ai_played_that():
     # the win rate is not what the network knows: it must not show up anywhere
     assert "胜率" not in why, "the interface promises a win rate it does not have"
     assert "胜率" not in py, "the server promises a win rate it does not have"
+
+
+def test_the_ai_log_shows_the_plays_as_text_and_says_which_trick():
+    """The decisions are listed in one column: when it was played (trick and move), what it
+    played (words, not pictures) and why."""
+    src = source("table.js")
+    log = src[src.index("function showAiLog"):src.index("function showHelp")]
+    assert "aiMoveText(e" in log, "the plays are not written out"
+    assert "cardEl(" not in log, "the plays are still drawn as pictures"
+    assert "playCards(" not in log, "the plays are still drawn as pictures"
+    # the trick and the move number
+    assert "'第 {t} 轮 · 第 {n} 手'" in log, "the trick of the play is not shown"
+    assert "e.trick" in log and "e.i" in log, "the trick and the move number are missing"
+    # the text of a play: the kind of combination and the cards by rank and suit
+    assert "cardName(c)" in log, "the cards are not written out by rank and suit"
+    assert "sortCards(" in log, "the cards are not in order"
+    # one column
+    css = source("../css/app.css")
+    row = re.search(r"\.ai-decision \{[^}]*\}", css)
+    assert row, "the AI's decisions have no style"
+    assert "grid-template-columns" not in row.group(0), "the decisions are still in columns"

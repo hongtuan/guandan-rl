@@ -124,6 +124,15 @@ if (radios.length < 2) problems.push('the length of the game is not a pair of ra
 for (const t of ['下南', '右东', '上北', '左西']) {
   if (!text.includes(t)) problems.push('the seat ' + t + ' is missing');
 }
+// the WeChat name label is gone (the name field is locked instead)
+if (has('用微信昵称')) problems.push('the WeChat name label is still on the page');
+// the two buttons sit on one line: they are in the same group
+const group = all.find((n) => (n.className || '').includes('start-btns'));
+if (!group) problems.push('the buttons are not grouped');
+else {
+  const gt = textOf(group);
+  if (!gt.includes('高级设置') || !gt.includes('开桌')) problems.push('the two buttons are not in the same group');
+}
 // the start button opens a table
 const btn = all.find((n) => n.tagName === 'BUTTON' && textOf(n).trim() === '开桌');
 if (!btn) problems.push('no start button');

@@ -899,6 +899,8 @@ class Room:
         why = (info or {}).get("why")
         entry = {
             "i": len(self.game.history()),
+            # 第几轮（墩）：决策的时候这一轮还没结束，所以引擎的轮号就是这一手所属的轮
+            "trick": int(self.game.trick_id) + 1,
             "seat": p,
             "move": dict(self.move_info(kind, key, cards)),
             "reason": reason,

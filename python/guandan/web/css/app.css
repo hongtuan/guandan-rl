@@ -187,6 +187,8 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .start-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .start-line .lbl { font-size: 13px; color: var(--text-2); white-space: nowrap; }
 .start-line input[type=text] { flex: 0 1 150px; width: auto; }
+/* the two buttons always sit on one line together (narrow screens: the group wraps) */
+.start-btns { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; margin-left: auto; }
 .choice-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .choice-desc { display: none; }
 .choice {
@@ -519,9 +521,10 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .hist-row .acts { display: flex; gap: 6px; flex-wrap: wrap; }
 .hist-row .acts .btn { text-decoration: none; }
 .review-note { font-size: 13px; color: var(--text-2); text-align: center; margin: 4px 0; line-height: 1.5; white-space: pre-wrap; }
-/* the AI's decisions: the cards on the left, the reasoning on the right */
-.ai-decision { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; padding: 8px 12px; border-radius: 10px; background: rgba(0, 0, 0, 0.2); }
-.ai-decision .cards { display: flex; gap: 3px; flex-wrap: wrap; }
+/* the AI's decisions: one column — when it played, what it played, why */
+.ai-decision { display: grid; gap: 4px; padding: 8px 12px; border-radius: 10px; background: rgba(0, 0, 0, 0.2); }
+.ai-decision .ai-when { font-size: 11px; color: var(--text-3); }
+.ai-decision .ai-move { font-size: 14px; color: var(--text); font-family: var(--serif); }
 .ai-why { display: grid; gap: 3px; font-size: 13px; line-height: 1.5; min-width: 0; }
 .ai-why .why-lead { color: var(--brass-hi); }
 .ai-why .why-line { color: var(--text-2); }

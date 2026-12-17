@@ -442,3 +442,25 @@ def test_an_old_record_without_the_decisions_still_reads():
     back = history.read_record(name)
     assert back["move_count"] >= 0
     assert "ai_log" not in back
+
+
+def test_the_decision_says_which_trick_it_was():
+    """The decisions say which trick (轮) the play belongs to."""
+    r = make_room()
+    g = r.game
+    p = g.current
+    mv = g.legal_moves()[0]
+    a_decision(r, p, mv)
+    assert r.ai_log[p][-1]["trick"] == 1, "the first play is in the first trick"
+    # play the round: the trick number grows (a trick ends when everybody else passed)
+    for _ in range(40):
+        if g.phase >= 2:
+            break
+        p = g.current
+        mv = g.legal_moves()[0]
+        a_decision(r, p, mv)
+        r._apply(p, (mv[0], mv[1], list(mv[2])))
+    tricks = [e["trick"] for e in r.ai_log_entries()]
+    assert tricks == sorted(tricks), tricks
+    assert tricks[-1] > 1, "the trick number did not grow"
+    assert max(tricks) <= len(tricks), "more tricks than plays"

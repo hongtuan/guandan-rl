@@ -462,8 +462,11 @@ export function openReview(rec, opts = {}) {
     noteBox.el.style.display = '';
     const who = seatName(rec, mv.seat) || T('玩家');
     const what = mv.pass ? T('过') : tr(mv.desc || '');
-    aiHead.textContent = T('第 {n} 手 · {who} · {what}', { n: idx + 1, who, what });
     const ent = aiByIndex.get(idx);
+    // AI 走的那一手：服务器记着它是第几轮（墩）
+    aiHead.textContent = ent && ent.trick
+      ? T('第 {t} 轮 · 第 {n} 手 · {who} · {what}', { t: ent.trick, n: idx + 1, who, what })
+      : T('第 {n} 手 · {who} · {what}', { n: idx + 1, who, what });
     if (ent) {
       whyLines(ent).forEach((line, i) => {
         aiBox.appendChild(h('div', { class: i === 0 ? 'why-lead' : (i === 1 ? 'why-line' : 'why-alt') }, line));

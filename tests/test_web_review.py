@@ -287,7 +287,7 @@ const rec = {
   ],
   ai_log: [
     {
-      i: 0, seat: 2,
+      i: 0, seat: 2, trick: 3,
       move: { kind: 1, key: 0, cards: [3], desc: '单张 2' },
       reason: { code: 'net' }, source: 'net',
       why: { value_kind: 'levels', q: 0.42, alt_q: 0.38, top_q: 0.42, gap: 0.04, count: 12,
@@ -373,6 +373,7 @@ def test_the_review_shows_why_the_ai_played_that(tmp_path):
     assert "局势：" in why, why
     assert "手牌：" in why, why
     assert "AI 北" in got["head"], got
+    assert "3 轮" in got["head"], got      # which trick it was
 
 
 def test_the_review_shows_the_note_of_a_step(tmp_path):

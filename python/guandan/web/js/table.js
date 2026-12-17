@@ -1297,9 +1297,11 @@ export function mountTable(app, roomId, watch) {
     }
     for (const e of entries) {
       const row = h('div', { class: 'ai-decision' });
-      const cards = h('div', { class: 'cards' });
-      for (const c of playCards(e.move.cards || [], s ? s.level : 0, e.move.kind, e.move.key)) cards.appendChild(cardEl(c, { level: s ? s.level : 0, size: 'm' }));
-      row.appendChild(cards);
+      // 第几轮 · 第几手
+      row.appendChild(h('div', { class: 'ai-when' },
+        T('第 {t} 轮 · 第 {n} 手', { t: e.trick || 1, n: (e.i || 0) + 1 })));
+      // 出了什么：文字说（不画牌）
+      row.appendChild(h('div', { class: 'ai-move' }, aiMoveText(e, s ? s.level : 0)));
       // the conclusion, the numbers behind it and what else the AI weighed
       const why = h('div', { class: 'ai-why' });
       const lines = whyLines(e);
@@ -1312,6 +1314,15 @@ export function mountTable(app, roomId, watch) {
     box.appendChild(list);
     box.appendChild(h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => m.close() }, T('关闭'))));
     const m = modal(box, { onClose: () => {} });
+  }
+
+  // 出的牌用文字说：牌型 + 牌点数花色；没出就是「过」
+  function aiMoveText(e, level) {
+    const mv = (e || {}).move || {};
+    const cards = mv.cards || [];
+    if (!cards.length) return T('过');
+    const names = sortCards(cards, level).map((c) => cardName(c)).join(' ');
+    return T('{desc}：{cards}', { desc: tr(mv.desc || ''), cards: names });
   }
 
   function showHelp() {
