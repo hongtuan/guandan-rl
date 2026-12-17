@@ -83,7 +83,7 @@ export function handLine(w) {
   if (w.dead_after) bits.push(T('{n} 张孤牌', { n: w.dead_after }));
   if (w.bombs_after) bits.push(T('留 {n} 个炸弹', { n: w.bombs_after }));
   if (w.sfs_after) bits.push(T('留 {n} 条同花顺', { n: w.sfs_after }));
-  return bits.length ? T('手牌：{b}', { b: bits.join(T('、')) }) : '';
+  return bits.length ? T('手牌：{b}', { b: bits.join('、') }) : '';
 }
 
 // The numbers behind the decision: the score, the position and the hand afterwards.

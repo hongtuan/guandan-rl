@@ -48,3 +48,20 @@ def test_the_ai_log_button_shows_a_log_instead_of_a_question_mark():
     # and it is drawn small enough to fit the round button
     css = source("../css/app.css")
     assert re.search(r"\.ailog svg \{[^}]*width:[^}]*\}", css), "the icon has no size"
+
+
+def test_the_ai_log_shows_why_the_ai_played_that():
+    """The decisions carry the numbers behind them (why.js), and the wording is the same
+    as the server's (the text that goes into the record file)."""
+    src = source("table.js")
+    assert "from './why.js'" in src, "the reasoning is not imported"
+    assert "whyLines(e)" in src, "the log does not show the reasoning"
+    why = source("why.js")
+    for word in ("期望升级", "局势：", "手牌：", "没选："):
+        assert word in why, f"the wording of {word} is missing in the interface"
+    py = source("../../explain.py")
+    for word in ("期望升级", "局势：", "手牌：", "没选："):
+        assert word in py, f"the wording of {word} is missing on the server"
+    # the win rate is not what the network knows: it must not show up anywhere
+    assert "胜率" not in why, "the interface promises a win rate it does not have"
+    assert "胜率" not in py, "the server promises a win rate it does not have"
