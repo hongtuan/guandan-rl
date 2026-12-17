@@ -238,7 +238,8 @@ python -m maturin build --release --out dist
 - **出手下标 `i`**：决策在出牌**之前**记下 ⇒ `len(game.history())` 正好是这手牌
   在记录 `moves` 数组里的下标 ⇒ 复盘窗口对着 `moves[i]` 显示。
 - **谁能写点评**：房主 / 微信登录的人 / **局域网上的任何人**（局域网上微信登录
-  用不了）；从公网入口进来的未登录游客**只读**（`app.py` 的 `can_write_note`）。
+  用不了）；从公网入口进来的未登录游客**只读** —— 除非房主把「限制游客用辅助功能」
+  关掉（`app.py` 的 `can_write_note`）。
 - 代码：`python/guandan/explain.py`（数据 + 中文说法）、`web/js/why.js`（本地化说法）。
 - 防回归：`tests/test_ai_thinking.py`（12 例）、`tests/test_history.py`（+5）、
   `tests/test_room_comment.py`（+11）、`tests/test_web_review.py`（+2）。

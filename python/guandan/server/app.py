@@ -842,11 +842,14 @@ def can_write_note(request: Request) -> bool:
     The host and the players logged in with WeChat may; so may everybody on the local
     network, because WeChat login does not work there (the callback only goes to the
     configured public domain) and the local network is where the tables are played.
-    A guest coming in through the public entrance may only read."""
+    A guest coming in through the public entrance may only write when the host has not
+    turned the guest restrictions on (the same switch as the other helper features)."""
     idt = ident(request)
     if idt.get("admin") or idt.get("user"):
         return True
-    return not idt.get("public")
+    if not idt.get("public"):
+        return True
+    return not perm.load().get("guest_restrict")
 
 
 @app.post("/api/history/note")

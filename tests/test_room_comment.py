@@ -338,3 +338,33 @@ def test_the_history_endpoint_refuses_a_file_that_is_not_a_record():
         app_mod.api_history_note({"name": "../../etc/passwd", "i": 0, "text": "x"},
                                  FakeRequest())
     assert e.value.status_code == 404
+
+
+def test_who_may_write_a_note(monkeypatch, tmp_path):
+    """The host and the players logged in with WeChat may write; a guest coming in through
+    the public site may not (unless the host has turned the guest restrictions off); on the
+    local network everybody may, because WeChat login does not work there."""
+    from guandan.server import app as app_mod
+    from guandan.server import perm
+
+    monkeypatch.setenv("GUANDAN_HOME", str(tmp_path))
+
+    def as_user(user=None, admin=False, public=True):
+        monkeypatch.setattr(app_mod, "ident", lambda request: {
+            "user": user, "admin": admin, "device": "", "public": public,
+            "host": "1.2.3.4", "token": None, "local": False})
+
+    perm.update(guest_restrict=True)
+    as_user()
+    assert app_mod.can_write_note(FakeRequest()) is False, "a guest may not write"
+    as_user(admin=True)
+    assert app_mod.can_write_note(FakeRequest()) is True, "the host may write"
+    as_user(user={"uid": "u"})
+    assert app_mod.can_write_note(FakeRequest()) is True, "a logged-in player may write"
+    as_user(public=False)
+    assert app_mod.can_write_note(FakeRequest()) is True, "the local network may write"
+
+    # the host can turn the guest restrictions off
+    perm.update(guest_restrict=False)
+    as_user()
+    assert app_mod.can_write_note(FakeRequest()) is True
