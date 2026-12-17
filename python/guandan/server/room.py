@@ -354,6 +354,10 @@ class Room:
             # 重玩这局：AI 重新想，录像里的决策不作数
             # （录像回放时磁带还在 ⇒ 决策记录留着，回放时看的就是它）
             self.ai_log = {}
+        elif self.replay_rec is not None:
+            # 录像回放：重新装一遍录像里的决策（新桌子的 AI 在装载之前已经想过一手，
+            # 那是这张桌的，不是录像里的，混在一起会看出错的手）
+            self.load_ai_log(self.replay_rec.get("ai_log"))
         self.new_event({"type": "deal", "replay": True})
         await self.broadcast()
 
@@ -777,6 +781,7 @@ class Room:
             "tape": self.tape is not None,   # a recording is played back
             "tape_paused": self.tape_paused,   # the playback is paused
             "tape_ai": self.tape_ai_seats(),   # the seats whose decisions the recording has
+            "tape_shown": self.tape_shown,   # how many moves the playback has played
         }
         lm = g.last_move()
         st["last_move"] = dict(self.move_info(*lm), player=g.last_player) if lm else None
@@ -1341,11 +1346,9 @@ class Room:
             if p < 0 or p > 3:
                 return
             log = self.ai_log.get(p, [])
-            if self.tape is not None:
-                # 回放：只给已经放出来的那几手（和真打牌时一样）
-                log = [e for e in log if int(e.get("i", 0)) < self.tape_shown]
             await self.send(ws, {"type": "ai_log", "seat": p, "log": log,
                                  "seq": self.seq,
+                                 "shown": self.tape_shown,
                                  "name": self.tape_names.get(p, "") if self.tape is not None else ""})
             return
         if act == "tape_pause":

@@ -169,7 +169,7 @@ export function mountTable(app, roomId, watch) {
       return;
     }
     if (m.type === 'ai_log') {
-      showAiLog(m.seat, m.log, m.name);
+      showAiLog(m.seat, m.log, m.name, m.shown);
       return;
     }
     if (m.type === 'ai_timeout') {
@@ -1295,17 +1295,23 @@ export function mountTable(app, roomId, watch) {
   }
 
   // What an AI played and why: the button next to its avatar opens this.
-  function showAiLog(seat, log, recName) {
+  function showAiLog(seat, log, recName, shown) {
     const s = S.s;
     // 回放时，录像里的那个人的名字才是对的（桌上的座位名是现在这张桌的）
     const name = recName ? tr(recName) : nameOf(seat);
     const box = h('div');
     box.appendChild(h('h2', {}, T('{name} 的出牌记录', { name })));
-    box.appendChild(h('div', { class: 'sub' }, s && s.tape ? T('录像回放：这是当时 AI 这么出的原因。') : T('每一手牌和 AI 这么出的原因。')));
+    box.appendChild(h('div', { class: 'sub' }, s && s.tape
+      ? T('录像回放：这是当时 AI 这么出的原因（回放已放到第 {n} 手）。', { n: shown || 0 })
+      : T('每一手牌和 AI 这么出的原因。')));
     const list = h('div', { class: 'result-list' });
     const entries = (log || []).slice().reverse();
     if (!entries.length) {
-      list.appendChild(h('div', { class: 'muted' }, T('还没有出牌记录。')));
+      // 回放时窗口是空的，多半是这一局本来就没有 AI 的决策（老版本记的牌局，
+      // 或者这一局没有 AI 参与）—— 说清楚，别让人以为功能坏了
+      list.appendChild(h('div', { class: 'muted' }, s && s.tape
+        ? T('这一局没有留下 AI 的决策记录（老版本记的牌局，或这一局没有 AI 参与）。')
+        : T('还没有出牌记录。')));
     }
     for (const e of entries) {
       const row = h('div', { class: 'ai-decision' });

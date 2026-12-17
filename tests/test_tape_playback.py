@@ -170,13 +170,16 @@ def test_the_decisions_of_the_recording_are_given_to_the_viewer():
     asyncio.run(table.handle(-1, ws, {"action": "ai_log", "seat": 1}))
     out = [m for m in ws.sent if m.get("type") == "ai_log"]
     assert len(out) == 1
-    # nothing has been played yet => no decisions
-    assert out[0]["log"] == []
+    # the decisions of the recording are there, even before the playback played a move
+    assert [e["i"] for e in out[0]["log"]] == [0, 1]
     assert out[0]["name"] == "乙"          # the name of the recording, not of the table
 
 
-def test_only_the_moves_that_were_played_are_shown():
-    """During the playback the decisions come out one by one, like in a real game."""
+def test_the_whole_recorded_history_is_shown_during_the_playback():
+    """回放时给的是**整份**决策记录（录像里全有）。
+
+    用户要的是「各玩家的出牌决策历史」—— 只给已经放出来的那几手，回放刚起步时
+    窗口是空的，看着就像功能没做。"""
     r = make_room()
     assert play_the_round(r)
     rec = history.build_record(r)
@@ -194,11 +197,31 @@ def test_only_the_moves_that_were_played_are_shown():
         out = [m for m in ws.sent if m.get("type") == "ai_log"][-1]
         return [e["i"] for e in out["log"]]
 
-    assert ask() == []
-    table.tape_shown = 1
-    assert ask() == [0]
+    assert ask() == [0, 1, 2], "the decisions of the recording are not shown"
+    table.tape_shown = 1        # the playback has played one move
+    assert ask() == [0, 1, 2], "the decisions must not depend on how far the playback got"
+    # and how far the playback got is told to the frontend
     table.tape_shown = 3
-    assert ask() == [0, 1, 2]
+    asyncio.run(table.handle(-1, ws, {"action": "ai_log", "seat": 1}))
+    out = [m for m in ws.sent if m.get("type") == "ai_log"][-1]
+    assert out["shown"] == 3, out
+
+
+def test_the_decisions_of_the_new_table_do_not_mix_into_the_recording():
+    """新桌子的 AI 在装载之前已经想过一手 —— 那是这张桌的，不是录像里的。
+
+    重放的时候要把录像里的决策重新装一遍（不然会看出错的手）。"""
+    r = make_room()
+    assert play_the_round(r)
+    rec = history.build_record(r)
+    rec["ai_log"] = [{"i": 0, "seat": 1, "move": {"kind": 1, "key": 0, "cards": [1]}, "why": {}}]
+    table = make_room()
+    table.load_record(rec)
+    # the AI of the new table thinks once before the recording is put on the table
+    table.ai_log.setdefault(2, []).append({"i": 0, "seat": 2, "move": {}, "why": {}})
+    asyncio.run(table.do_replay())
+    assert [e["i"] for e in table.ai_log.get(1, [])] == [0], "the recording's decisions are gone"
+    assert 2 not in table.ai_log, "the new table's decision is mixed into the recording"
 
 
 def test_a_round_played_again_has_no_decisions_of_the_recording():
@@ -263,7 +286,8 @@ def test_the_decisions_of_the_recording_are_reachable_from_the_table():
     src = js("table.js")
     assert "s.tape_ai || []" in src, "the button is not given to the recorded players"
     assert "if (st.kind === 'ai' || taped)" in src
-    assert "showAiLog(m.seat, m.log, m.name)" in src, "the name of the recording is not used"
+    assert "showAiLog(m.seat, m.log, m.name, m.shown)" in src, \
+        "the name of the recording is not used"
     # the wording is in the translation table as well
     lang = js("lang_table.js")
     assert "'暂停回放'" in lang and "'继续回放'" in lang
