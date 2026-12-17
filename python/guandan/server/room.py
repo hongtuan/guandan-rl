@@ -9,6 +9,7 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 
 from .. import _core
+from .. import explain
 from .. import scoring
 from ..agents import GameAgent, RuleAgent, ENDGAME_FAST, ENDGAME_DEEP, RULE_FUSED
 from . import accounts
@@ -159,6 +160,8 @@ class Room:
         # the round that just ended, as it was when it ended (the result dialog saves it)
         self.ended_game = None
         self.ended_score: dict | None = None
+        # ... and what the AI decided in that round (the review shows it)
+        self.ended_ai_log: list | None = None
         # the file the server wrote for that round on its own ("记录牌局历史"): a comment
         # the player writes afterwards goes into that file
         self.ended_record_file = ""
@@ -278,7 +281,6 @@ class Room:
         self.review = None
         self.deadline = None
         self.turn_started = None
-        self.ai_log = {}
         self.tape = None      # the cards are different now, a recording does not fit them
         self.snapshot_round()   # the re-dealt cards are the ones a replay must give
         self.ended_start = None  # the round that was thrown away is not replayable any more
@@ -301,6 +303,7 @@ class Room:
         self.manual_note = ""  # the note of a player belongs to one round only
         self.round_comment = ""
         self.base_score = list(self.score)
+        self.ai_log = {}   # the AI's decisions belong to the round they were made in
 
     @property
     def round_no(self):
@@ -411,7 +414,8 @@ class Room:
                 traceback.print_exc()
         # no file of its own for this round: write it now, with the comment in it
         rec = history.build_record(self, include_history=True, source="manual",
-                                   game=self.ended_game, score=self.ended_score)
+                                   game=self.ended_game, score=self.ended_score,
+                                   ai_log=self.ended_ai_log)
         base = history.auto_note(rec)
         if self.manual_note:
             base = f"{self.manual_note}\n{base}"
@@ -420,6 +424,38 @@ class Room:
         self.ended_record_file = name
         self.ended_record_note = base
         return name, path, False
+
+    def note_round(self, i: int, text: str, by: str = "") -> tuple[str, str]:
+        """A note on one move of the round that just ended (the 复盘 window writes them
+        there). It goes into the record file of that round: the file the server wrote for
+        it, or one written now when the table does not record the history automatically
+        (a note is never lost).
+
+        Returns (file name, full path)."""
+        if self.ended_game is None:
+            raise ValueError("还没有打完的一局牌")
+        i = int(i)
+        rec = None
+        if self.ended_record_file:
+            try:
+                rec = history.read_record(self.ended_record_file)
+            except Exception:
+                rec = None
+        if rec is None:
+            rec = history.build_record(self, include_history=True, source="manual",
+                                       game=self.ended_game, score=self.ended_score,
+                                       ai_log=self.ended_ai_log or [])
+            rec["note"] = self.ended_note(rec)
+            name, _ = history.write_record(rec, source="manual")
+            self.ended_record_file = name
+            self.ended_record_note = rec["note"]
+            rec = history.read_record(name)
+        moves = rec.get("moves") or []
+        if not (0 <= i < len(moves)):
+            raise ValueError("这一步不在这一局里")
+        history.set_note(rec, i, text, by=by)
+        path = history.rewrite_record(self.ended_record_file, rec)
+        return self.ended_record_file, path
 
     def save_round(self, note: str = "", include_history: bool = True,
                    ended: bool = False) -> tuple[str, str]:
@@ -430,7 +466,8 @@ class Room:
         game = self.ended_game if (ended and self.ended_game is not None) else None
         score = self.ended_score if (ended and self.ended_score is not None) else None
         rec = history.build_record(self, note=note, include_history=include_history,
-                                   source="manual", game=game, score=score)
+                                   source="manual", game=game, score=score,
+                                   ai_log=self.ended_ai_log if ended else None)
         name, path = history.write_record(rec, source="manual")
         if note and not ended:
             self.manual_note = note   # the automatic record of this round keeps it too
@@ -444,7 +481,8 @@ class Room:
         if self.ended_game is None:
             raise ValueError("还没有打完的一局牌")
         rec = history.build_record(self, include_history=True, source="review",
-                                   game=self.ended_game, score=self.ended_score)
+                                   game=self.ended_game, score=self.ended_score,
+                                   ai_log=self.ended_ai_log)
         rec["note"] = self.ended_note(rec)
         return rec
 
@@ -811,6 +849,7 @@ class Room:
             # the round that just ended: the result dialog can still save it
             self.ended_game = g.copy()
             self.ended_score = self.score_state()
+            self.ended_ai_log = self.ai_log_entries()
             if self.record_history:
                 self.save_round_history()   # 记录牌局历史: every round is written to the server
         elif g.trick_id != before_trick:
@@ -832,19 +871,40 @@ class Room:
             moves = g.legal_moves()
             return moves[g.rule_choice()], {"source": "net", "reason": {"code": "forced"}, "alts": []}
 
+    def ai_log_entries(self) -> list:
+        """Every AI decision of the running round, in the order the moves were played.
+
+        The log is kept per seat (the table asks for one seat at a time); the record of
+        the round wants them all, in the order of the moves."""
+        out = []
+        for seat in sorted(self.ai_log):
+            out.extend(self.ai_log[seat])
+        out.sort(key=lambda e: e.get("i", 0))
+        return out
+
     def record_decision(self, p, mv, info):
-        """Keep what the AI decided and why, so that the table can show it when asked."""
+        """Keep what the AI decided and why, so that the table can show it when asked.
+
+        The entry also knows **which move of the round it is** (`i`): the decision is
+        recorded before the move is played, so the number of moves so far is exactly the
+        index the move gets in the record of the round (see history.build_record)."""
         kind, key, cards = mv[0], mv[1], list(mv[2])
         alts = []
         for a in ((info or {}).get("alts") or []):
             alt = dict(a)
             alt["desc"] = self.move_info(a.get("kind", 0), a.get("key", 0), a.get("cards") or [])["desc"]
             alts.append(alt)
+        reason = (info or {}).get("reason") or {"code": (info or {}).get("source", "net")}
+        source = (info or {}).get("source", "net")
+        why = (info or {}).get("why")
         entry = {
+            "i": len(self.game.history()),
             "seat": p,
             "move": dict(self.move_info(kind, key, cards)),
-            "reason": (info or {}).get("reason") or {"code": (info or {}).get("source", "net")},
-            "source": (info or {}).get("source", "net"),
+            "reason": reason,
+            "source": source,
+            "why": why,
+            "text": explain.explain(why, reason, source, alts),
             "alts": alts,
             "round": self.game.round_no,
         }

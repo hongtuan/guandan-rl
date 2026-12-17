@@ -836,6 +836,51 @@ def api_history():
     return {"dir": history.history_dir(), "files": history.list_records()}
 
 
+def can_write_note(request: Request) -> bool:
+    """Who may write a note on a recorded round.
+
+    The host and the players logged in with WeChat may; so may everybody on the local
+    network, because WeChat login does not work there (the callback only goes to the
+    configured public domain) and the local network is where the tables are played.
+    A guest coming in through the public entrance may only read."""
+    idt = ident(request)
+    if idt.get("admin") or idt.get("user"):
+        return True
+    return not idt.get("public")
+
+
+@app.post("/api/history/note")
+def api_history_note(body: dict, request: Request):
+    """A note on one move of a recorded round (the 复盘 window writes them there).
+
+    The note goes into the record file itself, so it travels with the record."""
+    name = str(body.get("name") or "")
+    try:
+        i = int(body.get("i"))
+    except Exception:
+        raise HTTPException(400, "这一步的编号不对")
+    if not can_write_note(request):
+        raise HTTPException(403, "只有登录了的玩家可以写点评")
+    try:
+        rec = history.read_record(name)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    moves = rec.get("moves") or []
+    if not (0 <= i < len(moves)):
+        raise HTTPException(400, "这一步不在这一局里")
+    text = str(body.get("text") or "")
+    if len(text.strip()) > history.NOTE_MAX:
+        raise HTTPException(400, f"点评太长了（最多 {history.NOTE_MAX} 字）")
+    user = ident(request).get("user") or {}
+    by = accounts.display_name(user) or "玩家"
+    history.set_note(rec, i, text, by=by)
+    try:
+        history.rewrite_record(name, rec)
+    except Exception as e:
+        raise HTTPException(500, f"点评保存失败：{e}")
+    return rec
+
+
 @app.post("/api/room/comment")
 def api_room_comment(body: dict, request: Request):
     """Put the player's comment on the round that just ended into the record file.
@@ -858,6 +903,37 @@ def api_room_comment(body: dict, request: Request):
         raise HTTPException(500, f"点评保存失败：{e}")
     return {"file": name, "size": os.path.getsize(path), "url": f"/api/history/{name}",
             "dir": history.history_dir(), "updated": updated}
+
+
+@app.post("/api/room/note")
+def api_room_note(body: dict, request: Request):
+    """A note on one move of the round that just ended (the 复盘 window writes them there).
+
+    The note goes into the record file of that round: the file the server wrote for it, or
+    one written now (the same as the comment on the round)."""
+    r = get_room(body.get("room"))
+    if r is None:
+        raise HTTPException(404, "这张牌桌不存在或已经关闭")
+    if r.seat_of_token(body.get("token")) is None and not r.can_manage(ident(request)):
+        raise HTTPException(403, "只有桌上的玩家或房主可以点评")
+    if not can_write_note(request):
+        raise HTTPException(403, "只有登录了的玩家可以写点评")
+    try:
+        i = int(body.get("i"))
+    except Exception:
+        raise HTTPException(400, "这一步的编号不对")
+    text = str(body.get("text") or "")
+    if len(text.strip()) > history.NOTE_MAX:
+        raise HTTPException(400, f"点评太长了（最多 {history.NOTE_MAX} 字）")
+    seat = r.seat_of_token(body.get("token"))
+    by = r.seats[seat].name if seat is not None else ""
+    try:
+        name, path = r.note_round(i, text, by=by)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(500, f"点评保存失败：{e}")
+    return {"file": name, "size": os.path.getsize(path), "url": f"/api/history/{name}"}
 
 
 @app.post("/api/room/review")

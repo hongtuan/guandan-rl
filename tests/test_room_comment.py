@@ -207,3 +207,134 @@ def test_an_empty_comment_is_refused():
         comment(r, token=token, note="   ")
     assert e.value.status_code == 400
     assert len(the_files()) == 1      # the automatic file is still the only one
+
+
+# ------------------------------------------------------------------ the note on one move
+def test_a_note_on_one_move_goes_into_the_file():
+    """The note on a step of the replay goes into the record file of that round."""
+    r = make_room(record_history=True)
+    assert play_the_round(r)
+    name = the_files()[0]
+    before = history.read_record(name)
+    assert before["move_count"] > 0
+
+    file_name, path = r.note_round(0, "这手接早了", by="小明")
+    assert file_name == name, "the note went into another file"
+    after = history.read_record(name)
+    assert after["notes"]["0"]["text"] == "这手接早了"
+    assert after["notes"]["0"]["by"] == "小明"
+    assert after["notes"]["0"]["at"], "the note has no time on it"
+    assert after["moves"] == before["moves"], "the moves must not change"
+
+
+def test_a_note_on_a_move_that_is_not_there_is_refused():
+    r = make_room(record_history=True)
+    assert play_the_round(r)
+    with pytest.raises(ValueError):
+        r.note_round(9999, "这一步不存在")
+    with pytest.raises(ValueError):
+        r.note_round(-1, "这一步不存在")
+
+
+def test_an_empty_note_takes_the_old_one_away():
+    r = make_room(record_history=True)
+    assert play_the_round(r)
+    name = the_files()[0]
+    r.note_round(1, "先写一句")
+    r.note_round(1, "")
+    rec = history.read_record(name)
+    assert not (rec.get("notes") or {}).get("1")
+
+
+def test_a_note_needs_a_round_that_ended():
+    r = make_room(record_history=True)
+    with pytest.raises(ValueError):
+        r.note_round(0, "还没打完")
+
+
+def test_the_note_of_a_move_survives_a_comment_on_the_round():
+    r = make_room(record_history=True)
+    assert play_the_round(r)
+    name = the_files()[0]
+    r.note_round(2, "这一步的点评")
+    r.comment_round("整局的一句话")
+    rec = history.read_record(name)
+    assert rec["notes"]["2"]["text"] == "这一步的点评"
+    assert rec["note"].startswith("整局的一句话")
+
+
+def test_a_table_without_the_automatic_record_gets_the_file_written_for_a_note():
+    r = make_room(record_history=False)
+    assert play_the_round(r)
+    assert the_files() == []
+    name, path = r.note_round(0, "没有自动记录，但这句话也得留下")
+    assert len(the_files()) == 1
+    rec = history.read_record(name)
+    assert rec["notes"]["0"]["text"] == "没有自动记录，但这句话也得留下"
+
+
+# ------------------------------------------------------------------ the endpoints
+def note_on_a_move(room, token=None, i=0, text="这一步的点评", request=None):
+    from guandan.server import app as app_mod
+
+    app_mod.STATE["rooms"][room.id] = room
+    try:
+        return app_mod.api_room_note(
+            {"room": room.id, "token": token, "i": i, "text": text},
+            request or FakeRequest())
+    finally:
+        app_mod.STATE["rooms"].pop(room.id, None)
+
+
+def test_the_endpoint_puts_the_note_into_the_file():
+    r = make_room(record_history=True, human=True)
+    assert play_the_round(r)
+    seat, token = r.join(0, "玩家")
+    out = note_on_a_move(r, token=token, i=0, text="这手该过")
+    assert out["file"] == the_files()[0]
+    rec = history.read_record(out["file"])
+    assert rec["notes"]["0"]["text"] == "这手该过"
+
+
+def test_only_the_players_or_the_host_may_write_a_note():
+    from fastapi import HTTPException
+
+    r = make_room(record_history=True, human=True)
+    assert play_the_round(r)
+    with pytest.raises(HTTPException) as e:
+        note_on_a_move(r)
+    assert e.value.status_code == 403
+
+
+def test_a_note_on_a_step_that_is_not_there_is_refused():
+    from fastapi import HTTPException
+
+    r = make_room(record_history=True, human=True)
+    assert play_the_round(r)
+    seat, token = r.join(0, "玩家")
+    with pytest.raises(HTTPException) as e:
+        note_on_a_move(r, token=token, i=9999, text="不存在的一步")
+    assert e.value.status_code == 400
+
+
+def test_the_history_endpoint_puts_the_note_into_the_file():
+    from guandan.server import app as app_mod
+
+    r = make_room(record_history=True)
+    assert play_the_round(r)
+    name = the_files()[0]
+    rec = app_mod.api_history_note({"name": name, "i": 0, "text": "从记录里写"},
+                                   FakeRequest())
+    assert rec["notes"]["0"]["text"] == "从记录里写"
+    assert history.read_record(name)["notes"]["0"]["text"] == "从记录里写"
+
+
+def test_the_history_endpoint_refuses_a_file_that_is_not_a_record():
+    from fastapi import HTTPException
+
+    from guandan.server import app as app_mod
+
+    with pytest.raises(HTTPException) as e:
+        app_mod.api_history_note({"name": "../../etc/passwd", "i": 0, "text": "x"},
+                                 FakeRequest())
+    assert e.value.status_code == 404

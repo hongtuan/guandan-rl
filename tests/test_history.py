@@ -370,3 +370,75 @@ def test_a_recording_can_be_played_again_instead_of_played_back():
     assert table.round_no == rec["round_no"]
     # the round is ready to be played again: the same hands, the first player to move
     assert table.round_leader == rec["leader"]
+
+
+# ------------------------------------------------------------------ the AI's decisions in the record
+def a_decision(r, seat, mv):
+    """Record a decision the way the room does when the AI plays."""
+    r.record_decision(seat, mv, {"source": "net", "reason": {"code": "net"}, "alts": []})
+
+
+def test_the_decisions_of_the_ai_go_into_the_record():
+    r = make_room()
+    p = r.game.current
+    mv = r.game.legal_moves()[0]
+    a_decision(r, p, mv)
+    rec = history.build_record(r)
+    assert rec["ai_log"], "the decision is not in the record"
+    e = rec["ai_log"][0]
+    assert e["move"]["kind"] == mv[0]
+    assert e["reason"].get("code")
+    assert e["text"], "the decision has no word about it"
+
+
+def test_the_decision_lands_on_the_move_it_was_played_on():
+    """The decision is recorded before the move is played, so the number of moves so far
+    is exactly the index the move gets in the record."""
+    r = make_room()
+    g = r.game
+    p = g.current
+    mv = g.legal_moves()[0]
+    a_decision(r, p, mv)
+    r._apply(p, (mv[0], mv[1], list(mv[2])))
+    rec = history.build_record(r)
+    e = rec["ai_log"][0]
+    assert e["i"] == 0
+    assert rec["moves"][e["i"]]["i"] == e["i"]
+    assert rec["moves"][e["i"]]["seat"] == p
+
+
+def test_the_review_of_the_round_carries_the_decisions():
+    r = make_room()
+    p = r.game.current
+    mv = r.game.legal_moves()[0]
+    a_decision(r, p, mv)
+    assert play_the_round(r)
+    rec = r.ended_record()
+    assert rec["ai_log"], "the review does not carry the decisions"
+    assert rec["ai_log"][0]["i"] == 0
+    assert rec["ai_log"][0]["move"]["kind"] == mv[0]
+
+
+def test_the_decisions_of_a_round_do_not_leak_into_the_next_one():
+    r = make_room()
+    p = r.game.current
+    mv = r.game.legal_moves()[0]
+    a_decision(r, p, mv)
+    assert r.ai_log
+    r.snapshot_round()      # a new round begins
+    assert r.ai_log == {}, "the decisions of the round before are still there"
+
+
+def test_an_old_record_without_the_decisions_still_reads():
+    """The records written before this feature have no ai_log: they must still read."""
+    import json
+
+    r = make_room()
+    rec = history.build_record(r)
+    rec.pop("ai_log", None)
+    name = "gdh_2020_01_01_00_00_00.json"
+    with open(os.path.join(history.history_dir(), name), "w", encoding="utf-8") as f:
+        json.dump(rec, f, ensure_ascii=False)
+    back = history.read_record(name)
+    assert back["move_count"] >= 0
+    assert "ai_log" not in back

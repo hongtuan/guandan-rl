@@ -8,6 +8,38 @@
 import { T, tr } from './i18n.js';
 import { api, h, toast } from './util.js';
 
+// A note on one move of the round (the 复盘 window): the same box as the comment on the
+// whole round, but for one step of the replay.
+//
+// opts: { placeholder, maxlength, onSave }
+// onSave(text) is called when the button is pressed; it does the saving and says so
+// (the box does not know where the note goes).
+export function createNoteBox(opts) {
+  const { placeholder, maxlength = 200, onSave } = opts || {};
+  let value = '';
+  const ta = h('textarea', { class: 'note', rows: 2, maxlength,
+    placeholder: placeholder || T('给这一步写点点评…') });
+  ta.addEventListener('input', () => { value = ta.value; });
+  const btn = h('button', { class: 'btn small' }, T('保存点评'));
+  btn.onclick = async () => {
+    if (!onSave) return;
+    btn.disabled = true;
+    try {
+      await onSave(value.trim());
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  const el = h('div', { class: 'field' }, ta, h('div', { class: 'actions' }, btn));
+  return {
+    el,
+    ta,
+    btn,
+    get text() { return value; },
+    set text(v) { value = v || ''; if (ta.value !== value) ta.value = value; },
+  };
+}
+
 // opts: { room, token, onSaved }
 // returns { el, text, save } — el is the part to put into the dialog, text is what was
 // written, save puts it into the record file (and does nothing when the box is empty)

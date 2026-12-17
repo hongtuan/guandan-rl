@@ -176,22 +176,39 @@ RECORD = """
 """
 
 
-def run(tmp_path):
+def _modules(tmp_path):
+    """The javascript modules the review window needs, with the language stubbed out."""
     util = tmp_path / "util.mjs"
     src = open(os.path.join(JS_DIR, "util.js"), encoding="utf-8").read()
     util.write_text(src.replace("import { T, tr } from './i18n.js';",
-                                "const T = (s) => s; const tr = (s) => s;"))
+                                "const T = (s, v) => String(s).replace(/\\{(\\w+)\\}/g, (m, k) => (v && k in v ? String(v[k]) : m)); const tr = (s) => s;"))
     cards = tmp_path / "cards.mjs"
     csrc = open(os.path.join(JS_DIR, "cards.js"), encoding="utf-8").read()
     cards.write_text(csrc.replace("import { T, isEn } from './i18n.js';",
-                                  "const T = (s) => s; const isEn = false;"))
+                                  "const T = (s, v) => String(s).replace(/\\{(\\w+)\\}/g, (m, k) => (v && k in v ? String(v[k]) : m)); const isEn = false;"))
+    why = tmp_path / "why.mjs"
+    wsrc = open(os.path.join(JS_DIR, "why.js"), encoding="utf-8").read()
+    why.write_text(wsrc.replace("import { T, tr } from './i18n.js';",
+                                "const T = (s, v) => String(s).replace(/\\{(\\w+)\\}/g, (m, k) => (v && k in v ? String(v[k]) : m)); const tr = (s) => s;"))
+    comment = tmp_path / "comment.mjs"
+    msrc = open(os.path.join(JS_DIR, "comment.js"), encoding="utf-8").read()
+    comment.write_text(msrc.replace("import { T, tr } from './i18n.js';",
+                                    "const T = (s, v) => String(s).replace(/\\{(\\w+)\\}/g, (m, k) => (v && k in v ? String(v[k]) : m)); const tr = (s) => s;")
+                               .replace("from './util.js';", "from './util.mjs';"))
     history = tmp_path / "history.mjs"
     hsrc = open(os.path.join(JS_DIR, "history.js"), encoding="utf-8").read()
     history.write_text(hsrc.replace("import { T, tr } from './i18n.js';",
-                                    "const T = (s) => s; const tr = (s) => s;")
+                                    "const T = (s, v) => String(s).replace(/\\{(\\w+)\\}/g, (m, k) => (v && k in v ? String(v[k]) : m)); const tr = (s) => s;")
                             .replace("from './cards.js';", "from './cards.mjs';")
+                            .replace("from './why.js';", "from './why.mjs';")
+                            .replace("from './comment.js';", "from './comment.mjs';")
                             .replace("import { api, toast, h, modal } from './util.js';",
                                      "import { api, toast, h, modal } from './util.mjs';"))
+    return util, cards, history, why
+
+
+def run(tmp_path):
+    util, cards, history, _ = _modules(tmp_path)
     script = tmp_path / "check.mjs"
     script.write_text(STUB + CHECK)
     res = subprocess.run([node, str(script), str(history), str(cards)],
@@ -247,3 +264,118 @@ def test_the_record_list_has_a_replay_button():
     assert "async function replayRecord" in main, "there is no handler for the replay button"
     assert "replay: true" in main, "the round is played back instead of played again"
     assert "onReplay: replayRecord" in main, "the record list does not know about the replay button"
+
+
+# ------------------------------------------------------------------ the AI's reasoning in the review
+CHECK_WHY = """
+const { openReview } = await import(process.argv[2]);
+
+const hands = {
+  '0': [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32, 33, 34],
+  '1': [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32, 33, 34],
+  '2': [3, 3, 12, 13, 14, 15, 8, 9, 10, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32, 33, 34, 36, 52, 53],
+  '3': [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32, 33, 34],
+};
+const rec = {
+  format: 'guandan-round-record', version: 1, level: 0, level_name: '2', match_no: 1, round_no: 1,
+  created_at: '2026-12-17T14:00:00',
+  seats: [{ seat: 0, name: '玩家' }, { seat: 1, name: 'AI 东' }, { seat: 2, name: 'AI 北' }, { seat: 3, name: 'AI 西' }],
+  hands,
+  moves: [
+    { i: 0, seat: 2, kind: 1, cards: [3], desc: '单张 2', pass: false, trick: 0 },
+    { i: 1, seat: 0, kind: 0, cards: [], desc: '过', pass: true, trick: 0 },
+  ],
+  ai_log: [
+    {
+      i: 0, seat: 2,
+      move: { kind: 1, key: 0, cards: [3], desc: '单张 2' },
+      reason: { code: 'net' }, source: 'net',
+      why: { value_kind: 'levels', q: 0.42, alt_q: 0.38, top_q: 0.42, gap: 0.04, count: 12,
+             leading: true, mine: 27, opps: [26, 26], hands_after: 8, dead_after: 1,
+             bombs_after: 0, sfs_after: 0 },
+      alts: [],
+    },
+  ],
+  notes: { '0': '这一步该过' },
+};
+
+openReview(rec);
+
+function sliderOf() {
+  let found = null;
+  const walk = (n) => {
+    if (found) return;
+    if (n.attrs && n.attrs.type === 'range') { found = n; return; }
+    for (const c of n.children || []) walk(c);
+  };
+  walk(globalThis.document.body);
+  return found;
+}
+const slider = sliderOf();
+slider.value = 1;
+slider.oninput();
+
+function textOf(cls) {
+  let out = '';
+  const walk = (n) => {
+    if (String(n.className || '') === cls) {
+      const inside = (m) => {
+        if (m.text) out += m.text + '\\n';
+        for (const c of m.children || []) inside(c);
+      };
+      for (const c of n.children || []) inside(c);
+      return;
+    }
+    for (const c of n.children || []) walk(c);
+  };
+  walk(globalThis.document.body);
+  return out;
+}
+function ownText(cls) {
+  let out = '';
+  const walk = (n) => {
+    if (String(n.className || '') === cls) { out = n.text || ''; return; }
+    for (const c of n.children || []) walk(c);
+  };
+  walk(globalThis.document.body);
+  return out;
+}
+function valueOf(cls) {
+  let out = null;
+  const walk = (n) => {
+    if (out !== null) return;
+    if (String(n.className || '') === cls) { out = n.value; return; }
+    for (const c of n.children || []) walk(c);
+  };
+  walk(globalThis.document.body);
+  return out;
+}
+console.log(JSON.stringify({ why: textOf('ai-why'), head: ownText('ai-head'), note: valueOf('note') }));
+"""
+
+
+def run_why(tmp_path):
+    util, cards, history, _ = _modules(tmp_path)
+    script = tmp_path / "check_why.mjs"
+    script.write_text(STUB + CHECK_WHY)
+    res = subprocess.run([node, str(script), str(history)],
+                         capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, res.stdout + res.stderr
+    return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+def test_the_review_shows_why_the_ai_played_that(tmp_path):
+    """The step of the replay shows what the AI thought of its move."""
+    got = run_why(tmp_path)
+    why = got["why"]
+    assert why, got
+    assert "期望升级" in why, why
+    assert "局势：" in why, why
+    assert "手牌：" in why, why
+    assert "AI 北" in got["head"], got
+
+
+def test_the_review_shows_the_note_of_a_step(tmp_path):
+    """The note a player wrote on a step is in the box of that step."""
+    got = run_why(tmp_path)
+    assert got["note"] == "这一步该过", got

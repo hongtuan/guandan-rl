@@ -93,6 +93,7 @@ python -m maturin build --release --out dist
 - **结算弹窗里的「复盘」**：`POST /api/room/review` → `Room.ended_record()`，把刚打完的
   这一局拼成记录（**不写文件**），用导入复盘那套只读窗口放出来。
   ⚠️ 和顶栏的「复盘重玩」（⟲，`Room.do_replay`）**不是一回事**：那是把同一手牌再打一遍。
+- **AI 的思考记录**（`rec["ai_log"]`）+ **逐手点评**（`rec["notes"]`）：见下面那节。
 - 核心代码 `python/guandan/server/history.py`，测试 `tests/test_history.py`（不依赖 torch）。
 
 ## 微信登录（玩家身份 ↔ 牌桌绑定）
@@ -205,6 +206,43 @@ python -m maturin build --release --out dist
 不能拿去聚合 —— 早期版本在这里 panic 过（切片越界）。
 防回归：`tests/test_search_budget.py`（6 例）。
 
+## AI 的「思考记录」与**逐手点评**（2026-12-17）
+
+以前牌局记录里 AI 的思考只有一句「按网络首选出牌」—— **因为决策时算出来的数
+在写进记录之前被扔掉了**。现在每手 AI 的出牌都带着**决策依据**。
+
+### 有什么
+
+```
+第 7 手 · AI 北 · 单张 6
+  网络评分最高的一手，但和次选只差 0.05 —— 局面接近，没有明显更好的选择
+  期望升级 +0.88（次选 +0.83）
+  局势：领出 · 我方剩 27 张 · 对手剩 27 / 27 张
+  手牌：打完这手还要 11 手出得完、4 张孤牌、留 2 个炸弹
+  没选：顺子 5-9（+0.83）
+```
+
+- **三档口径**：`fast/deep/fused` 是**期望升级数**（网络的 q × 3，和「提示」面板
+  同一个单位）；`rule` 档是**规则分**（`value_kind` 区分，别混）；
+- **逐手点评**：复盘窗口里每一步都能写一句，存进这一局的对局文件
+  （`rec["notes"]`，键 = 出手下标），下载/导入都带着；
+- 方案与实施记录：[`docs/ai_thinking.md`](docs/ai_thinking.md)。
+
+### 关键约束
+
+- ⚠️ **不新增任何搜索** —— 这个项目的 CPU 已经被搜索占满了。决策依据用的**全是
+  决策时已经算过、但被丢弃**的数（网络的评分、`rules::score_move` 里已经算好的
+  「出完这手之后手牌的样子」、引擎的剩牌数）。加这些字**不花 CPU**。
+- ⚠️ **不要显示「胜率」**：网络的奖励是**级数变化**（`Game::round_reward`，
+  +3/+2/+1），不是胜负。从级数反推胜率是编数字。诚实的那个数是**期望升级数**。
+- **出手下标 `i`**：决策在出牌**之前**记下 ⇒ `len(game.history())` 正好是这手牌
+  在记录 `moves` 数组里的下标 ⇒ 复盘窗口对着 `moves[i]` 显示。
+- **谁能写点评**：房主 / 微信登录的人 / **局域网上的任何人**（局域网上微信登录
+  用不了）；从公网入口进来的未登录游客**只读**（`app.py` 的 `can_write_note`）。
+- 代码：`python/guandan/explain.py`（数据 + 中文说法）、`web/js/why.js`（本地化说法）。
+- 防回归：`tests/test_ai_thinking.py`（12 例）、`tests/test_history.py`（+5）、
+  `tests/test_room_comment.py`（+11）、`tests/test_web_review.py`（+2）。
+
 ## ⚠️ 测试执行策略（继承工作区规矩）
 只跑**定向子集**（点名具体测试文件），别跑全量套件 —— 工作区的 PreToolUse 钩子
 `.claude/hooks/guard-full-tests.sh` 会**直接拦截** `pytest tests/` 这类命令。
@@ -314,6 +352,8 @@ docs/              架构 / 训练 / 模型 / 规则 / 对战测评 / 安卓说�
 - [`docs/RULES.md`](docs/RULES.md) —— 掼蛋规则（含进贡 / 同花顺 / 天王炸等边角）
 - [`docs/room_history.md`](docs/room_history.md) —— **方案（暂未实施）**：牌局记录按牌桌彻底隔离
   （每张桌一个目录、记录按「表键/文件名」定位、旧文件清理）
+- [`docs/ai_thinking.md`](docs/ai_thinking.md) —— AI 出牌的「决策依据」（期望升级数 / 手牌结构 /
+  对手剩牌，**不新增搜索**）+ 逐手点评 —— **已实施**，方案与实施记录都在这份里
 - [`README.md`](README.md) —— 安装 / 使用 / 命令行一览（Windows 免安装版、安卓 App）
 
 ## 任务总结

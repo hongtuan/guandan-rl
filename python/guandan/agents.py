@@ -16,6 +16,7 @@ except ImportError:
     torch = None
 
 from . import _core
+from . import explain
 warnings.filterwarnings("ignore", message="The given NumPy array is not writable")
 
 STATE_DIM, HIST_LEN, HIST_DIM, ACTION_DIM = _core.dims()
@@ -492,7 +493,7 @@ class GameAgent:
                       and (ph == 0 or (ph == 1 and cl <= max_mid_c)))
         moves = game.legal_moves()
         if not len(moves):
-            return (0, 0, []), {"source": "net", "reason": {"code": "forced"}, "alts": []}
+            return (0, 0, []), {"source": "net", "reason": {"code": "forced"}, "alts": [], "why": None}
 
         # 还贡 (the tribute return, phase 0): the rule version (src/treturn.rs) returns the
         # smallest card that does not break a bomb / straight / tube / plate, in microseconds.
@@ -502,7 +503,7 @@ class GameAgent:
         if ph == 0 and self.tribute_rule:
             mv = _core.rule_return_choice(game)
             if mv is not None:
-                return mv, {"source": "tribute", "reason": {"code": "tribute_rule"}, "alts": []}
+                return mv, {"source": "tribute", "reason": {"code": "tribute_rule"}, "alts": [], "why": None}
 
         # the rule layer: it does not touch the network, so it is cheap
         rule = None
@@ -513,13 +514,15 @@ class GameAgent:
                 # the rules are sure enough: play it without asking the network
                 scores = np.asarray(rule["scores"], np.float32)
                 return self.apply_strategy(game, moves, scores, int(rule["hard"]), "rule", None,
-                                           values=scores)
+                                           values=scores,
+                                           display=[float(x) for x in scores],
+                                           value_kind="rule", rule=rule)
 
         # the belief about the hidden hands is needed by the strategy (to judge whether an
         # opponent can beat a type), so it is always asked for
         moves, q, lg = self._forward(game, want_belief=True)
         if not len(moves):
-            return (0, 0, []), {"source": "net", "reason": {"code": "forced"}, "alts": []}
+            return (0, 0, []), {"source": "net", "reason": {"code": "forced"}, "alts": [], "why": None}
         net = int(np.argmax(q))
         chosen = net
         source = "net"
@@ -621,7 +624,9 @@ class GameAgent:
                             source = "search"
             except Exception:
                 pass  # the network's move is always a safe fallback
-        return self.apply_strategy(game, moves, q, chosen, source, lg, values=values)
+        return self.apply_strategy(game, moves, q, chosen, source, lg, values=values,
+                                   display=[float(x) * 3.0 for x in q],
+                                   value_kind="levels", rule=rule)
 
     def _skip_search(self, rule, net, chosen) -> bool:
         """Whether the search can be skipped: when the rules and the network agree on the
@@ -632,16 +637,26 @@ class GameAgent:
             return False
         return int(rule["chosen"]) == int(chosen)
 
-    def apply_strategy(self, game, moves, q, preferred, source, lg, values=None):
+    def apply_strategy(self, game, moves, q, preferred, source, lg, values=None,
+                       display=None, value_kind="levels", rule=None):
         """The playing strategy on top of the network / the search (see src/strategy.rs).
 
         `values` is the score the strategy picks the move by (the network's value mixed with
         the rule score); `q` is the network's value, which the table shows.
 
+        `display` are the same scores in the units they are shown in (the network's expected
+        level gain, or the rule score — `value_kind` says which); `rule` is the rule layer's
+        own verdict, when the rules are on.
+
         Returns (move, info). `info` describes why the move was played and what the strategy
-        thought of the other moves: the battle server shows it in the teaching view."""
+        thought of the other moves: the battle server shows it in the teaching view.
+        `info["why"]` holds the numbers behind the decision (see guandan.explain)."""
+        disp = list(display) if display is not None else [float(x) * 3.0 for x in q]
         if len(moves) <= 1:
-            return moves[preferred], {"source": source, "reason": {"code": "forced"}, "alts": []}
+            why = explain.build_why(game, moves, disp, min(preferred, len(moves) - 1),
+                                    value_kind, rule)
+            return moves[preferred], {"source": source, "reason": {"code": "forced"},
+                                      "alts": [], "why": why}
         vals = list(q) if values is None else list(values)
         try:
             res = _core.apply_strategy(
@@ -649,7 +664,9 @@ class GameAgent:
                 preferred, list(lg) if lg is not None else None, seed=random.getrandbits(63))
         except Exception:
             traceback.print_exc()
-            return moves[preferred], {"source": source, "reason": {"code": source}, "alts": []}
+            why = explain.build_why(game, moves, disp, int(preferred), value_kind, rule)
+            return moves[preferred], {"source": source, "reason": {"code": source},
+                                      "alts": [], "why": why}
         chosen = int(res["chosen"])
         verdicts = res["verdicts"]
         reason = {"code": source}
@@ -669,10 +686,11 @@ class GameAgent:
             vi = verdicts[i]
             alts.append({
                 "kind": int(moves[i][0]), "key": int(moves[i][1]), "cards": list(moves[i][2]),
-                "q": round(float(q[i]) * 3, 3),
+                "q": round(float(disp[i]), 3),
                 "veto": dict(vi) if vi.get("code") and vi["code"] != "ok" else None,
             })
-        return moves[chosen], {"source": source, "reason": reason, "alts": alts}
+        why = explain.build_why(game, moves, disp, chosen, value_kind, rule)
+        return moves[chosen], {"source": source, "reason": reason, "alts": alts, "why": why}
 
 
 class RuleAgent:
@@ -699,7 +717,8 @@ class RuleAgent:
         """The move the rules play and why."""
         moves = game.legal_moves()
         if not len(moves):
-            return (0, 0, []), {"source": "rule", "reason": {"code": "forced"}, "alts": []}
+            return (0, 0, []), {"source": "rule", "reason": {"code": "forced"}, "alts": [],
+                                "why": None}
         r = _core.rule_evaluate(game, game.current, [tuple(m) for m in moves], self.rule_weights, 0.0)
         scores = np.asarray(r["scores"], np.float32)
         chosen = int(r["chosen"])
@@ -729,7 +748,8 @@ class RuleAgent:
                 "q": round(float(scores[i]), 3),
                 "veto": dict(vi) if vi.get("code") and vi["code"] != "ok" else None,
             })
-        return moves[picked], {"source": "rule", "reason": reason, "alts": alts}
+        why = explain.build_why(game, moves, [float(x) for x in scores], picked, "rule", r)
+        return moves[picked], {"source": "rule", "reason": reason, "alts": alts, "why": why}
 
     def quick_move(self, game):
         return self.choose_with_info(game, quick=True)[0]

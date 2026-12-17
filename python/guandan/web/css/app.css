@@ -519,6 +519,18 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .hist-row .acts { display: flex; gap: 6px; flex-wrap: wrap; }
 .hist-row .acts .btn { text-decoration: none; }
 .review-note { font-size: 13px; color: var(--text-2); text-align: center; margin: 4px 0; line-height: 1.5; white-space: pre-wrap; }
+/* the AI's decisions: the cards on the left, the reasoning on the right */
+.ai-decision { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; padding: 8px 12px; border-radius: 10px; background: rgba(0, 0, 0, 0.2); }
+.ai-decision .cards { display: flex; gap: 3px; flex-wrap: wrap; }
+.ai-why { display: grid; gap: 3px; font-size: 13px; line-height: 1.5; min-width: 0; }
+.ai-why .why-lead { color: var(--brass-hi); }
+.ai-why .why-line { color: var(--text-2); }
+.ai-why .why-alt { color: var(--text-3); font-size: 12px; }
+/* the review window: what the AI thought of the step, and the note on it */
+.ai-box { display: grid; gap: 6px; margin: 8px 0 4px; padding: 10px 12px; border-radius: 12px; background: rgba(0, 0, 0, 0.2); text-align: left; }
+.ai-box .ai-head { font-size: 12px; color: var(--text-3); }
+.ai-box .ai-why { margin-bottom: 2px; }
+.ai-box textarea.note { min-height: 0; }
 .review-step { display: flex; align-items: center; gap: 9px; margin: 12px 0 8px; }
 .review-step input[type=range] { flex: 1; min-width: 0; accent-color: var(--brass); }
 .review-step .dim { font-size: 12px; white-space: nowrap; }

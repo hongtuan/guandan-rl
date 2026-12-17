@@ -5,6 +5,7 @@ import { sound } from './sound.js';
 import { api, toast, h, seatStore, modal, wsAuth } from './util.js';
 import { isRevealHotkey, twoFingerHold } from './reveal.js';
 import { createCommentBox } from './comment.js';
+import { whyLines, reasonText } from './why.js';
 import { T, tr, isEn } from './i18n.js';
 
 const PLACE = ['头游', '二游', '三游', '末游'];
@@ -1276,7 +1277,7 @@ export function mountTable(app, roomId, watch) {
     try {
       const rec = await api.post('/api/room/review', { room: roomId, token: seat.token });
       if (S.reviewModal) { S.reviewModal.close(); S.reviewModal = null; }
-      S.reviewModal = openReview(rec);
+      S.reviewModal = openReview(rec, { roomId: roomId, token: seat.token });
     } catch (e) {
       toast(tr(e.message), 'err');
     }
@@ -1295,44 +1296,22 @@ export function mountTable(app, roomId, watch) {
       list.appendChild(h('div', { class: 'muted' }, T('还没有出牌记录。')));
     }
     for (const e of entries) {
-      const row = h('div', { class: 'result-row' });
+      const row = h('div', { class: 'ai-decision' });
       const cards = h('div', { class: 'cards' });
       for (const c of playCards(e.move.cards || [], s ? s.level : 0, e.move.kind, e.move.key)) cards.appendChild(cardEl(c, { level: s ? s.level : 0, size: 'm' }));
       row.appendChild(cards);
-      const why = h('div', { class: 'sub' }, reasonText(e.reason));
+      // the conclusion, the numbers behind it and what else the AI weighed
+      const why = h('div', { class: 'ai-why' });
+      const lines = whyLines(e);
+      lines.forEach((line, i) => {
+        why.appendChild(h('div', { class: i === 0 ? 'why-lead' : (i === 1 ? 'why-line' : 'why-alt') }, line));
+      });
       row.appendChild(why);
-      const alts = (e.alts || []).filter((a) => a.veto).slice(0, 2);
-      for (const a of alts) {
-        row.appendChild(h('div', { class: 'muted' }, T('没选：{desc}（{why}）', { desc: tr(a.desc || ''), why: reasonText(a.veto) })));
-      }
       list.appendChild(row);
     }
     box.appendChild(list);
     box.appendChild(h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => m.close() }, T('关闭'))));
     const m = modal(box, { onClose: () => {} });
-  }
-
-  // The reason of a decision, in words.
-  function reasonText(r) {
-    if (!r || !r.code || r.code === 'ok') return T('按网络首选出牌');
-    const code = r.code;
-    if (code === 'net') return T('网络首选出牌');
-    if (code === 'search') return T('搜索推演后选定');
-    if (code === 'rule') return T('规则选定（理牌后按规则出牌）');
-    if (code === 'tribute') return T('还贡（按规则还最小牌）');
-    if (code === 'fused') return T('规则与网络融合后选定');
-    if (code === 'alt') {
-      const v = r.veto;
-      return v && v.code ? T('策略改选：{why}', { why: reasonText(v) }) : T('策略改选（首选被否决）');
-    }
-    if (code === 'avoid_feed') return T('对手还剩 {n} 张，这个牌型正好 {n} 张，不送牌', { n: r.count });
-    if (code === 'safe_type') return T('对手大概率要不起这个牌型（把握 {p}%）', { p: r.percent == null ? 0 : r.percent });
-    if (code === 'partner') return T('队友出的牌，不抢（谁打谁收）');
-    if (code === 'partner_go') return T('接了就能走完，拿最好的名次');
-    if (code === 'partner_clean') return T('接了正好把难出的牌走掉');
-    if (code === 'forced') return T('只有这一手可出');
-    if (code === 'timeout') return T('思考超时，按网络快招出牌');
-    return T('按网络首选出牌');
   }
 
   function showHelp() {

@@ -26,6 +26,9 @@ NAME_RE = re.compile(r"^gdh_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}_\d{2}(?:_\d+)?\.json$"
 # the phases of the rules engine (see server/room.py)
 PHASE_RETURN, PHASE_PLAY = 0, 1
 
+# how long a note on one move can be (the note of the whole round has a limit of its own)
+NOTE_MAX = 200
+
 
 def history_dir() -> str:
     """The folder the records live in (playHistory inside the deployment folder)."""
@@ -66,15 +69,21 @@ def _places(rec: dict) -> dict:
 
 
 def build_record(room, note: str = "", include_history: bool = True, source: str = "manual",
-                 game=None, score: dict | None = None) -> dict:
+                 game=None, score: dict | None = None, ai_log=None) -> dict:
     """The record of the round that is being played on this table.
 
     `room` is a server.room.Room; only the parts that are needed are read, so the
     function also works for a room that is being replayed. `game` and `score` are the
     state of another moment (the round that just ended), the room's own state by
-    default."""
+    default.
+
+    `ai_log` is what the AI decided in that round (the decisions with the numbers behind
+    them); the room's own log by default, and the snapshot of the round that just ended
+    when the record is about that round."""
     g = game if game is not None else room.game
     sc = score or {}
+    if ai_log is None:
+        ai_log = room.ai_log_entries() if hasattr(room, "ai_log_entries") else []
     seats = []
     for s in room.seats:
         seats.append({
@@ -126,6 +135,8 @@ def build_record(room, note: str = "", include_history: bool = True, source: str
         "cards_text": {str(p): [_core.card_label(int(c)) for c in hands[str(p)]] for p in range(4)},
         "moves": [],
         "move_count": 0,
+        # what the AI decided in this round, and the numbers behind every decision
+        "ai_log": [dict(e) for e in (ai_log or [])],
         "result": None,
     }
     # the result of a round that is over (the engine keeps the one of the round before it)
@@ -212,6 +223,29 @@ def rewrite_record(name: str, rec: dict) -> str:
         json.dump(rec, f, ensure_ascii=False, indent=1)
     os.replace(tmp, path)
     return path
+
+
+def notes_of(rec: dict) -> dict:
+    """The notes the players wrote on the moves of the round: {move index: {text, by, at}}."""
+    n = rec.get("notes")
+    return n if isinstance(n, dict) else {}
+
+
+def set_note(rec: dict, i: int, text: str, by: str = "") -> dict:
+    """Put a note on one move of the round (or take it away when the text is empty).
+
+    The note goes into the record itself, so it travels with the record: downloading it
+    brings the notes along, and importing the record somewhere else keeps them."""
+    i = int(i)
+    notes = notes_of(rec)
+    text = str(text or "").strip()[:NOTE_MAX]
+    if text:
+        notes[str(i)] = {"text": text, "by": str(by or "")[:40],
+                         "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    else:
+        notes.pop(str(i), None)
+    rec["notes"] = notes
+    return rec
 
 
 def summary(rec: dict) -> dict:

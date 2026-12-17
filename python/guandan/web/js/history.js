@@ -3,6 +3,8 @@
 import { api, toast, h, modal } from './util.js';
 import { T, tr } from './i18n.js';
 import { cardEl, sortCards, playCards, arrangeHand } from './cards.js';
+import { whyLines } from './why.js';
+import { createNoteBox } from './comment.js';
 
 const PLACES = ['头游', '二游', '三游', '末游'];
 // the seat a player sits at: the table is seen from the south
@@ -395,6 +397,44 @@ export function openReview(rec, opts = {}) {
   box.appendChild(board.el);
   if (!moves.length) box.appendChild(h('div', { class: 'review-note' }, T('这个文件里没有出牌历史。')));
 
+  // What the AI thought of the move of this step, and a place to write a note about it.
+  // The notes go into the record file, so they travel with the record.
+  const aiByIndex = new Map();
+  for (const e of (rec.ai_log || [])) aiByIndex.set(Number(e.i), e);
+  const noteMap = Object.assign({}, rec.notes || {});
+  let noteIndex = -1;
+  const aiHead = h('div', { class: 'ai-head' });
+  const aiBox = h('div', { class: 'ai-why' });
+  const noteBox = createNoteBox({
+    placeholder: T('给这一步写点点评…'),
+    onSave: async (text) => {
+      if (noteIndex < 0) return;
+      try {
+        await saveNote(noteIndex, text);
+        if (text) noteMap[String(noteIndex)] = text;
+        else delete noteMap[String(noteIndex)];
+        toast(T('点评已保存'));
+      } catch (e) {
+        toast(tr(e.message), 'err');
+      }
+    },
+  });
+  box.appendChild(h('div', { class: 'ai-box' }, aiHead, aiBox, noteBox.el));
+
+  // Where a note goes: a record that is a file on the server gets it in that file; the
+  // round that just ended on a table gets it in that table's record file.
+  async function saveNote(i, text) {
+    if (rec.file) {
+      await api.post('/api/history/note', { name: rec.file, i, text });
+      return;
+    }
+    if (opts.roomId && opts.token) {
+      await api.post('/api/room/note', { room: opts.roomId, token: opts.token, i, text });
+      return;
+    }
+    throw new Error(T('这一局没有存成文件，点评存不了'));
+  }
+
   const counter = h('span', { class: 'dim' });
   const slider = h('input', { type: 'range', min: 0, max: moves.length, value: 0 });
   let k = 0;
@@ -404,6 +444,34 @@ export function openReview(rec, opts = {}) {
     slider.value = k;
     board.draw(k, animate);
     counter.textContent = `${k} / ${moves.length}`;
+    showStep();
+  }
+
+  // The panel under the table: whose move it is, what the AI thought of it, and the
+  // note the player can write about this step.
+  function showStep() {
+    const mv = k > 0 ? moves[k - 1] : null;
+    const idx = mv ? (mv.i == null ? k - 1 : Number(mv.i)) : -1;
+    noteIndex = idx;
+    aiBox.replaceChildren();
+    if (!mv) {
+      aiHead.textContent = '';
+      noteBox.el.style.display = 'none';
+      return;
+    }
+    noteBox.el.style.display = '';
+    const who = seatName(rec, mv.seat) || T('玩家');
+    const what = mv.pass ? T('过') : tr(mv.desc || '');
+    aiHead.textContent = T('第 {n} 手 · {who} · {what}', { n: idx + 1, who, what });
+    const ent = aiByIndex.get(idx);
+    if (ent) {
+      whyLines(ent).forEach((line, i) => {
+        aiBox.appendChild(h('div', { class: i === 0 ? 'why-lead' : (i === 1 ? 'why-line' : 'why-alt') }, line));
+      });
+    } else if (isAiSeat(rec, mv.seat)) {
+      aiBox.appendChild(h('div', { class: 'muted' }, T('这一步没有留下记录。')));
+    }
+    noteBox.text = noteMap[String(idx)] || '';
   }
   // The players take over one after the other: every play gets STEP_MS of its own, so that
   // one play can be read before the next one comes. The space bar starts and stops it.
