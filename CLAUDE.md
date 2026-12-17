@@ -298,7 +298,9 @@ python -m maturin build --release --out dist
 
 - 赞记在**这一局自己的记录文件**里（`rec["likes"]` = {谁: {at}}）⇒ 下载下来的记录也带着；
 - 点赞的人：登录了就是他的 uid，没登录就是这台设备的 id（一个设备算一个）；
-- 列表里显示赞数，按时间 / 按点赞排序（`GET /api/history?sort=likes`）；
+- 列表里显示赞数，排序是**综合的**：**赞多的在前，一样多时新的在前**（默认，`sort=hot`），
+  另有纯按时间的（`sort=time`）。⚠️ 排序按**这一局打的时间**（`created_ts`），
+  不是文件最后被改的时间（点了赞文件就变了）；
 - 没登录的公网游客不能点赞（和「点评」同一套规矩：`can_write_note`）。
 
 代码：`server/perm.py`（管理员名单）、`server/history.py`（`set_like` / `like_count` /
