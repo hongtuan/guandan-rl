@@ -68,7 +68,8 @@ def reason_text(reason: dict | None) -> str:
     if code == "alt":
         inner = reason_text(r.get("veto"))
         return f"策略改选：{inner}" if inner else "策略改选（首选被否决）"
-    return REASON_TEXT.get(code, "")
+    # an unknown code says nothing: the plain network pick (the same as the interface)
+    return REASON_TEXT.get(code, REASON_TEXT["net"])
 
 
 def build_why(game, moves, display, chosen, value_kind: str = "levels", rule=None) -> dict:
