@@ -205,6 +205,10 @@ function playBackTo(name, opts) {
   return Promise.resolve();
 }
 
+// The arrow that takes the recording back to the table (the review window's corner).
+const BACK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" ' +
+  'stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></svg>';
+
 // ------------------------------------------------------------------ 复盘
 // The table at every step of the recording: the hands that are left, the plays of the
 // running trick, the places and the player to move.
@@ -555,7 +559,8 @@ export function openReview(rec, opts = {}) {
   m.el.querySelector('.modal').appendChild(closeBtn);
   closeBtn.onclick = () => m.close();
   widen(m);
-  // 回到桌面回放：放在窗框的角上（内容滚动了它也还在 —— 底下那个有时会被滚动条挡住）
+  // 回到牌桌：窗框左上角的返回箭头（箭头在窗框上，内容滚动了它也还在 —— 放在底下的按钮
+  // 在矮屏上会被滚动条挡住，看着就像「没了」）
   const playToTable = () => {
     m.close();
     if (opts.roomId) playBackByRecord(rec, opts);
@@ -563,11 +568,10 @@ export function openReview(rec, opts = {}) {
     else toast(T('手上没有牌桌，先开一桌吧'), 'err');
   };
   if (opts.roomId || opts.onPlayBack) {
-    const corner = h('button', { class: 'modal-act', title: opts.roomId ? T('回放到牌桌') : T('开一桌回放这一局'), 'aria-label': opts.roomId ? T('回放到牌桌') : T('开一桌回放这一局'), onclick: playToTable }, T('回放'));
-    m.el.querySelector('.modal').appendChild(corner);
+    const label = opts.roomId ? T('回放到牌桌') : T('开一桌回放这一局');
+    const back = h('button', { class: 'modal-act', title: label, 'aria-label': label, onclick: playToTable, html: BACK_ICON });
+    m.el.querySelector('.modal').appendChild(back);
   }
-  box.appendChild(h('div', { class: 'actions' },
-    opts.roomId ? h('button', { class: 'btn', onclick: playToTable }, T('回放到牌桌')) : null));
   document.addEventListener('keydown', onKey);
   show(0, false);
   return m;   // the caller can close the window (the table closes it when the next round starts)

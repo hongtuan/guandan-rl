@@ -410,9 +410,10 @@ function byClass(cls) {
   return found;
 }
 const btn = byClass('modal-act');
-const text = btn ? (btn.children || []).map((c) => c.text || '').join('') : null;
+const icon = btn ? (btn.html || '') : null;
+const title = btn ? (btn.attrs && btn.attrs.title ? btn.attrs.title : '') : null;
 if (btn && btn.listeners && btn.listeners.click) btn.listeners.click[0]({});
-console.log(JSON.stringify({ has: !!btn, text, called: !!called, content: called ? typeof called.content : null }));
+console.log(JSON.stringify({ has: !!btn, icon, title, called: !!called, content: called ? typeof called.content : null }));
 process.exit(0);
 """
 
@@ -440,16 +441,31 @@ def test_the_record_list_can_play_a_round_back_without_a_table():
     assert "host_plays: false" in main, "the device should only watch the playback"
 
 
-def test_the_review_window_has_a_button_to_play_the_round_back(tmp_path):
-    """复盘窗口的角上有一个「回放」键。
+def test_the_review_window_has_a_back_arrow_to_the_table(tmp_path):
+    """复盘窗口的**左上角**有一个返回箭头：回到牌桌看这一局。
 
-    它在窗框上（不在会滚动的内容里）—— 底下那个按钮有时会被滚动条挡住。
+    它在窗框上（不在会滚动的内容里）—— 放在底下的按钮在矮屏上会被滚动条挡住。
     手上没有牌桌时也能用：开一桌新的放这一局。"""
     got = run_play(tmp_path)
     assert got["has"] is True, "the review window has no button to play the round back"
-    assert got["text"] == "回放", got
+    assert "<svg" in (got["icon"] or ""), "the button is not an icon: %s" % got
+    assert got["title"], "the arrow has no name"
     assert got["called"] is True, "the button does nothing"
     assert got["content"] == "string", "the record was not handed over"
+
+    # the arrow sits in the top left corner of the frame (the ✕ is in the top right one)
+    css = open(os.path.join(JS_DIR, "../css/app.css"), encoding="utf-8").read()
+    act = re.search(r"\.modal-act \{[^}]*\}", css)
+    assert act, "the arrow has no style of its own"
+    assert "top: 10px" in act.group(0) and "left: 10px" in act.group(0), \
+        "the arrow is not in the top left corner"
+    assert "right:" not in act.group(0), "the arrow is still in the right corner"
+
+    # and the button at the bottom of the window is gone (one button, not two)
+    hist = open(os.path.join(JS_DIR, "history.js"), encoding="utf-8").read()
+    review = hist[hist.index("export function openReview"):hist.index("// 把手里的记录放回牌桌")]
+    assert "T('回放到牌桌')) : null" not in review, \
+        "there is still a button at the bottom of the review window"
 
 
 def test_the_review_window_fits_without_scrolling():
