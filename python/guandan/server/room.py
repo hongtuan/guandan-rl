@@ -34,6 +34,10 @@ SEARCH_SETTINGS = {"top_k": 5, "samples": 24, "depth": 14}
 # The AI must never keep the table waiting forever: if its search does not finish within this
 # many seconds the network's quick (no-search) move is played instead.
 AI_THINK_LIMIT = 30.0
+# The wall-clock budget of a search (the Rust side gives up and keeps the network's move).
+# It sits below AI_THINK_LIMIT on purpose: a search that answers in time is **used**, one
+# that does not is thrown away -- so the budget turns burnt CPU into an answer the AI plays.
+SEARCH_BUDGET = AI_THINK_LIMIT - 5.0
 # How long before the deadline the other players are told that somebody is slow.
 TIMEOUT_WARN_AT = 10.0
 # The limits a room's turn clock may be set to (0 = no limit).
@@ -55,10 +59,11 @@ def get_agent(path: str, think: str = "fast") -> GameAgent:
         if think == "rule":
             _agents[key] = RuleAgent()
         elif think == "fused":
-            _agents[key] = GameAgent(path, "cpu", endgame=dict(ENDGAME_FAST), rule=dict(RULE_FUSED))
+            _agents[key] = GameAgent(path, "cpu", endgame=dict(ENDGAME_FAST), rule=dict(RULE_FUSED),
+                                     search_budget=SEARCH_BUDGET)
         else:
             eg = ENDGAME_DEEP if think == "deep" else ENDGAME_FAST
-            _agents[key] = GameAgent(path, "cpu", endgame=dict(eg))
+            _agents[key] = GameAgent(path, "cpu", endgame=dict(eg), search_budget=SEARCH_BUDGET)
     return _agents[key]
 
 

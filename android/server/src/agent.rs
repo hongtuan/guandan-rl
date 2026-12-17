@@ -95,12 +95,18 @@ pub fn evaluate(net: &Net, g: &Game) -> Vec<(Move, f32)> {
 }
 
 /// Endgame search settings: the same as the Python server (agents.py ENDGAME_FAST / _DEEP).
+/// The wall-clock budget of a search (the Rust side gives up and keeps the network's move).
+/// It sits below the room's AI_THINK_LIMIT on purpose: a search that answers in time is
+/// **used**, one that does not is thrown away -- so the budget turns burnt CPU into an
+/// answer the AI plays.
+const SEARCH_BUDGET: f64 = 25.0;
+
 fn endgame_cfg(deep: bool) -> EndgameCfg {
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 4);
     if deep {
-        EndgameCfg { cards: 30, worlds: 48, max_nodes: 250_000, prior: 0.25, max_cands: 12, q_gap: 1.0, threads, ..EndgameCfg::default() }
+        EndgameCfg { cards: 30, worlds: 48, max_nodes: 250_000, prior: 0.25, max_cands: 12, q_gap: 1.0, max_seconds: SEARCH_BUDGET, threads, ..EndgameCfg::default() }
     } else {
-        EndgameCfg { cards: 28, worlds: 48, max_nodes: 250_000, prior: 0.25, max_cands: 12, q_gap: 1.2, threads, ..EndgameCfg::default() }
+        EndgameCfg { cards: 28, worlds: 48, max_nodes: 250_000, prior: 0.25, max_cands: 12, q_gap: 1.2, max_seconds: SEARCH_BUDGET, threads, ..EndgameCfg::default() }
     }
 }
 
@@ -283,6 +289,7 @@ pub fn choose_with_info(net: &Net, g: &Game, think: &str) -> (Move, AgentInfo) {
                 return_top_k: 4,
                 smc_oversample: 2,
                 smc_last_k: 6,
+                max_seconds: SEARCH_BUDGET,
                 threads: cfg.threads,
                 ..RolloutCfg::default()
             };

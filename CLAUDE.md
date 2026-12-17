@@ -178,6 +178,33 @@ python -m maturin build --release --out dist
 - 防回归：`tests/test_tribute_rule.py`（10 例：合法性 / 还小牌 / 不拆炸弹 / 不拆顺子 /
   确定性 / 够快 / agent 走规则 / 能关掉 / 出牌阶段不受影响 / 房间端到端）。
 
+### 搜索的**墙钟预算**（超时返回 `None` ⇒ 沿用网络的走法）
+
+服务端只肯等 `AI_THINK_LIMIT = 30 秒`；等不到就改打网络的快速走法，
+**但 Rust 侧的搜索停不下来**（超时后线程还在满负荷烧）⇒ 那笔 CPU 的结果**必然被丢弃**。
+
+现在搜索自己有时间预算：
+
+| 环节 | 预算怎么算 | 检查频率 |
+| --- | --- | --- |
+| 残局精确解（`src/endgame.rs`） | `EndgameCfg.max_seconds`（0 = 不限） | 每 **4096 个节点**查一次时钟 |
+| 中盘多世界推演（`src/fastnet.rs`） | `RolloutCfg.max_seconds`（0 = 不限） | 每 **16 步**查一次时钟 |
+| 预算用完 | 整个搜索放弃 → 返回 `None` → **沿用网络的走法** | |
+
+- Python 侧：`GameAgent(..., search_budget=秒)`；服务端传
+  `SEARCH_BUDGET = AI_THINK_LIMIT - 5 = 25 秒`（`server/room.py`）——
+  **刻意比耐心小**：能按时答完的搜索**会被用上**，答不完的**当场停**，
+  于是「白烧的 CPU」变成「AI 真能用的答案」；
+- 安卓端同口径（`android/server/src/agent.rs::SEARCH_BUDGET = 25.0`）；
+- 离线评测脚本（`evaluate.py` / arena）**不受影响**（默认不限时）。
+
+实测（108 张牌的局面，threads=1）：**无预算 41.5 秒 → 预算 5 秒时 5.05 秒**，
+两次的出牌一样（搜索本来就没改进network的走法，差别只在 CPU）。
+
+⚠️ **超时时网格是不完整的**（有的 worker 提前退出）⇒ **必须整份丢掉**，
+不能拿去聚合 —— 早期版本在这里 panic 过（切片越界）。
+防回归：`tests/test_search_budget.py`（6 例）。
+
 ## ⚠️ 测试执行策略（继承工作区规矩）
 只跑**定向子集**（点名具体测试文件），别跑全量套件 —— 工作区的 PreToolUse 钩子
 `.claude/hooks/guard-full-tests.sh` 会**直接拦截** `pytest tests/` 这类命令。

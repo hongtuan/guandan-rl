@@ -372,12 +372,17 @@ class GameAgent:
     skipped when the rules and the network agree."""
 
     def __init__(self, path_or_model, device="cpu", search: dict | None = None, endgame: dict | None = None,
-                 rule: dict | None = None):
+                 rule: dict | None = None, search_budget: float | None = None):
         self.endgame = endgame
         self.rule = dict(rule) if rule else dict(RULE_OFF)
         self.rule_weights = dict(self.rule.get("weights", RULE_WEIGHTS))
         # 还贡 is decided by the rule (src/treturn.rs) unless it is turned off
         self.tribute_rule = bool(self.rule.get("tribute_rule", True))
+        # the wall-clock budget of a search, in seconds (0 / None = no limit). The server
+        # sets it below its own patience (AI_THINK_LIMIT): a search that answers in time is
+        # used, one that does not is thrown away -- so the budget turns burnt CPU into an
+        # answer the AI can actually play.
+        self.search_budget = float(search_budget) if search_budget else 0.0
         self.numpy = torch is None
         if isinstance(path_or_model, str):
             if self.numpy:
@@ -551,6 +556,7 @@ class GameAgent:
                             smc_last_k=eg.get("smc_last_k", 6),
                             threads=th,
                             seed=random.getrandbits(63),
+                            max_seconds=self.search_budget,
                         )
                     else:
                         i = game.endgame_choose(
@@ -569,6 +575,7 @@ class GameAgent:
                             max_cands=eg.get("max_cands", 12),
                             q_gap=eg.get("q_gap", 1.2),
                             bomb_gamma=eg.get("bomb_gamma", 0.25),
+                            max_seconds=self.search_budget,
                         )
                     if i is not None:
                         chosen = i
@@ -607,6 +614,7 @@ class GameAgent:
                             oracle_blend=eg.get("oracle_blend", 0.0),
                             early_oracle_plies=eg.get("early_oracle_plies", 12),
                             early_oracle_blend=eg.get("early_oracle_blend", 1.0),
+                            max_seconds=self.search_budget,
                         )
                         if i is not None:
                             chosen = i

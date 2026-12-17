@@ -17,6 +17,13 @@
 //!    worlds, so historical LSTM states and public `state_mlp[0]` contributions are computed
 //!    once at the root before scoring candidate worlds in parallel across threads.
 
+/// How many playout steps between two clock reads. A forward pass costs ~10 ms, a
+/// clock read ~30 ns, so this is free.
+const BUDGET_CHECK_EVERY: u32 = 16;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
 use crate::cards::*;
 use crate::endgame::Solver;
 use crate::features::*;
@@ -953,6 +960,8 @@ impl FastNet {
         ora_blend: f32,
         solver: &mut Option<Solver>,
         sc: &mut FastScratch,
+        deadline: Option<Instant>,
+        timed_out: &AtomicBool,
     ) -> f32 {
         let mut g = world.clone();
         let l = self.l;
@@ -978,6 +987,16 @@ impl FastNet {
         let mut ora_cnt = 0u32;
 
         for step_idx in 0..400u32 {
+            // the wall-clock budget: the search gives up when it runs out of time, so the
+            // caller can keep the network's move instead of waiting for a result nobody uses
+            if step_idx % BUDGET_CHECK_EVERY == 0 {
+                if let Some(d) = deadline {
+                    if Instant::now() >= d {
+                        timed_out.store(true, Ordering::Relaxed);
+                        return 0.0;
+                    }
+                }
+            }
             match g.phase {
                 Phase::RoundOver | Phase::MatchOver => {
                     let v_end = g.round_reward(me_team);
@@ -1350,6 +1369,14 @@ impl FastNet {
         if nw == 0 {
             return None;
         }
+        // the wall-clock budget of the whole search (0 = no limit)
+        let deadline = if cfg.max_seconds > 0.0 {
+            Some(Instant::now() + Duration::from_secs_f64(cfg.max_seconds))
+        } else {
+            None
+        };
+        // set when a worker runs out of time: the whole search is then abandoned
+        let timed_out = AtomicBool::new(false);
         let leaf_cards = cfg.solver_leaf_cards;
         let pr = cfg.prior.clamp(0.0, 0.95) as f64;
         let (o_plies, o_blend) = if is_play && cfg.early_cards > 0 && cl > cfg.early_cards {
@@ -1375,15 +1402,20 @@ impl FastNet {
                         let mvs_ref = &moves;
                         let rh = &root_h;
                         let rc = &root_c;
+                        let dl = deadline;
+                        let to = &timed_out;
                         scope.spawn(move || {
                             let mut sc = FastScratch::new(self);
                             let mut sol = if leaf_cards > 0 { Some(Solver::new(60_000)) } else { None };
                             let mut res = Vec::with_capacity(jobs.len());
                             for &job in jobs {
+                                if to.load(Ordering::Relaxed) {
+                                    break;  // another worker ran out of time
+                                }
                                 let wi = job % n_w;
                                 let ci = job / n_w;
                                 let mv = &mvs_ref[c_slice[ci]];
-                                let v = self.simulate_branch(&ws_slice[wi], mv, me_team, rh, rc, leaf_cards, o_plies, o_blend, &mut sol, &mut sc);
+                                let v = self.simulate_branch(&ws_slice[wi], mv, me_team, rh, rc, leaf_cards, o_plies, o_blend, &mut sol, &mut sc, dl, to);
                                 res.push(v);
                             }
                             res
@@ -1400,6 +1432,10 @@ impl FastNet {
         let (final_cands, flat_vals) = if cands.len() >= 4 && nw >= 14 {
             let w1 = nw / 2;
             let vals1 = eval_grid(&worlds[..w1], &cands);
+            if timed_out.load(Ordering::Relaxed) {
+                // out of time: the grid is incomplete, the network's move is the fallback
+                return None;
+            }
             let mut alts: Vec<(f64, usize)> = (1..cands.len())
                 .map(|ci| {
                     let m1 = vals1[ci * w1..(ci + 1) * w1].iter().map(|&x| x as f64).sum::<f64>() / (w1 as f64);
@@ -1415,6 +1451,10 @@ impl FastNet {
             }
             let fc: Vec<usize> = keep_ci.iter().map(|&ci| cands[ci]).collect();
             let vals2 = eval_grid(&worlds[w1..], &fc);
+            if timed_out.load(Ordering::Relaxed) {
+                // out of time: the grid is incomplete, the network's move is the fallback
+                return None;
+            }
             let w2 = nw - w1;
             let mut merged = Vec::with_capacity(fc.len() * nw);
             for (new_i, &old_ci) in keep_ci.iter().enumerate() {
@@ -1424,6 +1464,10 @@ impl FastNet {
             (fc, merged)
         } else {
             let v = eval_grid(&worlds, &cands);
+            if timed_out.load(Ordering::Relaxed) {
+                // out of time: the grid is incomplete, the network's move is the fallback
+                return None;
+            }
             (cands, v)
         };
         let nc = final_cands.len();
@@ -1661,6 +1705,8 @@ impl FastNet {
             let mut gates = vec![0f32; 4 * self.l];
             self.init_root_lstm(&g.history, 0b1111, &mut root_h, &mut root_c, &mut gates);
 
+            // this search is not on the server path: it runs without a wall-clock budget
+            let no_budget = AtomicBool::new(false);
             let total_jobs = ok * nf;
             let th2 = threads.max(1).min(total_jobs);
             let ch2 = total_jobs.div_ceil(th2);
@@ -1676,6 +1722,7 @@ impl FastNet {
                         let ws_ref = &ws_vec;
                         let rh = &root_h;
                         let rc = &root_c;
+                        let nb = &no_budget;
                         scope.spawn(move || {
                             let mut sc = FastScratch::new(self);
                             let mut sol_leaf = if iir_leaf_cards > 0 {
@@ -1701,6 +1748,8 @@ impl FastNet {
                                     0.0,
                                     &mut sol_leaf,
                                     &mut sc,
+                                    None,
+                                    nb,
                                 );
                                 let w = if v_iir < v_dd { w_neg } else { w_pos };
                                 out.push((1.0 - w) * v_dd + w * v_iir);
@@ -1797,6 +1846,9 @@ pub struct RolloutCfg {
     pub return_top_k: usize,
     pub smc_oversample: usize,
     pub smc_last_k: usize,
+    /// wall-clock budget for the whole search, in seconds (0 = no limit). When it runs out
+    /// the search gives up and returns `None`, so the caller keeps the network's move.
+    pub max_seconds: f64,
     pub threads: usize,
 }
 
@@ -1827,6 +1879,7 @@ impl Default for RolloutCfg {
             return_top_k: 4,
             smc_oversample: 1,
             smc_last_k: 6,
+            max_seconds: 0.0,
             threads: 8,
         }
     }

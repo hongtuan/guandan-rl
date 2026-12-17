@@ -271,7 +271,7 @@ impl PyGame {
     /// legal_moves() of a better move than `net_choice`, or None to keep the network's move.
     /// `belief_logits` = 324 belief logits (preferred); `expect` = 162 expected copies fallback;
     /// `q_levels` = network Q values in level units for all legal moves.
-    #[pyo3(signature = (net_choice, expect = None, cards = 20, worlds = 16, floor = 0.02, max_nodes = 400_000, margin = 0.0, threads = 4, seed = 0, belief_logits = None, q_levels = None, prior = 0.0, max_cands = 0, q_gap = 0.0, bomb_gamma = 0.0))]
+    #[pyo3(signature = (net_choice, expect = None, cards = 20, worlds = 16, floor = 0.02, max_nodes = 400_000, margin = 0.0, threads = 4, seed = 0, belief_logits = None, q_levels = None, prior = 0.0, max_cands = 0, q_gap = 0.0, bomb_gamma = 0.0, max_seconds = 0.0))]
     #[allow(clippy::too_many_arguments)]
     fn endgame_choose(
         &self,
@@ -291,6 +291,7 @@ impl PyGame {
         max_cands: usize,
         q_gap: f32,
         bomb_gamma: f32,
+        max_seconds: f64,
     ) -> PyResult<Option<usize>> {
         let e = match expect {
             Some(v) if v.len() == 162 => {
@@ -308,7 +309,7 @@ impl PyGame {
                 return Err(PyValueError::new_err("belief_logits must have 324 values"));
             }
         }
-        let cfg = crate::endgame::EndgameCfg { cards, worlds, floor, max_nodes, margin, prior, max_cands, q_gap, threads };
+        let cfg = crate::endgame::EndgameCfg { cards, worlds, floor, max_nodes, margin, prior, max_cands, q_gap, max_seconds, threads };
         let g = self.g.clone();
         Ok(py.allow_threads(move || {
             crate::endgame::endgame_choose_full(
@@ -832,7 +833,7 @@ impl PyFastNet {
          PyBytes::new(py, &f32_bytes(&q)), PyBytes::new(py, &f32_bytes(&y)))
     }
 
-    #[pyo3(signature = (game, net_choice, q_levels, belief_logits = None, min_cards = 27, max_cards = 56, worlds = 16, top_k = 3, close_gap = 0.08, max_cand_gap = 0.45, prior = 0.35, margin_se = 0.75, floor = 0.02, bomb_gamma = 0.0, solver_leaf_cards = 0, search_return = true, return_gap = 0.20, return_top_k = 4, smc_oversample = 1, smc_last_k = 6, threads = 8, seed = 0, early_cards = 56, early_close_gap = 0.06, oracle_plies = 0, oracle_blend = 0.0, early_oracle_plies = 0, early_oracle_blend = 0.0, margin_abs = 0.0, early_margin_abs = 0.0))]
+    #[pyo3(signature = (game, net_choice, q_levels, belief_logits = None, min_cards = 27, max_cards = 56, worlds = 16, top_k = 3, close_gap = 0.08, max_cand_gap = 0.45, prior = 0.35, margin_se = 0.75, floor = 0.02, bomb_gamma = 0.0, solver_leaf_cards = 0, search_return = true, return_gap = 0.20, return_top_k = 4, smc_oversample = 1, smc_last_k = 6, threads = 8, seed = 0, early_cards = 56, early_close_gap = 0.06, oracle_plies = 0, oracle_blend = 0.0, early_oracle_plies = 0, early_oracle_blend = 0.0, margin_abs = 0.0, early_margin_abs = 0.0, max_seconds = 0.0))]
     #[allow(clippy::too_many_arguments)]
     fn rollout_choose(
         &self,
@@ -867,6 +868,7 @@ impl PyFastNet {
         early_oracle_blend: f32,
         margin_abs: f32,
         early_margin_abs: f32,
+        max_seconds: f64,
     ) -> PyResult<Option<usize>> {
         if let Some(ref lg) = belief_logits {
             if lg.len() != HIDDEN_DIM {
@@ -898,6 +900,7 @@ impl PyFastNet {
             return_top_k,
             smc_oversample,
             smc_last_k,
+            max_seconds,
             threads,
         };
         let g = game.g.clone();
@@ -905,7 +908,7 @@ impl PyFastNet {
         Ok(py.allow_threads(move || net.rollout_choose(&g, net_choice, &q_levels, belief_logits.as_deref(), &cfg, seed)))
     }
 
-    #[pyo3(signature = (game, net_choice, q_levels = None, belief_logits = None, cards = 26, worlds = 24, floor = 0.02, bomb_gamma = 0.0, max_nodes = 250_000, margin = 0.0, prior = 0.25, max_cands = 12, q_gap = 1.2, smc_oversample = 1, smc_last_k = 6, threads = 8, seed = 0))]
+    #[pyo3(signature = (game, net_choice, q_levels = None, belief_logits = None, cards = 26, worlds = 24, floor = 0.02, bomb_gamma = 0.0, max_nodes = 250_000, margin = 0.0, prior = 0.25, max_cands = 12, q_gap = 1.2, smc_oversample = 1, smc_last_k = 6, threads = 8, seed = 0, max_seconds = 0.0))]
     #[allow(clippy::too_many_arguments)]
     fn endgame_choose_smc(
         &self,
@@ -927,13 +930,14 @@ impl PyFastNet {
         smc_last_k: usize,
         threads: usize,
         seed: u64,
+        max_seconds: f64,
     ) -> PyResult<Option<usize>> {
         if let Some(ref lg) = belief_logits {
             if lg.len() != HIDDEN_DIM {
                 return Err(PyValueError::new_err("belief_logits must have 324 values"));
             }
         }
-        let cfg = crate::endgame::EndgameCfg { cards, worlds, floor, max_nodes, margin, prior, max_cands, q_gap, threads };
+        let cfg = crate::endgame::EndgameCfg { cards, worlds, floor, max_nodes, margin, prior, max_cands, q_gap, max_seconds, threads };
         let g = game.g.clone();
         let net = self.inner.clone();
         Ok(py.allow_threads(move || {

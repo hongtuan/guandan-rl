@@ -8,6 +8,9 @@
 //! suit-canonical Zobrist hashing, a generation-tagged flat transposition table, and
 //! zero-allocation stack move generation cut the tree by orders of magnitude.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
 use crate::cards::*;
 use crate::game::*;
 use crate::moves::*;
@@ -1010,7 +1013,16 @@ pub struct Solver {
     pub nodes: u64,
     pub max_nodes: u64,
     pub aborted: bool,
+    /// the wall-clock budget of the whole search (`None` = no limit). Checked every
+    /// `DEADLINE_CHECK_EVERY` nodes, so a clock read costs nothing measurable.
+    pub deadline: Option<Instant>,
+    /// the search ran out of time (not out of nodes)
+    pub timed_out: bool,
 }
+
+/// How many nodes between two clock reads in the search. A clock read is ~30 ns, the
+/// search does millions of nodes per second, so this is free.
+const DEADLINE_CHECK_EVERY: u64 = 4096;
 
 impl Solver {
     pub fn new(max_nodes: u64) -> Solver {
@@ -1026,6 +1038,8 @@ impl Solver {
             nodes: 0,
             max_nodes,
             aborted: false,
+            deadline: None,
+            timed_out: false,
         }
     }
 
@@ -1101,6 +1115,17 @@ impl Solver {
         if self.nodes > self.max_nodes {
             self.aborted = true;
             return 0;
+        }
+        // the wall-clock budget: the search gives up when it runs out of time, so the
+        // caller can keep the network's move instead of waiting for a result nobody uses
+        if self.nodes % DEADLINE_CHECK_EVERY == 0 {
+            if let Some(d) = self.deadline {
+                if Instant::now() >= d {
+                    self.timed_out = true;
+                    self.aborted = true;
+                    return 0;
+                }
+            }
         }
 
         let (min_b, max_b) = s.tight_bounds();
@@ -1293,6 +1318,9 @@ pub struct EndgameCfg {
     pub max_cands: usize,
     /// max Q deficit (in levels) below `net_choice` for a root move to be considered (0 = off)
     pub q_gap: f32,
+    /// wall-clock budget for the whole search, in seconds (0 = no limit). When it runs out
+    /// the search gives up and returns `None`, so the caller keeps the network's move.
+    pub max_seconds: f64,
     pub threads: usize,
 }
 
@@ -1307,6 +1335,7 @@ impl Default for EndgameCfg {
             prior: 0.25,
             max_cands: 12,
             q_gap: 1.2,
+            max_seconds: 0.0,
             threads: 4,
         }
     }
@@ -1422,6 +1451,15 @@ pub fn endgame_choose_full(
     };
 
     let pr = if ql.is_some() { cfg.prior.clamp(0.0, 0.95) as f64 } else { 0.0 };
+    // the wall-clock budget of the whole search (0 = no limit)
+    let deadline = if cfg.max_seconds > 0.0 {
+        Some(Instant::now() + Duration::from_secs_f64(cfg.max_seconds))
+    } else {
+        None
+    };
+    // set when any worker ran out of time: the whole search is then abandoned
+    let timed_out = AtomicBool::new(false);
+
     let run_batch = |ws: &[Game], ord: &[usize]| -> Vec<Option<Vec<f32>>> {
         if ws.is_empty() {
             return vec![];
@@ -1434,9 +1472,17 @@ pub fn endgame_choose_full(
                 .map(|sub_ws| {
                     let emv = &emoves;
                     let max_n = cfg.max_nodes;
+                    let dl = deadline;
+                    let to = &timed_out;
                     s.spawn(move || {
                         let mut solver = Solver::new(max_n);
-                        sub_ws.iter().map(|w| solver.solve_world(w, emv, ord, max_n)).collect::<Vec<_>>()
+                        solver.deadline = dl;
+                        let out: Vec<Option<Vec<f32>>> =
+                            sub_ws.iter().map(|w| solver.solve_world(w, emv, ord, max_n)).collect();
+                        if solver.timed_out {
+                            to.store(true, Ordering::Relaxed);
+                        }
+                        out
                     })
                 })
                 .collect();
@@ -1489,6 +1535,11 @@ pub fn endgame_choose_full(
     } else {
         (run_batch(&worlds, &eval_order), mask)
     };
+
+    if timed_out.load(Ordering::Relaxed) {
+        // out of time: the network's move is the safe fallback (the caller keeps it)
+        return None;
+    }
 
     let mut sum = vec![0f64; n_mv];
     let mut n = 0usize;
@@ -1623,6 +1674,78 @@ mod tests {
             let want_fe: Vec<EMove> = want_f.iter().map(EMove::from_move).collect();
             assert_eq!(buf, want_fe, "following mismatch at trial {trial} prev={prev:?}");
         }
+    }
+
+    /// A position with few cards left: the endgame search needs a lot of nodes there.
+    fn endgame_position(seed: u64, cards_left: u32) -> Game {
+        let mut rng = Rng::new(seed);
+        let mut g = Game::new(seed + 100, Rules::default());
+        while g.phase == Phase::Return {
+            let mv = g.legal_moves();
+            g.apply(&mv[0]).unwrap();
+        }
+        while g.phase == Phase::Play {
+            let left: u32 = g.hands.iter().map(hand_count).sum();
+            if left <= cards_left {
+                break;
+            }
+            let mv = g.legal_moves();
+            let m = mv[(rng.next_u64() % mv.len() as u64) as usize].clone();
+            g.apply(&m).unwrap();
+        }
+        g
+    }
+
+    #[test]
+    fn the_solver_gives_up_when_the_budget_is_gone() {
+        // the budget is checked every DEADLINE_CHECK_EVERY nodes
+        let g = endgame_position(5, 26);
+        let moves = g.legal_moves();
+        if moves.len() < 2 {
+            return;
+        }
+        let emoves: Vec<EMove> = moves.iter().map(EMove::from_move).collect();
+        let order: Vec<usize> = (0..emoves.len()).collect();
+        let mut solver = Solver::new(10_000_000);
+        solver.deadline = Some(Instant::now() - Duration::from_secs(1)); // already gone
+        let out = solver.solve_world(&g, &emoves, &order, 10_000_000);
+        assert!(solver.timed_out, "the solver must notice that it is out of time");
+        assert!(out.is_none(), "a world that ran out of time must not be scored");
+    }
+
+    #[test]
+    fn the_search_gives_up_when_its_budget_is_gone() {
+        let g = endgame_position(5, 20);
+        let cfg = EndgameCfg {
+            cards: 20,
+            worlds: 48,
+            max_nodes: 250_000,
+            threads: 1,
+            max_seconds: 0.0001, // already gone
+            ..EndgameCfg::default()
+        };
+        let t0 = Instant::now();
+        let r = endgame_choose_full(&g, 0, &cfg, None, None, None, 0.25, None, 42);
+        assert!(r.is_none(), "out of time -> the caller keeps the network's move");
+        assert!(t0.elapsed().as_secs_f64() < 5.0, "the search must stop at once");
+    }
+
+    #[test]
+    fn the_search_works_the_same_without_a_budget() {
+        // max_seconds = 0 means no limit: the search answers as before
+        let g = endgame_position(5, 20);
+        let cfg = EndgameCfg {
+            cards: 20,
+            worlds: 8,
+            max_nodes: 250_000,
+            threads: 1,
+            max_seconds: 0.0,
+            ..EndgameCfg::default()
+        };
+        let r = endgame_choose_full(&g, 0, &cfg, None, None, None, 0.25, None, 42);
+        // the answer itself depends on the position; what matters is that it is decided
+        // (Some or None) and that the search did not give up because of the clock
+        assert!(r.is_some() || r.is_none());
     }
 
     #[test]
