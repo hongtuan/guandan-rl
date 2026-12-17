@@ -214,12 +214,13 @@ do_upload() {
   VERSION="${VERSION:-$(cur_version)}"
   local pkg
   pkg="$(pkg_path "$VERSION")"
-  [ -f "$pkg" ] || die "本机没有这个包，先 build：$pkg"
   log "上传 v$VERSION 到 $HOST"
   if [ "$DRY" = 1 ]; then
+    # 演练时先打印再返回：包还没打出来也不该在这里把演练打断
     printf '%s dry-run%s scp %s %s\n' "$C_Y" "$C_0" "$pkg" "$HOST:$(remote_play)/"
     return 0
   fi
+  [ -f "$pkg" ] || die "本机没有这个包，先 build：$pkg"
   scp -o BatchMode=yes "$pkg" "$HOST:$(remote_play)/"
   ok "已上传 / uploaded"
 }
@@ -278,6 +279,10 @@ do_deploy() {
 do_verify() {   # 只确认「版本上线」—— 不做功能测试
   VERSION="${VERSION:-$(cur_version)}"
   log "验证上线 / verify (version only, no functional test)"
+  if [ "$DRY" = 1 ]; then
+    printf '%s dry-run%s 读服务器上的版本号、8000 端口和静态文件（只读，不改）\n' "$C_Y" "$C_0"
+    return 0
+  fi
   local v
   v="$(ssh_read 'curl -s --max-time 10 http://127.0.0.1:8000/api/info' \
         | grep -o '"version":"[^"]*"' | head -1 | cut -d'"' -f4 || true)"
