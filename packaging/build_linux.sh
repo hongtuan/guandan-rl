@@ -225,6 +225,10 @@ else
   WHEEL="$(ls -1 "$WHEELS"/*.whl 2>/dev/null | head -1)"
   [ -n "$WHEEL" ] || die "maturin 没产出 wheel / maturin produced no wheel"
   ok "引擎编好了 / engine built: $(basename "$WHEEL")"
+  # 这个 wheel 是**中间产物**（它把引擎和 python 源码带进构建环境，冻包时用）。
+  # 它的版本号来自 pyproject.toml（仓库里的默认版，**发版不改那个文件**）——
+  # 程序自己的版本在发布目录的 VERSION 文件里（见 python/guandan/__init__.py）。
+  log "（wheel 是中间产物，版本号是仓库里的默认版；程序自己的版本是发布目录的 VERSION 文件里的 $VERSION）"
 
   log "把引擎装进构建环境 / installing the engine into the build venv"
   "${PIP[@]}" --no-deps "$WHEEL" >/dev/null
