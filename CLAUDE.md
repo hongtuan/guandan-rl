@@ -11,6 +11,16 @@
 上游作者仓库是 [`wlx7/guandan-rl`](https://github.com/wlx7/guandan-rl)，本仓是
 `github.com/hongtuan/guandan-rl` 的独立副本（**只有 GitHub 一个远程**）。
 
+## 界面语言：**只有中文**（2026-12-17 起）
+
+首页上的「中文 / English」切换按钮**去掉了**，`web/js/i18n.js` 里
+`isEn` 写死成 `false` ⇒ 界面永远是中文。
+
+- 英文的词典（`web/js/lang_main.js` / `lang_table.js` / `lang_train.js`）**还留着**
+  （不占多少东西）—— 以后要是又想有英文，把 `i18n.js` 里的 `isEn` 改回按
+  `localStorage.getItem('gd_lang')` 读就行；
+- ⚠️ `T('中文', {...})` 的写法**不变**（中文当钥匙 ✅）—— 以后加新文案**不用**再写英文了。
+
 ## ⚠️ 双栈：改代码前先认清自己在哪一侧
 
 | 侧            | 位置                             | 干什么                                             | 怎么测                             |

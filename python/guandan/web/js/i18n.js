@@ -1,32 +1,20 @@
-// Interface language: Chinese (default) or English.
+// 界面语言：**只有中文**（2026-12-17 起不再有中英切换，首页上的切换按钮也去掉了）。
 //
-// The Chinese text stays in the code and is the lookup key; English comes from the dictionaries
-// below. T('中文', {n: 3}) translates interface text (placeholders {name} are filled in both
-// languages); tr(s) translates text that comes from the server (errors, seat names, move names,
-// model labels), first by exact match, then by the patterns at the end of this file.
-// The choice is stored per browser; switching reloads the page (seats and tables are kept).
+// 中文写在代码里当钥匙；T('中文', {n: 3}) 是界面文字（占位符 {name} 两边都填），
+// tr(s) 是服务器来的文字（错误、座位名、出牌说明、模型名）。
+//
+// 英文的词典还留着（lang_main.js / lang_table.js / lang_train.js）—— 不占多少东西，
+// 以后要是又想有英文，把下面这行改回去就行：
+//     export const isEn = (localStorage.getItem('gd_lang') === 'en');
 import MAIN from './lang_main.js';
 import TABLE from './lang_table.js';
 import TRAIN from './lang_train.js';
 
-const KEY = 'gd_lang';
-function initial() {
-  try {
-    const v = localStorage.getItem(KEY);
-    if (v === 'en' || v === 'zh') return v;
-  } catch {}
-  return 'zh';
-}
-export const lang = initial();
-export const isEn = lang === 'en';
-document.documentElement.lang = isEn ? 'en' : 'zh-CN';
+export const lang = 'zh';
+export const isEn = false;
+document.documentElement.lang = 'zh-CN';
 // the Android app shows its notification in the same language
 try { if (window.GuandanApp && window.GuandanApp.setLang) window.GuandanApp.setLang(lang); } catch {}
-
-export function setLang(l) {
-  try { localStorage.setItem(KEY, l); } catch {}
-  location.reload();
-}
 
 // ------------------------------------------------------------------ shared words and server text
 const CORE = {

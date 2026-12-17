@@ -82,6 +82,24 @@ def test_the_interface_text_is_translated():
             assert text in known, f"{name} shows {text!r}, which has no translation"
 
 
+def test_there_is_no_english_interface_any_more():
+    """这个系统只做中文界面了：首页上的中英切换按钮去掉了，语言写死中文。
+
+    英文的词典（lang_*.js）还留着 —— 不占多少东西，以后想要的话把 i18n.js 里的
+    isEn 改回按 localStorage 读就能回来。"""
+    main = source("main.js")
+    assert "langSwitch" not in main, "the language switch is still on the home page"
+    assert "setLang" not in main, "the home page can still switch the language"
+    assert "English" not in main, "the English button is still there"
+    i18n = source("i18n.js")
+    assert "export const isEn = false;" in i18n, "the interface can still be English"
+    assert "export const lang = 'zh';" in i18n, "the language is not fixed to Chinese"
+    assert "export function setLang" not in i18n, "there is still a way to switch the language"
+    # the dictionaries are still there (they can come back any time)
+    for name in ("lang_main.js", "lang_table.js", "lang_train.js"):
+        assert source(name), f"{name} is gone"
+
+
 def test_the_record_module_is_served():
     """The new module has to be in the folder the server serves."""
     assert "history.js" in js_files()

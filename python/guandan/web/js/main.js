@@ -4,7 +4,7 @@ import { mountTable } from './table.js';
 import { mountTrain } from './train.js';
 
 import { api, toast, h, seatStore, nameStore, modal, fillModelSelect, getMe, adminToken, host, wxState, setWx, wxLogin, wxLoginByCode } from './util.js';
-import { T, tr, lang, setLang } from './i18n.js';
+import { T, tr } from './i18n.js';
 import { historyPanel } from './history.js';
 
 const SEAT_POS = ['下南', '右东', '上北', '左西'];
@@ -17,12 +17,6 @@ document.addEventListener('pointerdown', () => sound.unlock(), { once: true });
 const dev = () => T(host.device);
 
 // ---------------------------------------------------------------- home
-function langSwitch() {
-  const b = (code, text) => h('button', { class: lang === code ? 'on' : '', type: 'button', 'aria-pressed': lang === code ? 'true' : 'false',
-    onclick: () => { if (lang !== code) setLang(code); } }, text);
-  return h('div', { class: 'seg lang-switch', role: 'group', 'aria-label': 'Language / 语言' }, b('zh', '中文'), b('en', 'English'));
-}
-
 async function viewHome() {
   const fan = h('div', { class: 'fan', 'aria-hidden': 'true' });
   const fanCards = [1, 52, 52, 53, 53];
@@ -42,7 +36,7 @@ async function viewHome() {
   const me = await getMe();
   setWx(me);
   const canCreate = me.admin || me.guest_create;
-  app.replaceChildren(h('div', { class: 'home' }, langSwitch(), h('div', { class: 'home-inner' },
+  app.replaceChildren(h('div', { class: 'home' }, h('div', { class: 'home-inner' },
     fan,
     h('h1', { class: 'brand' }, T('掼蛋')),
     h('p', { class: 'subtitle' }, T('掼蛋搭子 —— 在线掼蛋，人机同乐')),
