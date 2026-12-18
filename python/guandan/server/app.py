@@ -636,6 +636,16 @@ def need_manage(r: Room, request: Request):
         raise HTTPException(403, "只有房主或开这张桌的人可以管理这张牌桌")
 
 
+def need_close(r: Room, request: Request):
+    """Who may close this table: the host, whoever opened it, or the system administrator.
+
+    The system administrator is the safety net for tables whose players all left
+    (they stay open on purpose — the players may come back — but sometimes nobody
+    ever does)."""
+    if not r.can_close(ident(request)):
+        raise HTTPException(403, "只有房主或系统管理员可以关闭这张牌桌")
+
+
 def save_tables():
     """把现在开着的牌桌记到登记表上 —— 服务重启以后桌子和座位还在。"""
     tables_mod.dump(rooms())
@@ -679,7 +689,8 @@ def restore_tables():
 @app.get("/api/rooms")
 def api_rooms(request: Request):
     i = ident(request)
-    return {"rooms": [dict(r.summary(), can_manage=r.can_manage(i)) for r in rooms()], "max": MAX_ROOMS}
+    return {"rooms": [dict(r.summary(), can_manage=r.can_manage(i), can_close=r.can_close(i))
+                      for r in rooms()], "max": MAX_ROOMS}
 
 
 @app.get("/api/room")
@@ -687,7 +698,8 @@ def api_room(request: Request, id: str = ""):
     r = get_room(id or None)
     if r is None:
         return {"exists": False}
-    return dict(r.public_info(), exists=True, can_manage=r.can_manage(ident(request)))
+    i = ident(request)
+    return dict(r.public_info(), exists=True, can_manage=r.can_manage(i), can_close=r.can_close(i))
 
 
 @app.post("/api/room/create")
@@ -797,12 +809,14 @@ async def api_room_close(request: Request, body: dict | None = None):
     rid = (body or {}).get("room")
     r = get_room(rid) if rid else None
     if r is not None:
-        need_manage(r, request)
+        need_close(r, request)
     elif not rid:
         need_admin(request, "关闭所有牌桌")
     targets = [r] if r is not None else ([] if rid else rooms())  # no id: close all (old clients)
+    # 是谁关的，桌上的人看得见（系统管理员关的桌别说成房主关的）
+    who = "管理员" if ident(request).get("wx_admin") else "房主"
     for x in targets:
-        await x.end("房主关闭了这张牌桌")
+        await x.end(f"{who}关闭了这张牌桌")
         STATE["rooms"].pop(x.id, None)
     save_tables()
     return {"ok": True}

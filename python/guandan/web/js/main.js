@@ -269,12 +269,14 @@ function tableList(rooms, max, refresh) {
         : free ? h('a', { class: 'btn small primary', href: `#/join/${r.id}` }, T('加入'))
           : null;
     const watch = h('a', { class: 'btn small', href: `#/table/${r.id}/watch` }, T('观战'));
-    const manage = r.can_manage ? [
-      r.status === 'playing' ? h('button', { class: 'btn small', onclick: async () => {
+    // 暂停只有管得了这张桌的人能按；关闭多一样人 —— 系统管理员
+    // （兜底：玩家都离开了的桌不会自己消失，得有人能把它收掉）
+    const manage = [
+      r.can_manage && r.status === 'playing' ? h('button', { class: 'btn small', onclick: async () => {
         try { await api.post('/api/room/pause', { room: r.id, paused: !r.pause_by }); refresh(); } catch (e) { toast(tr(e.message), 'err'); }
       } }, r.pause_by ? T('继续') : T('暂停')) : null,
-      h('button', { class: 'btn small danger', onclick: () => closeTable(r, refresh) }, T('关闭')),
-    ] : [];
+      (r.can_close || r.can_manage) ? h('button', { class: 'btn small danger', onclick: () => closeTable(r, refresh) }, T('关闭')) : null,
+    ];
     box.appendChild(h('div', { class: 'table-card' },
       h('div', { class: 'tc-top' },
         h('b', {}, `${r.mode === 'teach' ? T('教学') : T('实战')} · ${r.length === 'quick' ? T('快速模式') : T('竞技（打到 A）')}`),

@@ -24,6 +24,7 @@ const CORE = {
   '南北': 'N–S', '东西': 'E–W',
   '电脑': 'computer', '手机': 'phone',
   '房主': 'Host', '有人': 'Someone', '我': 'Me', '你': 'You', '玩家': 'Player',
+  '管理员': 'Administrator',
   // move kinds and cards (from the rules engine)
   // '过' is what the server says now; '不出' is what the records of the earlier games say
   '过': 'Pass', '不出': 'Pass',
@@ -63,6 +64,7 @@ const CORE = {
   '这张牌桌不存在或已经关闭': 'This table does not exist or has been closed',
   '牌桌已经开始或不存在': 'The table has already started or does not exist',
   '房主关闭了这张牌桌': 'The host closed this table',
+  '管理员关闭了这张牌桌': 'The administrator closed this table',
   '当前没有牌桌': 'There is no table right now',
   '座位已失效，请重新加入': 'Your seat is no longer valid. Please join again',
   '牌桌已关闭': 'The table is closed',
@@ -84,6 +86,8 @@ const CORE = {
   '出牌时限填错了': 'Wrong turn clock',
   '还没轮到你': 'It is not your turn yet',
   '只有房主或开这张桌的人可以结束牌桌': 'Only the host or whoever opened this table can end the table',
+  '只有房主、开桌的人或系统管理员可以结束牌桌': 'Only the host, whoever opened this table, or the system administrator can end the table',
+  '只有房主或系统管理员可以关闭这张牌桌': 'Only the host or the system administrator can close this table',
   '观战时不能暂停牌桌': 'Spectators cannot pause the table',
   '只有桌上的玩家或房主可以保存对局': 'Only the players at the table or the host can save the round',
   '只有桌上的玩家或房主可以导入牌局': 'Only the players at the table or the host can load a recording',

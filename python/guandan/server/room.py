@@ -225,6 +225,21 @@ class Room:
         user = ident.get("user") or {}
         return bool(self.owner_user and user.get("uid") == self.owner_user)
 
+    def can_admin(self, ident: dict | None) -> bool:
+        """系统管理员（微信登录的那一套）—— 他管的是**整个系统**，不是某一张桌。
+
+        和「房主」的区别：房主是这台机器的主人，只管自己开的桌；系统管理员是
+        被指定出来收拾残局的人（删牌局记录、改权限设置、关掉没人管的桌）。"""
+        return bool(ident and ident.get("wx_admin"))
+
+    def can_close(self, ident: dict | None) -> bool:
+        """谁能**关闭**这张牌桌：房主 / 开桌的人 / 系统管理员。
+
+        为什么单独开一个口子：「玩家都离开了」的牌桌**不会自己消失** —— 人家
+        回来还要接着打（这是设计好的，不是漏掉了）。但总有些桌子没人回来了，
+        一直占着位子 ⇒ 兜底的办法就是让系统管理员能主动把它关掉。"""
+        return self.can_manage(ident) or self.can_admin(ident)
+
     # ------------------------------------------------------------------ 游客限制
     def guest_restricted(self, ident: dict | None) -> bool:
         """这个连接是不是「受限的游客」—— 没微信登录、还想用辅助功能的。
@@ -1395,11 +1410,15 @@ class Room:
             await self.broadcast()
             return
         if act == "end":
-            # the host, or the device that opened this table
-            if not self.can_manage(self.idents.get(ws)):
-                await self.send(ws, {"type": "error", "message": "只有房主或开这张桌的人可以结束牌桌"})
+            # the host, the device that opened this table, or the system administrator
+            if not self.can_close(self.idents.get(ws)):
+                await self.send(ws, {"type": "error",
+                                     "message": "只有房主、开桌的人或系统管理员可以结束牌桌"})
                 return
-            who = self.seats[seat].name if seat >= 0 else "房主"
+            if seat >= 0:
+                who = self.seats[seat].name
+            else:
+                who = "管理员" if (self.idents.get(ws) or {}).get("wx_admin") else "房主"
             await self.end(f"{who} 结束了这张牌桌")
             return
         if act in ("pause", "resume"):

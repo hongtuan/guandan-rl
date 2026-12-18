@@ -44,7 +44,9 @@ export function mountTable(app, roomId, watch) {
     held: null, heldTimer: null, offset: 0, lastTick: -1, raf: 0, busy: false,
     reviewKey: null, resultShown: null, modal: null, layout: null, lastTurnKey: null,
     reviewModal: null,   // the 复盘 window of the round that just ended
-    commentBox: null,   // the comment the player writes on the round that ended
+    commentBox: null,   // the comment the player writes on the round that just ended
+    canManage: false,   // the host / the device that opened this table
+    canClose: false,    // ... and the system administrator on top of that
   };
 
   // ------------------------------------------------------------ skeleton
@@ -57,6 +59,11 @@ export function mountTable(app, roomId, watch) {
   const pauseBtn = h('button', { class: 'btn small icon', title: T('暂停'), 'aria-label': T('暂停牌桌'), onclick: () => send({ action: 'pause' }) }, '⏸');
   // 录像回放专用的暂停键（和「暂停牌桌」不是一回事：它只停回放，计时也一起冻住）
   const tapeBtn = h('button', { class: 'btn small icon', title: T('暂停回放'), 'aria-label': T('暂停回放'), onclick: () => send({ action: 'tape_pause', on: !(S.s && S.s.tape_paused) }) }, '⏸');
+  // 关闭整张牌桌：房主 / 开桌的人 / 系统管理员都能按。
+  // 「玩家都离开了」的牌桌**不会自己消失**（人家回来还要接着打）——
+  // 系统管理员在这儿兜底把它收掉。
+  // （默认藏着：能不能关是服务端说了算，权限没读到之前不给人看）
+  const closeBtn = h('button', { class: 'btn small icon', style: { display: 'none' }, title: T('关闭牌桌'), 'aria-label': T('关闭牌桌'), onclick: closeTable }, '✕');
   // the host deals again at the same level
   const redealBtn = h('button', { class: 'btn small icon', title: T('重新发牌'), 'aria-label': T('重新发牌'), onclick: redealTable }, '🎲');
   // the host plays the running round again, to see whether the AI thinks the same way
@@ -78,7 +85,7 @@ export function mountTable(app, roomId, watch) {
     }).catch(() => {});
   }
   const counterEl = h('div', { class: 'counter', title: T('记牌器：其他三家手里还剩的牌（不含已出的牌和你的手牌）') });
-  const topbar = h('div', { class: 'topbar' }, backBtn, h('div', { class: 'grow' }, lvBox), meta, redealBtn, replayBtn, pauseBtn, tapeBtn, fullBtn, helpBtn, soundBtn, counterEl);
+  const topbar = h('div', { class: 'topbar' }, backBtn, h('div', { class: 'grow' }, lvBox), meta, redealBtn, replayBtn, pauseBtn, tapeBtn, closeBtn, fullBtn, helpBtn, soundBtn, counterEl);
   const board = h('div', { class: 'board' });
   const seatEls = DIR.map((d) => h('div', { class: `seat ${d}` }));
   const zoneEls = DIR.map((d) => h('div', { class: `zone ${d}` }));
@@ -261,6 +268,8 @@ export function mountTable(app, roomId, watch) {
   function render() {
     const s = S.s;
     if (!s) return;
+    // 「关闭牌桌」：房主 / 开桌的人 / 系统管理员（谁有权关，服务端说了算）
+    closeBtn.style.display = S.canClose ? '' : 'none';
     renderTop();
     centerMsg.classList.toggle('waiting', s.status === 'waiting');
     if (s.status === 'waiting') return renderWaiting();
@@ -1391,8 +1400,8 @@ export function mountTable(app, roomId, watch) {
     m = modal(box, { onClose: () => {} });
   }
 
-  // the host, or the device that opened this table, can end it for good
-  function canEnd() { return !!S.canManage; }
+  // the host, or the device that opened this table, or the system administrator can end it for good
+  function canEnd() { return !!S.canClose; }
   // ... and it can also play the round that just ended again (to compare the AI's thinking)
   function canReplay() {
     // 受限的游客（没微信登录）不能重玩这局
@@ -1401,6 +1410,8 @@ export function mountTable(app, roomId, watch) {
   function loadPerm() {
     api.get('/api/room' + (roomId ? '?id=' + encodeURIComponent(roomId) : '')).then((r) => {
       S.canManage = !!r.can_manage;
+      // can_close 是新加的字段（服务端说了算）；旧服务端没有它 ⇒ 房主照旧能关
+      S.canClose = !!(r.can_close || r.can_manage);
       if (S.s) render();
     }).catch(() => {});
   }
@@ -1415,6 +1426,28 @@ export function mountTable(app, roomId, watch) {
       h('button', { class: 'btn danger', onclick: () => { m.close(); S.ending = true; send({ action: 'end' }); } }, T('结束牌桌'))));
     const fromResult = !!(S.modal && s && s.phase >= 2);
     if (S.modal) { S.modal.close(); S.modal = null; }
+    m = modal(box, { onClose: () => {} });
+  }
+
+  // 关闭整张牌桌 —— 走服务端的 /api/room/close（这条路也会把桌子从服务器的登记表里
+  // 删掉，服务重启它不会自己回来）。
+  // 「玩家都离开了」的桌不会自己消失，系统管理员在这儿兜底把它收掉。
+  function closeTable() {
+    const s = S.s;
+    const rid = roomId || (s && s.room) || '';
+    if (!rid) { toast(T('这张牌桌不存在或已经关闭'), 'err'); return; }
+    const others = s && s.seats.some((st, i) => i !== you() && st.kind === 'human' && st.taken);
+    const box = h('div', {}, h('h2', {}, T('关闭牌桌？')),
+      h('div', { class: 'sub' }, others ? T('这张牌桌会关闭，进度不再保留，桌上其他玩家也会回到首页。') : T('这张牌桌会关闭，进度不再保留。')));
+    let m;
+    box.appendChild(h('div', { class: 'actions' },
+      h('button', { class: 'btn', onclick: () => m.close() }, T('取消')),
+      h('button', { class: 'btn danger', onclick: async () => {
+        m.close();
+        S.ending = true;
+        try { await api.post('/api/room/close', { room: rid }); }
+        catch (e) { toast(tr(e.message), 'err'); S.ending = false; }
+      } }, T('关闭'))));
     m = modal(box, { onClose: () => {} });
   }
 

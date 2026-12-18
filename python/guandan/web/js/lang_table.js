@@ -230,6 +230,8 @@ export default {
   '离开牌桌？': 'Leave the table?',
   '留下': 'Stay',
   '结束牌桌？': 'End the table?',
+  '关闭牌桌': 'Close the table',
+  '关闭牌桌？': 'Close the table?',
   '这张牌桌会关闭，进度不再保留，桌上其他玩家也会回到首页。': 'This table will close and its progress will not be kept. The other players at the table will also go back to the home page.',
   '这张牌桌会关闭，进度不再保留。': 'This table will close and its progress will not be kept.',
   // 牌局记录：保存对局、导入牌局、复盘
