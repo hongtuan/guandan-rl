@@ -33,7 +33,8 @@ const CORE = {
   '天王炸': 'Joker bomb', '还贡': 'Return tribute', '配': 'Wild',
   // the ways to arrange a hand (cards.js), and the kinds of column they produce
   '多牌型': 'By kind', '少单张': 'Few singles', '多炸弹': 'More bombs',
-  '多同花': 'More flushes', '排大小': 'By size', '排花色': 'By suit',
+  '多同花': 'More flushes', '多顺子': 'More runs', '用配': 'Use the wild',
+  '排大小': 'By size', '排花色': 'By suit',
   '花色': 'By suit', '大牌': 'Big cards', '中牌': 'Mid cards', '小牌': 'Small cards',
   '·炸弹': '·bomb', '·同花顺': '·flush', '·顺子': '·run',
   '小王': 'Small joker', '大王': 'Big joker',

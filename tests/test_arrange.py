@@ -43,7 +43,7 @@ for (let h = 0; h < 300; h++) {
   for (const t of cards) want[t] = (want[t] || 0) + 1;
   const cands = mod.arrangeCandidates(cards, level);
   if (!cands.length) { problems.push('no layout for hand ' + h); continue; }
-  if (cands.length > 6) problems.push('more layouts than there are ways of arranging');
+  if (cands.length > 8) problems.push('more layouts than there are ways of arranging');
   for (const c of cands) {
     seen[c.id] = (seen[c.id] || 0) + 1;
     if (c.id.split(':')[1] !== 'keep') seen.wild = (seen.wild || 0) + 1;
@@ -309,7 +309,7 @@ for (const want of ['groups', 'few', 'bomb', 'flush', 'size', 'suit']) {
 
 // the button row: the order the player sees them in
 const order = [...cands].sort((a, b) => a.order - b.order).map((c) => c.label);
-const wanted = ['多炸弹', '多同花', '多牌型', '少单张', '排大小', '排花色'];
+const wanted = ['多炸弹', '多同花', '多顺子', '多牌型', '少单张', '用配', '排大小', '排花色'];
 if (JSON.stringify(order) !== JSON.stringify(wanted)) {
   problems.push('the button row is ' + order.join(' ') + ' instead of ' + wanted.join(' '));
 }
@@ -373,7 +373,7 @@ def test_the_new_ways_of_arranging(tmp_path):
 
     assert res["n"] == 0, res["problems"]
     # all six ways of arranging are on offer at the same time
-    assert len(res["plans"]) == 6, res["plans"]
+    assert len(res["plans"]) == 8, res["plans"]
 
 
 # The straight flush must not be taken apart for a plain straight (2026-12-18).
@@ -437,3 +437,108 @@ def test_the_straight_flush_is_not_taken_apart(tmp_path):
 
     assert res["n"] == 0, res["problems"]
     assert res["kinds"][0] == "同花顺", res["kinds"]
+
+
+# The wild card (逢人配) must be used well — and with two decks a hand can hold TWO of them,
+# each of them on a combination of its own (2026-12-18).
+#
+# The hand is the one from the player's report: the level is the ace, so the wild card is
+# ♥A, and the hand holds two of them. After returning ♦7 the hand can make TWO straight
+# flushes — one with each wild card — and that layout has to be on offer.
+TWO_WILDS = """
+const mod = await import(process.argv[2]);
+const problems = [];
+const c = (r, s) => r * 4 + s;      // rank*4+suit ; rank 0='2' .. 12='A' ; suit 0♠ 1♥ 2♣ 3♦
+const LEVEL = 12;                    // the level is the ace
+const WILD = c(12, 1);               // ♥A = the wild card (逢人配)
+const HAND = [
+  WILD, WILD,                         // two wild cards
+  c(0, 3), c(0, 0), c(0, 0),          // 2♦ 2♠ 2♠
+  c(1, 3), c(1, 0),                   // 3♦ 3♠
+  c(2, 0),                            // 4♠
+  c(3, 3), c(3, 0), c(3, 1), c(3, 2),  // 5♦ 5♠ 5♥ 5♣
+  c(4, 3), c(4, 2),                   // 6♦ 6♣
+  c(5, 3),                            // 7♦ — the card that is returned
+  c(6, 2), c(6, 2),                   // 8♣ 8♣
+  c(7, 1), c(7, 2),                   // 9♥ 9♣
+  c(8, 0), c(8, 1),                   // 10♠ 10♥
+  c(10, 0), c(10, 0),                 // Q♠ Q♠
+  c(11, 3), c(12, 2),                 // K♦ A♣
+  52, 52, 53,                         // 小王 小王 大王
+];
+const after = HAND.filter((t) => t !== c(5, 3));   // the player returns ♦7
+
+// every layout keeps every card, and the wild card is never in a group twice
+const check = (groups, label) => {
+  const cnt = {};
+  for (const g of groups) for (const t of g.cards) cnt[t] = (cnt[t] || 0) + 1;
+  const want = {};
+  for (const t of after) want[t] = (want[t] || 0) + 1;
+  for (const t of Object.keys(want)) {
+    if ((cnt[t] || 0) !== want[t]) {
+      problems.push(label + ': card ' + t + ' appears ' + (cnt[t] || 0) + ' instead of ' + want[t]);
+    }
+  }
+  for (const t of Object.keys(cnt)) if (want[t] === undefined) problems.push(label + ': extra card ' + t);
+  // 两张配可以凑一门牌型（两张同点 + 两张配 = 炸弹），所以同一列里出现两张配是合法的；
+  // 不合法的是**多出来的**配 —— 上面的逐张计数已经查过了。
+};
+
+const cands = mod.arrangeCandidates(after, LEVEL);
+for (const cand of cands) check(cand.groups, cand.id);
+
+// 多同花: the two straight flushes have to be on offer — one wild card for each of them
+const flushCand = cands.find((x) => x.id.split(':')[0] === 'flush');
+if (!flushCand) {
+  problems.push('多同花 is not on offer');
+} else {
+  const flushes = flushCand.groups.filter((g) => g.kind === '同花顺');
+  if (flushes.length !== 2) {
+    problems.push('多同花: expected two straight flushes, got ' + flushes.length);
+  }
+  const spent = flushCand.groups.filter((g) => g.cards.includes(WILD)).length;
+  if (spent !== 2) problems.push('多同花: only ' + spent + ' wild cards are spent');
+  // the two straight flushes are two different ones
+  if (flushes.length === 2 && flushes[0].cards.join() === flushes[1].cards.join()) {
+    problems.push('多同花: the same straight flush twice');
+  }
+}
+
+// 用配: the wild card is always spent, and it is in the first group of the layout
+const wildCand = cands.find((x) => x.id.split(':')[0] === 'wild');
+if (!wildCand) {
+  problems.push('用配 is not on offer');
+} else {
+  const first = wildCand.groups[0];
+  if (!first.cards.includes(WILD)) problems.push('用配: the wild card is not in the first group');
+}
+
+// 多顺子 and 用配 are new ways of arranging: they have to be on offer
+const ids = cands.map((x) => x.id.split(':')[0]);
+for (const want of ['runs', 'wild']) if (!ids.includes(want)) problems.push(want + ' is not on offer');
+
+// the hand before the tribute: the straight flushes are there as well
+const before = mod.arrangeCandidates(HAND, LEVEL);
+const beforeFlush = before.find((x) => x.id.split(':')[0] === 'flush');
+if (!beforeFlush || beforeFlush.groups.filter((g) => g.kind === '同花顺').length !== 2) {
+  problems.push('before the tribute the two straight flushes are not on offer');
+}
+console.log(JSON.stringify({ problems: problems.slice(0, 8), n: problems.length }));
+"""
+
+
+@needs_node
+def test_both_wild_cards_are_used(tmp_path):
+    """两张逢人配：每一张都能用在各自的组合上（两套同花顺）。"""
+    src = CARDS_JS.read_text()
+    src = src.replace("import { T, isEn } from './i18n.js';", "const T = (s) => s; const isEn = false;")
+    mod = tmp_path / "cards.mjs"
+    mod.write_text(src)
+    script = tmp_path / "check.mjs"
+    script.write_text(TWO_WILDS)
+
+    out = subprocess.run([node, str(script), str(mod)], capture_output=True, text=True, timeout=180)
+    assert out.returncode == 0, out.stdout + out.stderr
+    res = json.loads(out.stdout.strip().splitlines()[-1])
+
+    assert res["n"] == 0, res["problems"]
