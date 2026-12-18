@@ -62,6 +62,13 @@ for (let h = 0; h < 300; h++) {
   const classic = mod.arrangeHand(cards, level);
   const keep = mod.arrangeWith('groups:keep', cards, level);
   if (JSON.stringify(keep) !== JSON.stringify(classic)) problems.push('the classic layout is not reachable');
+  // the layout that leaves the fewest cards alone ("少单张") must not leave more of them
+  // alone than the classic one
+  const loneOf = (gs) => gs.filter((g) => g.kind === '单张').reduce((a, g) => a + g.cards.length, 0);
+  const few = mod.arrangeWith('few:keep', cards, level);
+  if (loneOf(few) > loneOf(keep)) {
+    problems.push('少单张 leaves ' + loneOf(few) + ' cards alone, 牌型 only ' + loneOf(keep));
+  }
   const g = cands.find((c) => c.id.split(':')[0] === 'groups');
   if (!g) problems.push('the classic layout is missing');
   if (g && g.id === 'groups:keep' && JSON.stringify(g.groups) !== JSON.stringify(classic)) {
@@ -367,3 +374,66 @@ def test_the_new_ways_of_arranging(tmp_path):
     assert res["n"] == 0, res["problems"]
     # all six ways of arranging are on offer at the same time
     assert len(res["plans"]) == 6, res["plans"]
+
+
+# The straight flush must not be taken apart for a plain straight (2026-12-18).
+#
+# The hand: ♦5♦6♦7♦8♦9♦ (a straight flush), ♠7♦8♣9♠10♠J♠ and ♦2♠3♥4♠5♥6♥ (two straights),
+# ♠K♠K♣K♣2♦2 (a full house), the two jokers, ♥Q♣Q, ♥5♣5, ♣7 — and ♣6.
+# The player returns ♣6 as the tribute, and the arrangement took the straight flush apart:
+# the diamonds went into two straights and a full house, and three cards were left alone
+# instead of one.
+STRAIGHT_FLUSH = """
+const mod = await import(process.argv[2]);
+const problems = [];
+const lone = (groups) => groups.filter((g) => g.kind === '单张').reduce((a, g) => a + g.cards.length, 0);
+const hasFlush = (groups) => groups.some((g) => g.kind === '同花顺');
+// 牌: rank*4+suit, rank 0=2 .. 12=A, suit 0♠ 1♥ 2♣ 3♦
+const c = (r, s) => r * 4 + s;
+const LEVEL = 12;   // the level is the ace
+const HAND = [
+  c(3,3), c(4,3), c(5,3), c(6,3), c(7,3),        // ♦5 ♦6 ♦7 ♦8 ♦9
+  c(5,0), c(6,3), c(7,2), c(8,0), c(9,0),        // ♠7 ♦8 ♣9 ♠10 ♠J
+  c(0,3), c(1,0), c(2,1), c(3,0), c(4,1),        // ♦2 ♠3 ♥4 ♠5 ♥6
+  c(11,0), c(11,0), c(11,2), c(0,2), c(0,3),     // ♠K ♠K ♣K ♣2 ♦2
+  53, 53, c(10,1), c(10,2), c(3,1), c(3,2),     // 大王 大王 ♥Q ♣Q ♥5 ♣5
+  c(5,2),                                       // ♣7
+  c(4,2),                                       // ♣6 — the card that is returned
+];
+const after = HAND.filter((t) => t !== c(4, 2));
+const few = mod.arrangeWith('few:keep', after, LEVEL);
+if (!hasFlush(few)) {
+  problems.push('the straight flush was taken apart: ' + few.map((g) => g.kind).join(','));
+}
+if (lone(few) !== 1) problems.push('the hand leaves ' + lone(few) + ' cards alone instead of one');
+// every card is still there, and none of them twice
+const cnt = {};
+for (const g of few) for (const t of g.cards) cnt[t] = (cnt[t] || 0) + 1;
+for (const t of after) {
+  if (!cnt[t]) problems.push('card ' + t + ' is gone');
+  else cnt[t]--;
+}
+for (const t of Object.keys(cnt)) if (cnt[t]) problems.push('card ' + t + ' is there too often');
+// the hand before the tribute: the straight flush is there as well
+const before = mod.arrangeWith('few:keep', HAND, LEVEL);
+if (!hasFlush(before)) problems.push('the straight flush was already gone before the tribute');
+console.log(JSON.stringify({ problems, n: problems.length, kinds: few.map((g) => g.kind) }));
+"""
+
+
+@needs_node
+def test_the_straight_flush_is_not_taken_apart(tmp_path):
+    """还贡之后：同花顺不能被拆掉，「少单张」也不能留下更多的单牌。"""
+    src = CARDS_JS.read_text()
+    src = src.replace("import { T, isEn } from './i18n.js';", "const T = (s) => s; const isEn = false;")
+    mod = tmp_path / "cards.mjs"
+    mod.write_text(src)
+    script = tmp_path / "check.mjs"
+    script.write_text(STRAIGHT_FLUSH)
+
+    out = subprocess.run([node, str(script), str(mod)], capture_output=True, text=True, timeout=180)
+    assert out.returncode == 0, out.stdout + out.stderr
+    res = json.loads(out.stdout.strip().splitlines()[-1])
+
+    assert res["n"] == 0, res["problems"]
+    assert res["kinds"][0] == "同花顺", res["kinds"]

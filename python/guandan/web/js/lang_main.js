@@ -15,6 +15,7 @@ export default {
   '还没有可用模型': 'No model available yet',
   '局域网地址：{u}': 'LAN address: {u}',
   '无法连接服务：': 'Cannot reach the server: ',
+  '程序更新了（{v}），刷新一下页面（Ctrl+F5）': 'The program was updated ({v}). Refresh the page (Ctrl+F5)',
   // permissions
   '你是房主（运行游戏的{d}）': 'You are the host (the {d} running the game)',
   '你已用房主密码登录': 'You are logged in with the host password',

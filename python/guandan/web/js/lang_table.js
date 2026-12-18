@@ -303,6 +303,7 @@ export default {
   '最终排名：{r}': 'Final ranking: {r}',
   '{p} {d}': '{p} {d}',
   '录像回放中': 'Playing back a recording',
+  '回放中…': 'Playing back…',
   '每一局牌结束时，自动在服务器的 playHistory 目录里存一个文件，之后可以导入复盘。': 'Every round is saved as a file in the playHistory folder on the server, so you can review it later.',
   '每一局牌结束时在服务器的 playHistory 目录里存一个文件（开桌时还可以单独关掉）': 'Every round is saved as a file in the playHistory folder on the server (each table can turn it off)',
   '还没有保存过牌局。开桌时打开「记录牌局历史」，每一局结束后就会存到这里。': 'Nothing has been saved yet. Turn on “Save every round on the server” when you open the table and every round will show up here.',

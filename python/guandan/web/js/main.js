@@ -82,6 +82,13 @@ async function viewHome() {
   try {
     const info = await api.get('/api/info');
     tagline.textContent = `v${info.version}`;
+    // 服务器换了版本：这个页面上的代码还是旧的（网页换页不重载，模块还在内存里）
+    // ⇒ 说一声，让人刷新一下，不然会以为改了没生效
+    const seen = localStorage.getItem('gd_version');
+    if (seen && seen !== info.version) {
+      toast(T('程序更新了（{v}），刷新一下页面（Ctrl+F5）', { v: info.version }), '', 7000);
+    }
+    localStorage.setItem('gd_version', info.version);
   } catch (e) {
     tagline.textContent = T('无法连接服务：') + tr(e.message);
   }

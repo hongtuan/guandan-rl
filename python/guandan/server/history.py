@@ -394,11 +394,96 @@ def _lead_after_tribute(tribute) -> int:
     return 0
 
 
+def tribute_start(rec: dict) -> dict | None:
+    """The round at the start of the tribute phase (进贡/还贡).
+
+    The record has the tribute records: who gave a card to whom (进贡) and who returned
+    what (还贡). Out of them the state **before** the returns can be put together:
+
+    * the hands with the returns undone (the card goes back to who returned it);
+    * the returns to be played, in the order they were made;
+    * who does the next return.
+
+    None when the round had no tribute at all (the first round of a game, or 抗贡) — then
+    the round starts at the play, like it did.
+    """
+    tribute = rec.get("tribute") or []
+    gives = [t for t in tribute if not t.get("is_return")]
+    if not gives or rec.get("anti_tribute"):
+        return None
+    hands = {p: [int(c) for c in (rec.get("hands", {}).get(str(p)) or [])] for p in range(4)}
+    if sum(len(h) for h in hands.values()) != 108:
+        return None
+    # The record was written while the tribute was still going on ⇒ its hands are the ones
+    # from **before** the tribute cards were given ⇒ put that exchange back.
+    if int(rec.get("phase", PHASE_PLAY)) == PHASE_RETURN:
+        for t in gives:
+            p, r, c = int(t["from"]), int(t["to"]), int(t["card"])
+            if c not in hands[p]:
+                return None
+            hands[p].remove(c)
+            hands[r].append(c)
+    # the returns that already happened: undo them (the card goes back to the returner)
+    for t in tribute:
+        if not t.get("is_return"):
+            continue
+        r, p, c = int(t["from"]), int(t["to"]), int(t["card"])
+        if c not in hands[p]:
+            return None          # the record does not fit: no replay from the tribute
+        hands[p].remove(c)
+        hands[r].append(c)
+    # the returns: the one who received a card returns it. The replay plays them all
+    # again, from the first one.
+    pending = [(int(t["to"]), int(t["from"])) for t in gives]
+    if not pending:
+        return None
+    return {"hands": hands, "pending": pending, "current": pending[0][0],
+            "lead": _lead_after_tribute(tribute),
+            "returns": [t for t in tribute if t.get("is_return")]}
+
+
+def return_moves(rec: dict) -> list[dict]:
+    """The 还贡 steps of a recorded round, as moves of the round.
+
+    The engine does not keep the returns in its history (they are not plays), but the
+    record has the tribute records — so the returns can be put back as moves: the seat
+    that returned, kind 11 (还贡) and the card that was returned.
+
+    They go in front of the plays, so that a replay starts with the tribute, the way the
+    round did."""
+    out = []
+    for t in (rec.get("tribute") or []):
+        if not t.get("is_return"):
+            continue
+        card = int(t["card"])
+        out.append({"i": len(out), "seat": int(t["from"]), "kind": 11,
+                    "key": card >> 2, "cards": [card],
+                    "desc": "还贡 " + _core.card_label(card),
+                    "pass": False, "trick": 0, "return": True})
+    return out
+
+
 def rebuild_game(rec: dict, apply_moves: bool = True):
     """The engine state of a recorded round: the opening hands of the four players, the
     level, the tribute — and, with apply_moves, every move of the round played again.
 
     Raises ValueError when the record does not fit the engine."""
+    return _rebuild(rec, apply_moves, False)
+
+
+def rebuild_round(rec: dict):
+    """The round at the **start**: before the tribute (进贡/还贡) is returned.
+
+    The record has the tribute records, so the round can be put back on the table where
+    it began: the hands with the returns undone and the returns that are still to come.
+    The returns are played again from there, so a replay starts with the tribute — the way
+    the round was played.
+
+    A round without a tribute (the first round of a game, or 抗贡) starts at the play."""
+    return _rebuild(rec, False, True)
+
+
+def _rebuild(rec: dict, apply_moves: bool, tribute_phase: bool):
     hands = rec.get("hands") or {}
     hs = [[int(c) for c in (hands.get(str(p)) or [])] for p in range(4)]
     # the four hands of a round are always 27 cards each (the whole deck twice)
@@ -417,6 +502,21 @@ def rebuild_game(rec: dict, apply_moves: bool = True):
     leader = int(rec.get("leader", 0))
     if leader < 0 or leader > 3:
         raise ValueError("座位不对")
+    # 回放从进贡/还贡开始：把这一局摆回还贡之前（没有进贡的局还是从出牌开始）
+    ts = tribute_start(rec) if tribute_phase else None
+    if ts:
+        hs = [ts["hands"][p] for p in range(4)]
+        pending = ts["pending"]
+        current = ts["current"]
+        lead = ts["lead"]
+        phase = PHASE_RETURN
+        # the tribute cards that were given are already on the table: the returns are
+        # what is left to do
+        tribute = [t for t in tribute if not t["is_return"]]
+    else:
+        current = leader
+        lead = _lead_after_tribute(tribute)
+        phase = PHASE_RETURN if phase == PHASE_RETURN else PHASE_PLAY
     try:
         g = _core.Game(0)
         g.set_view(
@@ -424,17 +524,23 @@ def rebuild_game(rec: dict, apply_moves: bool = True):
             banker=int(rec.get("banker", -1)),
             level=level,
             hands=hs,
-            current=leader,
+            current=current,
             tribute=[(t["from"], t["to"], t["card"], t["is_return"]) for t in tribute],
             anti_tribute=bool(rec.get("anti_tribute")),
             a_fail=[int(x) for x in (rec.get("a_fail") or [0, 0])],
-            phase=PHASE_RETURN if phase == PHASE_RETURN else PHASE_PLAY,
+            phase=phase,
             pending_returns=pending,
-            lead_after_tribute=_lead_after_tribute(tribute),
+            lead_after_tribute=lead,
         )
     except Exception as e:
         raise ValueError(f"这个记录摆不回牌桌：{e}")
     if apply_moves:
+        # the returns come first (a round that starts with the tribute)
+        for m in (return_moves(rec) if ts else []):
+            try:
+                g.apply(int(m["kind"]), int(m["key"]), [int(c) for c in (m.get("cards") or [])])
+            except Exception as e:
+                raise ValueError(f"回放还贡时出错：{e}")
         for m in rec.get("moves") or []:
             try:
                 g.apply(int(m["kind"]), int(m["key"]), [int(c) for c in (m.get("cards") or [])])

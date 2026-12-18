@@ -525,10 +525,14 @@ class Room:
         """Put a recorded round on the table: the same hands and the same level, played
         back move by move (录像回放).
 
+        The round goes back to where it started: **before the tribute** (进贡/还贡) — the
+        returns are played again from there, so a replay starts with the tribute, the way
+        the round was played.
+
         `replay` plays the round again instead of playing the recording back: the tape
         stays empty, so the table plays the round itself and the AI thinks again (the
         hands, the level and everything else come from the record)."""
-        g = history.rebuild_game(rec, apply_moves=False)
+        g = history.rebuild_round(rec)
         self.totals = list(rec.get("base_totals") or self.totals)
         self.points = list(rec.get("base_points") or self.points)
         self.score = list(rec.get("base_score") or self.score)
@@ -539,7 +543,8 @@ class Room:
         self.round_start = g            # the "重玩这局" button plays these hands again
         self.round_leader = int(rec.get("leader", 0) or 0)
         self.manual_note = str(rec.get("note") or "")
-        self.tape = None if replay else list(rec.get("moves") or [])
+        # 录像回放：还贡的那几手排在出牌的前面 ⇒ 回放从进贡/还贡开始
+        self.tape = None if replay else (history.return_moves(rec) + list(rec.get("moves") or []))
         self.tape_i = 0
         self.tape_paused = False
         self.tape_shown = 0

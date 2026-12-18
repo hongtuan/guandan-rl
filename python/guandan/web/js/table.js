@@ -611,6 +611,9 @@ export function mountTable(app, roomId, watch) {
     if (s.status !== 'playing') { actionbar.replaceChildren(); toolsEl.replaceChildren(); return; }
     if (isPaused()) {
       actionbar.replaceChildren();
+    } else if (myTurn() && s.tape) {
+      // 回放中：磁带在放（录像里有他的手牌）⇒ 桌上的人不用出牌
+      kids.push(h('span', { class: 'wait' }, T('回放中…')));
     } else if (myTurn()) {
       if (s.deadline) kids.push(h('span', { class: 'timer-text', id: 'timer' }, ''));
       if (s.phase === 0) {

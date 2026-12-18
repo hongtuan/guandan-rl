@@ -313,32 +313,145 @@ function runCost(count, n) {
   return (after - before) * SINGLE_COST;
 }
 
+// What a run is worth: a straight flush beats a straight (the same the score of a layout
+// says). It decides between two sets of runs that leave the same cards alone.
+const RUN_VALUE = { '同花顺': 6, '顺子': 5, '三连对': 5, '钢板': 5 };
+// How many runs a hand gets at most.
+const MAX_RUNS = 4;
+// How many sets of runs the search may look at. A hand with a run in every window would
+// otherwise take a long time — and the layouts it produces are all much the same anyway.
+const MAX_RUN_STATES = 2000;
+
+// The runs that can be taken with the cards that are left: what it is, the cards it takes
+// and what it costs (the cards it leaves standing alone).
+function runOptions(cnt, orders) {
+  const out = [];
+  const rankCount = (r) => cnt[r * 4] + cnt[r * 4 + 1] + cnt[r * 4 + 2] + cnt[r * 4 + 3];
+  // the cards of a rank a run takes: the suits that have the most copies of it first
+  const takeOf = (r, n) => {
+    const c = [cnt[r * 4], cnt[r * 4 + 1], cnt[r * 4 + 2], cnt[r * 4 + 3]];
+    const cards = [];
+    for (let k = 0; k < n; k++) {
+      let best = -1;
+      for (let s = 0; s < 4; s++) if (c[s] > 0 && (best < 0 || c[s] > c[best])) best = s;
+      c[best]--;
+      cards.push(r * 4 + best);
+    }
+    return cards;
+  };
+  // The cost is worked out first: a run that leaves more cards alone than it takes is not
+  // worth it, and then its cards do not have to be picked out at all.
+  const costOf = (ranks, n) => {
+    let cost = 0, breaks = false;
+    for (const r of ranks) {
+      const c = rankCount(r);
+      cost += runCost(c, n);
+      if (c >= 4 && c - n < 4) breaks = true;
+    }
+    // a bomb is only broken for a run that takes lone cards off the table
+    if (breaks && cost >= 0) return null;
+    return cost;
+  };
+  const add = (kind, cards, order, cost) => {
+    out.push({ kind, cards, order, cost, value: RUN_VALUE[kind] });
+  };
+  for (let s = 0; s < 4; s++) {
+    for (const w of WINDOWS) {
+      if (!w.every((r) => cnt[r * 4 + s] > 0)) continue;
+      const cost = costOf(w, 1);
+      if (cost === null || cost > 0) continue;
+      add('同花顺', w.map((r) => r * 4 + s), orders.flush, cost);
+    }
+  }
+  for (const w of WINDOWS) {
+    if (!w.every((r) => rankCount(r) > 0)) continue;
+    const cost = costOf(w, 1);
+    if (cost === null || cost > 0) continue;
+    add('顺子', w.flatMap((r) => takeOf(r, 1)), orders.straight, cost);
+  }
+  for (const w of TUBE_WINDOWS) {
+    if (!w.every((r) => rankCount(r) >= 2)) continue;
+    const cost = costOf(w, 2);
+    if (cost === null || cost > 0) continue;
+    add('三连对', w.flatMap((r) => takeOf(r, 2)), orders.tube, cost);
+  }
+  for (const w of PLATE_WINDOWS) {
+    if (!w.every((r) => rankCount(r) >= 3)) continue;
+    const cost = costOf(w, 3);
+    if (cost === null || cost > 0) continue;
+    add('钢板', w.flatMap((r) => takeOf(r, 3)), orders.plate, cost);
+  }
+  // the ones that take the most lone cards off the table first, and a straight flush
+  // before a straight: the search looks at them in this order
+  out.sort((a, b) => a.cost - b.cost || b.value - a.value);
+  return out;
+}
+
+// How many cards are left standing alone when the rest of the hand is put into columns: a
+// bomb of four or more takes every card of its rank, a triple takes a pair with it when
+// there is one, the pairs are pairs — and whatever is left over stands alone.
+function strandedAfter(cnt) {
+  const rankCount = (r) => cnt[r * 4] + cnt[r * 4 + 1] + cnt[r * 4 + 2] + cnt[r * 4 + 3];
+  let triples = 0, pairs = 0, alone = 0;
+  for (let r = 0; r < 13; r++) {
+    const c = rankCount(r);
+    if (c >= 4) continue;              // a bomb takes every card of the rank
+    if (c === 3) triples++;
+    else if (c === 2) pairs++;
+    else if (c === 1) alone++;
+  }
+  // the jokers: four of them are the 天王炸, two of them (of the same kind) a pair
+  const jn = cnt[52] + cnt[53];
+  if (jn >= 4) return alone;
+  if (jn === 2 && (cnt[52] === 2 || cnt[53] === 2)) return alone;
+  return alone + jn;
+}
+
+// The set of runs that leaves the fewest cards standing alone.
+//
+// ⚠️ Taking the runs one at a time, by the cards each one leaves alone, is not enough: two
+// runs can cost the same, and the one that is taken first may use a card that the straight
+// flush needs and break the flush for nothing (a straight flush is worth much more than a
+// straight). So the sets are searched for: every set of runs that does not use a card twice
+// is tried, and the set that leaves the fewest cards alone wins — and among the sets that
+// tie, the one with the strongest runs wins.
+function bestRuns(cnt, orders) {
+  let best = { alone: 1e9, value: -1, runs: [] };
+  const seen = new Map();
+  let states = 0;
+  const walk = (state, runs, depth, value) => {
+    if (++states > MAX_RUN_STATES) return;
+    // the same cards left can be reached in more than one way; the way with the stronger
+    // runs is the one worth keeping
+    const key = state.join(',');
+    const was = seen.get(key);
+    if (was !== undefined && was >= value) return;
+    seen.set(key, value);
+    const alone = strandedAfter(state);
+    if (alone < best.alone || (alone === best.alone && value > best.value)) {
+      best = { alone, value, runs: runs.slice() };
+    }
+    if (depth >= MAX_RUNS) return;
+    for (const run of runOptions(state, orders)) {
+      if (run.cost > 0) continue;   // a run that leaves more cards alone than it takes is not worth it
+      const next = state.slice();
+      for (const t of run.cards) next[t]--;
+      walk(next, runs.concat([run]), depth + 1, value + run.value);
+    }
+  };
+  walk(cnt, [], 0, 0);
+  return best.runs;
+}
+
 // The runs of a hand: a straight, three pairs in a row, two triples in a row or a straight
-// flush. They are chosen to take as many lone cards off the table as possible: a pair may be
-// broken (that leaves one lone card) and a bomb may be broken (that leaves a triple), but only
-// when the run really takes more lone cards off than it puts on.
+// flush. They are chosen so that as few cards as possible are left standing alone: a pair
+// may be broken (that leaves one lone card) and a bomb may be broken (that leaves a triple),
+// but only when the run really takes more lone cards off than it puts on.
 function takeRunsFew(H, level, groups, add, orders) {
-  const { rankCount, take, takeRank } = H;
-  for (;;) {
-    let best = null;
-    const consider = (kind, w, n, order, suit) => {
-      const have = suit == null ? w.every((r) => rankCount(r) >= n) : w.every((r) => H.cnt[r * 4 + suit] > 0);
-      if (!have) return;
-      const cost = w.reduce((a, r) => a + runCost(rankCount(r), n), 0);
-      // a bomb is only broken for a run that takes lone cards off the table
-      const breaks = w.some((r) => rankCount(r) >= 4 && rankCount(r) - n < 4);
-      if (breaks && cost >= 0) return;
-      if (!best || cost < best.cost) best = { kind, w, n, order, suit, cost };
-    };
-    for (let s = 0; s < 4; s++) for (const w of WINDOWS) consider('同花顺', w, 1, orders.flush, s);
-    for (const w of WINDOWS) consider('顺子', w, 1, orders.straight, null);
-    for (const w of TUBE_WINDOWS) consider('三连对', w, 2, orders.tube, null);
-    for (const w of PLATE_WINDOWS) consider('钢板', w, 3, orders.plate, null);
-    if (!best || best.cost > 0) break;   // only worth it when it does not add lone cards
-    const cards = best.suit == null
-      ? best.w.flatMap((r) => takeRank(r, best.n))
-      : best.w.map((r) => take(r * 4 + best.suit));
-    add(best.kind, cards, best.order);
+  const runs = bestRuns(H.cnt, orders);
+  for (const run of runs) {
+    for (const t of run.cards) H.take(t);
+    add(run.kind, run.cards, run.order);
   }
 }
 
