@@ -83,6 +83,19 @@ console.log(JSON.stringify({ postsAfterEmpty: globalThis.__posts.length }));
 // the text can be set from the outside (a new round starts)
 box.text = '下一局的点评';
 console.log(JSON.stringify({ text: box.text, taValue: ta.value }));
+
+// the dialog asks twice (the 「下一局」 button and the closing of the dialog):
+// one save, one toast — not two of each
+const twice = createCommentBox({ room: 'room1', token: 'tok1' });
+twice.ta.value = '只该存一次';
+twice.ta.dispatch('input');
+const postsBefore = globalThis.__posts.length;
+const toastsBefore = globalThis.__toasts.length;
+await Promise.all([twice.save(), twice.save()]);
+console.log(JSON.stringify({
+  postsTwice: globalThis.__posts.length - postsBefore,
+  toastsTwice: globalThis.__toasts.length - toastsBefore,
+}));
 """
 
 
@@ -143,6 +156,15 @@ def test_the_box_says_what_it_is_and_has_no_button(tmp_path):
     assert typed["label"] == "记录本局打牌体验(64字以内)", typed
     assert typed["buttons"] == 0, "the comment box still has a button"
     assert str(typed["maxlength"]) == "64", "the box takes more than 64 characters"
+
+
+def test_the_comment_is_saved_once_although_the_dialog_asks_twice(tmp_path):
+    """结算弹窗关的时候，点评**只存一次、只提示一次**：
+    「下一局」那个按钮存一次，弹窗关闭又存一次 —— 以前是两个请求、两条提示。"""
+    out = run(tmp_path)
+    twice = out[-1]
+    assert twice["postsTwice"] == 1, twice      # one request, not two
+    assert twice["toastsTwice"] == 1, twice     # one toast, not two
 
 
 def test_the_result_dialog_saves_the_comment_when_it_is_closed():

@@ -237,7 +237,14 @@ export function modal(content, { onClose, wide, dismissible = true } = {}) {
   box.appendChild(content);
   back.appendChild(box);
   document.body.appendChild(back);
-  const close = () => { back.remove(); onClose && onClose(); };
+  // closing twice must not run onClose twice (the window would save or send twice)
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    back.remove();
+    onClose && onClose();
+  };
   if (dismissible) back.addEventListener('click', (e) => { if (e.target === back && onClose) close(); });
   return { close, el: back };
 }

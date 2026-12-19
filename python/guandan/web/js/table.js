@@ -96,7 +96,7 @@ export function mountTable(app, roomId, watch) {
   // The playback notice stands in the top bar next to the 离开 button: in the middle of the
   // table it covered the plays, and in landscape the table is short.
   const tapeTag = h('span', { class: 'tape-tag', role: 'status', style: { display: 'none' } },
-    h('span', { class: 'full' }, T('录像回放中')), h('span', { class: 'short' }, T('回放')));
+    h('span', { class: 'full' }, T('对战回放中')), h('span', { class: 'short' }, T('回放')));
   const topbar = h('div', { class: 'topbar' }, backBtn, tapeTag, h('div', { class: 'grow' }, lvBox), meta, redealBtn, replayBtn, pauseBtn, tapeBtn, closeBtn, fullBtn, helpBtn, soundBtn, counterEl);
   const board = h('div', { class: 'board' });
   const seatEls = DIR.map((d) => h('div', { class: `seat ${d}` }));
@@ -196,6 +196,8 @@ export function mountTable(app, roomId, watch) {
       return;
     }
     if (m.type === 'ai_log') {
+      // 回放时看决策记录：回放保持暂停（窗口里的「当前第几手」不能转眼就过时）
+      if (S.s && S.s.tape) send({ action: 'tape_pause', on: true });
       showAiLog(m.seat, m.log, m.name, m.shown);
       return;
     }
@@ -497,9 +499,18 @@ export function mountTable(app, roomId, watch) {
       // 回放时也给：按钮下面看的是录像里 AI 当时的决策（不是这一局的）
       const taped = s.tape && (s.tape_ai || []).includes(p);
       if (st.kind === 'ai' || taped) {
+        // 回放的时候：决策记录要跟播放进度对得上 ⇒ 只在**暂停**的时候能看
+        // （播放着看，窗口里的「当前第几手」转眼就过时了）
+        const needPause = !!s.tape && !s.tape_paused;
         kids.push(h('button', {
-          class: 'ailog', title: T('AI 决策记录'), 'aria-label': T('AI 决策记录'),
-          onclick: (e) => { e.stopPropagation(); send({ action: 'ai_log', seat: p }); },
+          class: 'ailog' + (needPause ? ' locked' : ''),
+          title: needPause ? T('先暂停回放，才能看 AI 决策记录') : T('AI 决策记录'),
+          'aria-label': T('AI 决策记录'),
+          onclick: (e) => {
+            e.stopPropagation();
+            if (needPause) { toast(T('先暂停回放，才能看 AI 决策记录')); return; }
+            send({ action: 'ai_log', seat: p });
+          },
           html: AI_LOG_ICON,
         }));
       }
@@ -771,7 +782,7 @@ export function mountTable(app, roomId, watch) {
       }
     } else if (s.phase < 2) {
       const cur = s.current;
-      kids.push(h('span', { class: 'wait' }, you() < 0 ? T('观战中，轮到 {name}', { name: nameOf(cur) })
+      kids.push(h('span', { class: 'wait' }, you() < 0 ? T(s.tape ? '回放中，轮到 {name}' : '观战中，轮到 {name}', { name: nameOf(cur) })
         : s.phase === 0 ? T('等待 {name} 还贡…', { name: nameOf(cur) }) : T('等待 {name} 出牌…', { name: nameOf(cur) })));
     }
     // landscape phones (short screens): the table between the top bar and the hand is only about
@@ -1513,27 +1524,41 @@ export function mountTable(app, roomId, watch) {
   // What an AI played and why: the button next to its avatar opens this.
   function showAiLog(seat, log, recName, shown) {
     const s = S.s;
+    const isTape = !!(s && s.tape);
     // 回放时，录像里的那个人的名字才是对的（桌上的座位名是现在这张桌的）
     const name = recName ? tr(recName) : nameOf(seat);
+    // 播放进度：回放已经放到第几手（决策的序号 i 就是第几手，0 起）
+    const step = isTape ? (shown || 0) : 0;
     const box = h('div');
     box.appendChild(h('h2', {}, T('{name} 的出牌记录', { name })));
-    box.appendChild(h('div', { class: 'sub' }, s && s.tape
-      ? T('录像回放：这是当时 AI 这么出的原因（回放已放到第 {n} 手）。', { n: shown || 0 })
+    box.appendChild(h('div', { class: 'sub' }, isTape
+      ? T('录像回放：这是当时 AI 这么出的原因（回放已放到第 {n} 手）。', { n: step })
       : T('每一手牌和 AI 这么出的原因。')));
+    // 回放时标出「现在放到哪儿」：已经放过的和还没放到的分开，当前那手标出来
+    if (isTape) {
+      box.appendChild(h('div', { class: 'ai-step' },
+        h('span', { class: 'ai-step-now' }, T('当前：第 {n} 手', { n: step })),
+        h('span', { class: 'dim' }, T('（回放暂停着看；关掉窗口才能继续放）'))));
+    }
     const list = h('div', { class: 'result-list' });
     const entries = (log || []).slice().reverse();
     if (!entries.length) {
       // 回放时窗口是空的，多半是这一局本来就没有 AI 的决策（老版本记的牌局，
       // 或者这一局没有 AI 参与）—— 说清楚，别让人以为功能坏了
-      list.appendChild(h('div', { class: 'muted' }, s && s.tape
+      list.appendChild(h('div', { class: 'muted' }, isTape
         ? T('这一局没有留下 AI 的决策记录（老版本记的牌局，或这一局没有 AI 参与）。')
         : T('还没有出牌记录。')));
     }
     for (const e of entries) {
-      const row = h('div', { class: 'ai-decision' });
+      // 已经放过的手数（i 是这一手在整局里的序号，0 起）
+      const i = e.i || 0;
+      const now = isTape && i === step - 1;      // 回放现在放到的这一手
+      const past = isTape && i < step - 1;       // 已经放过的
+      const row = h('div', { class: 'ai-decision' + (now ? ' now' : '') + (isTape && !past && !now ? ' future' : '') });
       // 第几轮 · 第几手
       row.appendChild(h('div', { class: 'ai-when' },
-        T('第 {t} 轮 · 第 {n} 手', { t: e.trick || 1, n: (e.i || 0) + 1 })));
+        T('第 {t} 轮 · 第 {n} 手', { t: e.trick || 1, n: i + 1 }),
+        now ? h('span', { class: 'ai-now-tag' }, T('回放中')) : null));
       // 出了什么：文字说（不画牌）
       row.appendChild(h('div', { class: 'ai-move' }, aiMoveText(e, s ? s.level : 0)));
       // the conclusion, the numbers behind it and what else the AI weighed
@@ -1548,6 +1573,10 @@ export function mountTable(app, roomId, watch) {
     box.appendChild(list);
     box.appendChild(h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => m.close() }, T('关闭'))));
     const m = modal(box, { onClose: () => {} });
+    // 右上角的 ✕：在窗口的上沿（跟复盘窗口一样），不用滚到底下找「关闭」
+    const closeBtn = h('button', { class: 'modal-x', title: T('关闭'), 'aria-label': T('关闭') }, '✕');
+    m.el.querySelector('.modal').appendChild(closeBtn);
+    closeBtn.onclick = () => m.close();
   }
 
   // 出的牌用文字说：牌型 + 牌点数花色；没出就是「过」

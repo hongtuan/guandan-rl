@@ -110,6 +110,13 @@ python -m maturin build --release --out dist
   这一局拼成记录（**不写文件**），用导入复盘那套只读窗口放出来。
   ⚠️ 和顶栏的「复盘重玩」（⟲，`Room.do_replay`）**不是一回事**：那是把同一手牌再打一遍。
 - **AI 的思考记录**（`rec["ai_log"]`）+ **逐手点评**（`rec["notes"]`）：见下面那节。
+- **结算弹窗里的那一局点评**（「记录本局打牌体验」那个框，`web/js/comment.js`）：
+  **没有按钮** —— 关掉弹窗就存进这一局的对局文件（`POST /api/room/comment`）。
+  ⚠️ **只存一次、只提示一次**（2026-12-19 修）：弹窗会问**两遍** ——
+  ①「下一局」那个按钮自己存一次，②弹窗关闭时（`onClose`）又存一次；
+  以前两个请求都在路上 ⇒ 存了两遍、提示也弹了两遍。
+  现在 `createCommentBox.save()` 有一个 `saving` 闸门（**一次只存一个**），
+  `modal()` 的 `close()` 也只跑一次 `onClose`（`util.js`）。
 - 核心代码 `python/guandan/server/history.py`，测试 `tests/test_history.py`（不依赖 torch）。
 
 ### 回放（录像回放 / 重玩）**从进贡/还贡开始**（2026-12-18）
@@ -282,6 +289,16 @@ python -m maturin build --release --out dist
   看着像功能没做），名字用录像里的名字。
   ⚠️ `do_replay()` 回放时要把录像里的决策**重新装一遍**（新桌子的 AI 在装载前
   已经想过一手，那是这张桌的）。
+- **决策记录窗口跟着回放进度走**（2026-12-19 加）：
+  - **播放着的时候不让看**：按钮变灰（`.ailog.locked`），点它只弹一句
+    「先暂停回放，才能看 AI 决策记录」；
+  - **暂停着看**：窗口里标出「当前：第 N 手」，**当前那一手**高亮
+    （`.ai-decision.now` + 一个「回放中」的小标签），**还没放到的**淡下去
+    （`.ai-decision.future`）；
+  - 窗口**右上角有个 ✕**（`.modal-x`，跟复盘窗口一样），不用滚到底下找「关闭」；
+  - 看的时候回放**保持暂停**（客户端收到决策记录时补发一个 `tape_pause`）；
+  - 进度的数：服务端的 `tape_shown`（已经放到第几手）⇒ 决策的序号 `i` 就是第几手
+    （0 起）⇒ 当前那一手是 `i === shown - 1`。
 - ⚠️ **「重玩这局」（⟲）不受影响**：`do_replay()` 只在**没有磁带**时清 `ai_log`
   （重玩时 AI 重新想，录像里的决策不作数）。
 - **回放不写新文件**：回放时 `Room.playback = True` ⇒ 这一局结束**不触发自动记录**
@@ -540,6 +557,25 @@ python -m maturin build --release --out dist
   离他越远的就是先出的 ⇒ `((cur - p) % 4)` 越大越早；
 - ⚠️ 只在顺序**变了**的时候才动 DOM（`S.zoneOrder`），免得每次渲染都重排。
 
+### 东、西两家的出牌区**往中间挪**（2026-12-19）
+
+- 用户反馈：东、西两家的牌摆得太靠边，四家的牌散在四个角上，不像一桌 ⇒
+  **往中间挪**约「三张半牌的距离」（牌桌和复盘窗口都改）；
+  （先是 1.2 张牌宽，用户看了说效果不错 ⇒ 改成 **1.6**）；
+- 挪多远按**牌的大小**算：牌叠着放（`margin-right: -52%`），一张只露 48%
+  ⇒ 挪 `1.6 × --pcw` ≈ **三张半牌的可见宽度**（桌面 54px 的牌 ⇒ 挪 86px）；
+- ⚠️ **屏幕不够宽的时候自动少挪** —— 两家的牌不能在中间撞上：
+  `left: min(基础 + 1.6 × --pcw, 50% - 一排牌的宽度)`，
+  窄屏再加一层 `max(基础, …)`（永远不往外挪）；
+  实测：桌面挪 86px、700px 宽的窗口挪 70px、641px 挪 40px、
+  手机（500px）挪 64px、414px 挪 23px、360px 的窄手机挪 0（中间刚好放得下）；
+- 复盘窗口的 `.rv-zone.left/right` 用同一套算法（基础 122px / 窄屏 74px）；
+- ⚠️ **横屏（`max-height: 520px`）不动**：横屏时三个玩家在顶上一排，
+  出牌区是**紧挨着自己那个头像**的（位置由 JS 算：`table.js::placeZones()`），
+  挪开就认不出是谁的牌了；
+- ⚠️ **明牌（`.board.revealed`）也跟着挪**：出牌区要再往外让出别人的手牌，
+  挪的量跟上面一样（桌面 210→296px、窄屏 110→174px）。
+
 ### 「过」一个一个冒出来
 
 - AI 对一手大牌往往**几乎同时过** ⇒ 三个「过」气泡一起蹦出来，读着别扭；
@@ -612,6 +648,9 @@ python -m maturin build --release --out dist
 - 「录像回放中」原来在**桌子中间**（`centerMsg`），挡住出牌（横屏更明显）
   ⇒ 现在在**顶栏、和「离开」按钮一行**（`.tape-tag`，窄屏显示短一点的「回放」）；
 - 桌面上不再出现这句话。
+- ⚠️ 2026-12-19 改了两个词：「录像回放中」⇒「**对战回放中**」，
+  中间那行提示「观战中，轮到 X」在**回放**时⇒「**回放中**，轮到 X」
+  （`you() < 0` 的那一支；`lang_table.js` 里的英文也跟着改了）。
 
 ### 防回归
 
@@ -641,6 +680,24 @@ python -m maturin build --release --out dist
 ⚠️ 用例里原来那三个「过」的断言从「最后都出来了」（`max == 3`）改成了
 「**一个一个出来、桌上同时只有一个**」（`max == 1` + 记录每个气泡是**谁**的：
 `seats == ["1","2","3"]`）—— 旧的气泡现在会**让位**给新的那个。
+
+`tests/test_tape_playback.py`（+4 例，2026-12-19）：
+`test_the_playback_notice_stands_in_the_top_bar`（提示改成「对战回放中」）、
+`test_the_hint_in_the_middle_says_the_round_is_played_back`（中间那行写「回放中」）、
+`test_the_ai_decisions_can_only_be_looked_at_while_the_playback_is_paused`
+（播放着点按钮 ⇒ 不发请求；暂停着才发）、
+`test_the_ai_decision_window_says_where_the_playback_is`
+（窗口右上角有 ✕、当前那一手标出来了、还没放到的淡下去、写着「当前：第 5 手」）。
+⚠️ 那个 DOM 桩的 `getElementById` 原来返回 `null` ⇒ `toast()` 直接报错，补上了。
+
+`tests/test_web_comment.py`（+1 例）：
+`test_the_comment_is_saved_once_although_the_dialog_asks_twice`
+（弹窗问两遍 ⇒ **一个请求、一条提示**）。
+
+`tests/test_tape_playback.py` / `tests/test_web_review.py`（各 +1 例）：
+`test_the_east_and_west_plays_stand_closer_to_the_middle`
+（CSS 里东、西两家的出牌区是**按牌宽往中间挪**的，
+而且窄屏那一条**带 `max()`** —— 不会把牌挪出屏幕外，也不会让两家的牌撞上）。
 ⚠️ 用例里三个阶段（连着过 / 墩结束 / 一口气来几个）之间要**先把出牌区清空**
 （喂一个 `trick: {}` 的状态）—— 不然上一阶段留下的 `passDone` 会挡住下一阶段排队。
 

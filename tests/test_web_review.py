@@ -409,6 +409,25 @@ def test_the_pass_bubbles_hang_next_to_the_picture(tmp_path):
     assert got["inSeats"] == 1, got      # the one who passed last: next to his picture
 
 
+def test_the_east_and_west_plays_stand_closer_to_the_middle():
+    """复盘窗口里，东、西两家的出牌区也往中间挪了一截（约两三张牌的距离），
+    屏幕不够宽的时候自动少挪 —— 两家的牌不能在中间撞在一起。"""
+    css = open(os.path.join(JS_DIR, "../css/app.css"), encoding="utf-8").read()
+    plain = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    rules = re.findall(r"([^{}]+)\{([^{}]*)\}", plain)
+
+    def bodies(selector):
+        return [body.strip() for sel, body in rules if sel.strip() == selector]
+
+    left, right = bodies(".rv-zone.left"), bodies(".rv-zone.right")
+    assert len(left) >= 2 and len(right) >= 2, (left, right)
+    for body in (left[0], right[0]):        # the wide layout: moved toward the middle
+        assert "var(--pcw)" in body, "the east/west plays are not moved toward the middle"
+        assert "min(" in body, "on a narrow screen they would run into each other"
+    for body in (left[1], right[1]):        # the narrow layout: never moved outward
+        assert "max(" in body, "the narrow layout could move the plays outward"
+
+
 def test_the_previous_pass_bubble_gives_way_to_the_next_one(tmp_path):
     """一个「过」冒出来的时候，前一个就该消失（不然两个气泡并排站在桌上）。"""
     got = run_pass(tmp_path)

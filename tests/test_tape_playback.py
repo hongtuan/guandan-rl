@@ -10,6 +10,7 @@
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -417,7 +418,7 @@ globalThis.Node = N;
 globalThis.document = {
   createElement: (t) => new N(t),
   createTextNode: (t) => { const n = new N('#text'); n.text = String(t); return n; },
-  getElementById: () => null,
+  getElementById: () => ({ children: [], appendChild() {}, firstChild: { remove() {} } }),
   addEventListener: () => {},
   removeEventListener: () => {},
   body: new N('body'),
@@ -743,6 +744,59 @@ const inZones = app.querySelectorAll('.zone').reduce((a, z) => a + bubblesUnder(
 const inSeats = app.querySelectorAll('.seat').reduce((a, s) => a + bubblesUnder(s), 0)
   + app.querySelectorAll('.me-slot').reduce((a, s) => a + bubblesUnder(s), 0);
 console.log(JSON.stringify({ phase: 'where', bubbles, inZones, inSeats }));
+
+// ---- 12. during the playback the hint in the middle says 回放中 (not 观战中)
+feed(state({ seq: 80, you: -1, tape: true, tape_paused: false, current: 2, trick: {} }));
+const waitEl = byClass('wait');
+console.log(JSON.stringify({ phase: 'hint', waitText: waitEl ? textOfAll(waitEl) : '' }));
+
+// ---- 13. the AI's decisions: during the playback they can only be looked at while it is
+// paused, and the window says where the playback is
+function findAll(root, cls) {
+  const out = [];
+  const walk = (n) => {
+    if (String(n.className || '').split(' ').includes(cls)) out.push(n);
+    for (const c of n.children || []) walk(c);
+  };
+  walk(root);
+  return out;
+}
+function aiButton() {
+  return buttonsIn(seat(2)).find((b) => String(b.className || '').includes('ailog'));
+}
+feed(state({ seq: 81, you: -1, tape: true, tape_paused: false, current: 2, trick: {} }));
+const btnPlaying = aiButton();
+const lockedPlaying = btnPlaying ? String(btnPlaying.className).split(' ').includes('locked') : null;
+const sentBefore = sent.filter((x) => x.action === 'ai_log').length;
+if (btnPlaying) btnPlaying.listeners.click[0]({ stopPropagation() {} });
+const sentPlaying = sent.filter((x) => x.action === 'ai_log').length - sentBefore;
+
+feed(state({ seq: 82, you: -1, tape: true, tape_paused: true, current: 2, trick: {} }));
+const btnPaused = aiButton();
+const lockedPaused = btnPaused ? String(btnPaused.className).split(' ').includes('locked') : null;
+const sentBefore2 = sent.filter((x) => x.action === 'ai_log').length;
+if (btnPaused) btnPaused.listeners.click[0]({ stopPropagation() {} });
+const sentPaused = sent.filter((x) => x.action === 'ai_log').length - sentBefore2;
+
+// the server answers with the log of the AI (the playback is at the 5th move)
+const body = globalThis.document.body;
+const countCls = (cls) => findAll(body, cls).length;
+const before = { x: countCls('modal-x'), now: countCls('now'), future: countCls('future'), step: countCls('ai-step') };
+globalThis.__ws.onmessage({ data: JSON.stringify({ type: 'ai_log', seat: 2, name: 'AI 北',
+  shown: 5,
+  log: [{ i: 3, trick: 1, move: { cards: [5], desc: '单张 3' } },
+        { i: 4, trick: 1, move: { cards: [], desc: '过' } },
+        { i: 5, trick: 1, move: { cards: [7], desc: '单张 4' } }] }) });
+const stepEl = findAll(body, 'ai-step')[countCls('ai-step') - 1];
+console.log(JSON.stringify({
+  phase: 'ailog',
+  lockedPlaying, sentPlaying,
+  lockedPaused, sentPaused,
+  hasClose: countCls('modal-x') - before.x,
+  nowRows: countCls('now') - before.now,
+  futureRows: countCls('future') - before.future,
+  stepText: stepEl ? textOfAll(stepEl) : '',
+}));
 process.exit(0);
 """
 
@@ -852,13 +906,46 @@ def test_the_plays_are_drawn_in_the_order_they_came_in(tmp_path):
 
 
 def test_the_playback_notice_stands_in_the_top_bar(tmp_path):
-    """回放的时候「录像回放中」在顶栏（和离开按钮一行），不在桌子中间。"""
+    """回放的时候「对战回放中」在顶栏（和离开按钮一行），不在桌子中间。"""
     got = run_table(tmp_path)
     by_phase = {g["phase"]: g for g in got}
     tag = by_phase["tag"]
     assert tag["tagShown"] is True, tag
-    assert "录像回放中" in tag["tagText"], tag
-    assert "录像回放中" not in tag["centerText"], tag
+    assert "对战回放中" in tag["tagText"], tag
+    assert "对战回放中" not in tag["centerText"], tag
+
+
+def test_the_hint_in_the_middle_says_the_round_is_played_back(tmp_path):
+    """回放的时候，中间那行写「回放中，轮到…」而不是「观战中，轮到…」。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    h = by_phase["hint"]
+    assert "回放中" in h["waitText"], h
+    assert "观战中" not in h["waitText"], h
+
+
+def test_the_ai_decisions_can_only_be_looked_at_while_the_playback_is_paused(tmp_path):
+    """回放的时候，AI 决策记录只在**暂停**的时候能看（播放着看，窗口里的
+    「当前第几手」转眼就过时了）。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    a = by_phase["ailog"]
+    assert a["lockedPlaying"] is True, a      # the button is locked while it plays
+    assert a["sentPlaying"] == 0, a           # and it does not ask for the log
+    assert a["lockedPaused"] is False, a      # paused: the button works
+    assert a["sentPaused"] == 1, a            # and the log is asked for
+
+
+def test_the_ai_decision_window_says_where_the_playback_is(tmp_path):
+    """看 AI 决策记录的时候，窗口上边有个关闭按钮（✕），
+    并且标出「当前放到第几手」。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    a = by_phase["ailog"]
+    assert a["hasClose"] == 1, a              # the ✕ in the corner of the window
+    assert a["nowRows"] >= 1, a               # the move the playback is at is marked
+    assert a["futureRows"] >= 1, a            # the ones that are not played yet are dimmed
+    assert "第 5 手" in a["stepText"], a       # and it says which move that is
 
 
 def test_the_table_draws_the_pause_button_of_the_playback(tmp_path):
@@ -899,3 +986,22 @@ def test_the_table_draws_the_pause_button_of_the_playback(tmp_path):
         "the decision log does not show the name of the recording"
     assert by_phase["log"]["hasWhy"] is True, \
         "the decision log does not show why the AI played that way"
+
+
+def test_the_east_and_west_plays_stand_closer_to_the_middle():
+    """东、西两家的出牌区往中间挪了一截（约两三张牌的距离），
+    屏幕不够宽的时候自动少挪 —— 两家的牌不能在中间撞在一起。"""
+    css = open(os.path.join(JS_DIR, "../css/app.css"), encoding="utf-8").read()
+    plain = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    rules = re.findall(r"([^{}]+)\{([^{}]*)\}", plain)
+
+    def bodies(selector):
+        return [body.strip() for sel, body in rules if sel.strip() == selector]
+
+    left, right = bodies(".zone.left"), bodies(".zone.right")
+    assert len(left) >= 2 and len(right) >= 2, (left, right)
+    for body in (left[0], right[0]):        # the wide layout: moved toward the middle
+        assert "var(--pcw)" in body, "the east/west plays are not moved toward the middle"
+        assert "min(" in body, "on a narrow screen they would run into each other"
+    for body in (left[1], right[1]):        # the narrow layout: never moved outward
+        assert "max(" in body, "the narrow layout could move the plays outward"

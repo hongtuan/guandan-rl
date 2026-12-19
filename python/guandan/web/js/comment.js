@@ -46,24 +46,35 @@ export function createNoteBox(opts) {
 export function createCommentBox(opts) {
   const { room, token, onSaved } = opts || {};
   let value = '';
+  let saving = false;   // a save is on its way: do not start a second one
   const ta = h('textarea', { class: 'note', rows: 3, maxlength: 64,
     placeholder: T('给这一局写点点评…') });
   ta.addEventListener('input', () => { value = ta.value; });
   // Save what was written into the record file of the round that just ended. An empty
   // box is not worth a request.
+  // The dialog asks twice: the button that sends "下一局" saves, and the dialog's
+  // close (the next round opens and closes it) saves again — the second one must
+  // not send a second request (it would save the same text twice and say so twice).
   const save = async () => {
+    if (saving) return false;      // one save at a time
     const note = value.trim();
     if (!note) return false;
+    saving = true;
     try {
       const res = await api.post('/api/room/comment', { room, token, note });
       toast(tr(res.updated ? '点评已保存到这一局的对局文件里' : '点评已保存'), 'ok');
       if (onSaved) onSaved(res, note);
-      value = '';                 // saved: do not save it a second time
-      if (ta.value !== '') ta.value = '';
+      // saved: do not save it a second time (unless more was written while it saved)
+      if (value.trim() === note) {
+        value = '';
+        if (ta.value !== '') ta.value = '';
+      }
       return true;
     } catch (e) {
       toast(tr(e.message), 'err');
       return false;
+    } finally {
+      saving = false;
     }
   };
   const el = h('div', { class: 'field' },

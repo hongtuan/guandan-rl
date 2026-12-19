@@ -319,8 +319,9 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .avatar { position: relative; width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; font-family: var(--serif); font-weight: 900; font-size: 20px;
   background: radial-gradient(circle at 35% 30%, #2b7a60, #0e3d30); border: 2px solid var(--line-2); color: var(--ivory); flex: none; }
 .avatar.ai { font-size: 18px; }
-.board.revealed .zone.left { left: 210px; }
-.board.revealed .zone.right { right: 210px; }
+/* 明牌的时候出牌区还要再往外让出别人的手牌（跟上面挪的那一段一起让） */
+.board.revealed .zone.left { left: 296px; }
+.board.revealed .zone.right { right: 296px; }
 .board.revealed .zone.top { top: 128px; }
 .seat.team-ours .avatar { border-color: var(--brass); }
 .seat.team-theirs .avatar { border-color: rgba(226, 90, 76, 0.75); }
@@ -340,6 +341,9 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
   display: grid; place-items: center; cursor: pointer; padding: 0; }
 .ailog svg { width: 14px; height: 14px; display: block; }
 .ailog:hover { background: var(--brass); color: #2a1f08; }
+/* 回放着的时候不能看决策记录（要先暂停）：这个按钮看起来是锁着的 */
+.ailog.locked { opacity: 0.5; cursor: not-allowed; }
+.ailog.locked:hover { background: rgba(10, 38, 30, 0.92); color: var(--brass-hi); }
 .count { display: inline-flex; align-items: center; gap: 4px; justify-content: center; font-family: var(--num); font-size: 15px; color: var(--ivory); }
 .count .cb { width: 14px; height: 19px; border-radius: 3px; background: repeating-linear-gradient(45deg, #7a1f17 0 3px, #8d271d 3px 6px); border: 1px solid var(--ivory); }
 .count.low { color: var(--cinnabar-hi); font-weight: 700; }
@@ -359,8 +363,11 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .zone .cards .card:last-child { margin-right: 0; }
 .zone .desc { font-size: 12px; color: var(--brass-hi); background: rgba(0, 0, 0, 0.35); padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
 .zone.top { left: 50%; top: 92px; transform: translateX(-50%); }
-.zone.left { left: 120px; top: 38%; transform: translateY(-50%); align-items: flex-start; }
-.zone.right { right: 120px; top: 38%; transform: translateY(-50%); align-items: flex-end; }
+/* 东、西两家的出牌区往中间挪一挪（约三张半牌的距离），四家的牌聚在一起，看着更整。
+   挪多远按牌的大小算（牌叠着放，一张只露 48%，1.6 张牌宽 ≈ 三张半牌的可见宽度）。
+   屏幕不够宽的时候自动少挪 —— 两家的牌不能在中间撞在一起（`50% - 一排牌`）。 */
+.zone.left { left: min(calc(120px + var(--pcw) * 1.6), calc(50% - 160px)); top: 38%; transform: translateY(-50%); align-items: flex-start; }
+.zone.right { right: min(calc(120px + var(--pcw) * 1.6), calc(50% - 160px)); top: 38%; transform: translateY(-50%); align-items: flex-end; }
 .zone.bottom { left: 50%; bottom: 40px; transform: translateX(-50%); }
 .zone.lead .desc { background: rgba(200, 162, 90, 0.25); color: var(--ivory); }
 .zone.fade { transition: opacity 0.5s; opacity: 0.35; }
@@ -571,8 +578,15 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .review .actions { margin-top: 8px; }
 /* the AI's decisions: one column — when it played, what it played, why */
 .ai-decision { display: grid; gap: 4px; padding: 8px 12px; border-radius: 10px; background: rgba(0, 0, 0, 0.2); }
-.ai-decision .ai-when { font-size: 11px; color: var(--text-3); }
+.ai-decision .ai-when { font-size: 11px; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
 .ai-decision .ai-move { font-size: 14px; color: var(--text); font-family: var(--serif); }
+/* 回放时：当前放到的这一手标出来，还没放到的淡下去 */
+.ai-decision.now { background: rgba(200, 162, 90, 0.16); box-shadow: inset 0 0 0 1px rgba(233, 207, 146, 0.5); }
+.ai-decision.now .ai-move { color: var(--ivory); }
+.ai-decision.future { opacity: 0.45; }
+.ai-now-tag { font-size: 10px; color: var(--brass-hi); border: 1px solid var(--line-2); border-radius: 999px; padding: 0 6px; }
+.ai-step { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 2px 0 6px; font-size: 12.5px; }
+.ai-step .ai-step-now { color: var(--brass-hi); font-weight: 700; }
 .ai-why { display: grid; gap: 3px; font-size: 13px; line-height: 1.5; min-width: 0; }
 .ai-why .why-lead { color: var(--brass-hi); }
 .ai-why .why-line { color: var(--text-2); }
@@ -651,9 +665,10 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .rv-seat.right .rv-hand .card { transform: rotate(270deg); }
 .rv-zone { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 3px; z-index: 2; pointer-events: none; }
 .rv-zone.bottom { left: 50%; bottom: 106px; transform: translateX(-50%); }
-.rv-zone.right { right: 122px; top: 50%; transform: translateY(-50%); align-items: flex-end; }
+.rv-zone.right { right: min(calc(122px + var(--pcw) * 1.6), calc(50% - 130px)); top: 50%; transform: translateY(-50%); align-items: flex-end; }
 .rv-zone.top { left: 50%; top: 100px; transform: translateX(-50%); }
-.rv-zone.left { left: 122px; top: 50%; transform: translateY(-50%); align-items: flex-start; }
+/* 跟牌桌一样：东、西两家的出牌区往中间挪一挪（屏幕窄的时候自动少挪） */
+.rv-zone.left { left: min(calc(122px + var(--pcw) * 1.6), calc(50% - 130px)); top: 50%; transform: translateY(-50%); align-items: flex-start; }
 .rv-zone .cards { display: flex; }
 .rv-zone .cards .card { margin-right: calc(var(--pcw) * -0.52); }
 .rv-zone .cards .card:last-child { margin-right: 0; }
@@ -666,8 +681,8 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
   .rv-board { aspect-ratio: 1.05; --pcw: 30px; --pch: 42px; }
   .rv-seat.left { left: 8px; }
   .rv-seat.right { right: 8px; }
-  .rv-zone.left { left: 74px; }
-  .rv-zone.right { right: 74px; }
+  .rv-zone.left { left: max(74px, min(calc(74px + var(--pcw) * 1.6), calc(50% - 90px))); }
+  .rv-zone.right { right: max(74px, min(calc(74px + var(--pcw) * 1.6), calc(50% - 90px))); }
   .rv-zone.bottom { bottom: 92px; }
   .rv-zone.top { top: 86px; }
 }
@@ -759,8 +774,8 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .seat.left, .seat.right { top: 47%; }
   .avatar { width: 40px; height: 40px; font-size: 16px; }
   .zone.top { top: 66px; }
-  .zone.left { left: 64px; top: 44%; }
-  .zone.right { right: 64px; top: 44%; }
+  .zone.left { left: max(64px, min(calc(64px + var(--pcw) * 1.6), calc(50% - 120px))); top: 44%; }
+  .zone.right { right: max(64px, min(calc(64px + var(--pcw) * 1.6), calc(50% - 120px))); top: 44%; }
   .seat .info { min-width: 48px; font-size: 11px; }
   .seat .info .nm { max-width: 64px; font-size: 12px; }
   .me-slot .seat .avatar { width: 30px; height: 30px; font-size: 12px; }
@@ -778,8 +793,8 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .seat-chip { width: 120px; padding: 6px; }
   .mini-hand { max-width: 160px; }
   .seat.left .mini-hand, .seat.right .mini-hand { max-width: 90px; }
-  .board.revealed .zone.left { left: 110px; }
-  .board.revealed .zone.right { right: 110px; }
+  .board.revealed .zone.left { left: 174px; }
+  .board.revealed .zone.right { right: 174px; }
   .board.revealed .zone.top { top: 110px; }
   .btn { font-size: 14px; }
 }
