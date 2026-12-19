@@ -404,6 +404,25 @@ def js(name):
         return f.read()
 
 
+def test_the_button_stands_in_the_middle_of_the_panel():
+    """中间那个格子里只留一个「开始」，宽度就够文字（不拉满）。"""
+    src = js("swap.js")
+    assert "grid.appendChild(h('div', { class: 'swap-actions' }, status, btn))" in src, \
+        "the button is not in the middle of the cross"
+    assert "T('取消')" not in src, "the cancel button is still there"
+    css = js("../css/app.css")
+    assert ".swap-actions { grid-area: 2 / 2 / 3 / 3;" in css, \
+        "the button is not in the middle cell of the grid"
+    assert ".swap-actions .btn { width: auto; }" in css, "the button is stretched"
+
+
+def test_the_panel_is_closed_with_the_button_in_the_corner():
+    """右上角有个 ✕：不用在面板里找「取消」。"""
+    src = js("swap.js")
+    assert "class: 'modal-x'" in src, "there is no close button in the corner"
+    assert "closeBtn.onclick = () => close();" in src, "the close button does nothing"
+
+
 def test_the_panel_has_four_entries_in_the_shape_of_the_table():
     """四个入口按牌桌的样子摆成十字：北在上、南在下、西在左、东在右。"""
     src = js("swap.js")
@@ -518,6 +537,15 @@ class N {
     };
     walk(this); return out;
   }
+  querySelector(sel) {
+    const want = String(sel).replace(/^[.]/, '');
+    let found = null;
+    const walk = (n) => { if (found) return;
+      if (String(n.className || '').split(' ').includes(want)) { found = n; return; }
+      for (const c of n.children || []) walk(c); };
+    for (const c of this.children || []) walk(c);
+    return found;
+  }
   addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); }
   removeEventListener() {}
   set innerHTML(v) { this.html = v; }
@@ -589,11 +617,40 @@ sels[0].listeners.change.forEach((f) => f());
 const back = sels.map((s) => s.value);
 if (back.join(',') !== '3,0,1,2') { console.log('BAD swap2 ' + back.join(',')); process.exit(1); }
 
+// the button stands in the middle of the cross
+const grids = [];
+const walkGrids = (n) => {
+  if (n.className && String(n.className).split(' ').includes('swap-grid')) grids.push(n);
+  for (const c of n.children || []) walkGrids(c);
+};
+walkGrids(document.body);
+const cells = (grids[0].children || []).map((c) => {
+  const names = [];
+  const wb = (n) => { if (n.tagName === 'BUTTON') names.push(n.textContent); for (const x of n.children || []) wb(x); };
+  wb(c);
+  return { cls: String(c.className), names };
+});
+const mid = cells.find((c) => c.cls.includes('swap-actions'));
+if (!mid) { console.log('BAD the button is not in the middle'); process.exit(1); }
+if (mid.names.join(',') !== '开始') { console.log('BAD the middle has ' + mid.names.join(',')); process.exit(1); }
+// the ✕ in the corner of the window closes the panel
+const xs = [];
+const walkX = (n) => { if (n.className && String(n.className).split(' ').includes('modal-x')) xs.push(n);
+                       for (const c of n.children || []) walkX(c); };
+walkX(document.body);
+if (!xs.length) { console.log('BAD no close button in the corner'); process.exit(1); }
+if (!xs[0].onclick) { console.log('BAD the close button does nothing'); process.exit(1); }
+xs[0].onclick();
+// closing gives nothing back (the server is told to let go) — it does not start the replay
+if (sent.length !== 1 || sent[0] !== null) {
+  console.log('BAD closing the panel started the replay'); process.exit(1);
+}
+
 // the confirm button sends the assignment
 const btns = [];
 const walkBtns = (n) => { if (n.tagName === 'BUTTON') btns.push(n); for (const c of n.children || []) walkBtns(c); };
 walkBtns(document.body);
-const go = btns.find((b) => b.textContent === '开始重玩');
+const go = btns.find((b) => b.textContent === '开始');
 if (!go) { console.log('BAD no button'); process.exit(1); }
 go.listeners.click.forEach((f) => f());
 const last = sent[sent.length - 1];

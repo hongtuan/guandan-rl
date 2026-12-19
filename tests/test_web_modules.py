@@ -77,7 +77,7 @@ def test_the_interface_text_is_translated():
 
     known = dict_keys(source("i18n.js")) | dict_keys(source("lang_main.js")) \
         | dict_keys(source("lang_table.js")) | dict_keys(source("lang_train.js"))
-    for name in ("history.js", "table.js", "main.js", "cards.js", "train.js"):
+    for name in ("history.js", "table.js", "main.js", "cards.js", "train.js", "swap.js"):
         for text in re.findall(r"T\('([^']+)'", source(name)):
             assert text in known, f"{name} shows {text!r}, which has no translation"
 

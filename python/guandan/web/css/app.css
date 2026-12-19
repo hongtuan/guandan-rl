@@ -570,6 +570,9 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .swap-sel { width: 100%; background: rgba(8, 30, 24, 0.85); color: var(--text); border: 1px solid var(--line-2); border-radius: 8px; padding: 5px 6px; font: inherit; font-size: 13px; }
 .swap-sel:focus { outline: 1px solid var(--brass); }
 .swap-cards { width: 100%; min-height: 30px; }
+/* the two buttons stand in the middle of the cross (the empty cell between west and east) */
+.swap-actions { grid-area: 2 / 2 / 3 / 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+.swap-actions .btn { width: auto; }
 .swap-cards .mini-hand { max-width: 100%; }
 .swap-status { text-align: center; color: var(--text-2); font-size: 13px; min-height: 18px; }
 @media (max-width: 560px) {

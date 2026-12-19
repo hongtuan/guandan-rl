@@ -6,7 +6,7 @@
 // 联动：南家选了北家的牌 ⇒ 北家自动改用南家的牌（两家对调），
 // 所以四个入口永远是一一对应的排列，不会出现两家抢同一手牌。
 //
-// 分配好之后点「开始重玩」才重打：
+// 分配好之后点「开始」才重打：
 // · 手牌**没动过** ⇒ 就是原来的「重玩这局」（一样的手牌）；
 // · 手牌**换了** ⇒ 别的真人玩家要点头同意（AI 不用），然后按新手牌重打，
 //   进贡/还贡按新手牌重做一遍（服务端的事）。
@@ -36,20 +36,19 @@ export function openSwap({ hands = {}, level = 0, need = [], onConfirm, title, s
   let waiting = need.slice();
 
   const status = h('div', { class: 'swap-status' });
-  const btn = h('button', { class: 'btn primary' }, T(confirmText || '开始重玩'));
+  const btn = h('button', { class: 'btn primary' }, T(confirmText || '开始'));
   const grid = h('div', { class: 'swap-grid' });
   const box = h('div', { class: 'swap-panel' },
     h('h2', {}, T(title || '换牌重玩')),
     h('div', { class: 'sub' }, T(sub || '重新分配这一局的手牌，再按分配的牌打一遍：进贡/还贡会按新手牌重做一遍。')),
-    grid,
-    status,
-    h('div', { class: 'actions' },
-      h('button', { class: 'btn', onclick: () => close() }, T('取消')),
-      btn));
+    grid);
+  // the button stands in the **middle** of the cross (the empty cell between west and
+  // east) — not at the bottom of the window
+  grid.appendChild(h('div', { class: 'swap-actions' }, status, btn));
 
   let m = null;
-  let finished = false;
-  const close = () => { finished = true; if (m) m.close(); };
+  let started = false;      // the replay has started (the confirm button was pressed)
+  const close = () => { if (m) m.close(); };
 
   function render() {
     for (const sp of SPOTS) {
@@ -58,7 +57,7 @@ export function openSwap({ hands = {}, level = 0, need = [], onConfirm, title, s
       sels[sp.seat].value = String(src);
     }
     if (agreed) {
-      status.textContent = T('分配好了就点「开始重玩」');
+      status.textContent = '';
       btn.disabled = false;
     } else {
       status.textContent = T('等待 {names} 同意', { names: waiting.join('、') });
@@ -95,14 +94,20 @@ export function openSwap({ hands = {}, level = 0, need = [], onConfirm, title, s
 
   btn.addEventListener('click', () => {
     if (!agreed) return;
+    started = true;
     close();
     onConfirm && onConfirm(sel.slice());
   });
 
   m = modal(box, {
     wide: true,
-    onClose: () => { if (!finished) onConfirm && onConfirm(null); },
+    // closed without starting: the server lets somebody else allocate
+    onClose: () => { if (!started) onConfirm && onConfirm(null); },
   });
+  // 右上角的 ✕：关闭窗口（跟复盘窗口一样）—— 不用在面板里找个「取消」
+  const closeBtn = h('button', { class: 'modal-x', title: T('关闭'), 'aria-label': T('关闭') }, '✕');
+  m.el.querySelector('.modal').appendChild(closeBtn);
+  closeBtn.onclick = () => close();
   render();
   return {
     // the other players answered
