@@ -557,6 +557,27 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .modal .note:focus { outline: 1px solid var(--brass); }
 /* the 点评 button under the textarea in the result dialog */
 .modal .field .actions { margin-top: 2px; justify-content: flex-start; }
+
+/* ---- 换牌重玩：北 / 南 / 西 / 东 四个入口，摆成牌桌的样子 ---- */
+.swap-panel { --mcw: 19px; --mch: 27px; }
+.swap-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; grid-template-rows: auto auto auto; gap: 8px; margin: 4px 0 12px; }
+.swap-slot { background: rgba(0, 0, 0, 0.16); border: 1px solid var(--line-2); border-radius: 12px; padding: 8px 6px 10px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.swap-slot.n { grid-area: 1 / 2 / 2 / 3; }
+.swap-slot.s { grid-area: 3 / 2 / 4 / 3; }
+.swap-slot.w { grid-area: 2 / 1 / 3 / 2; }
+.swap-slot.e { grid-area: 2 / 3 / 3 / 4; }
+.swap-dir { font-family: var(--serif); font-size: 19px; font-weight: 700; letter-spacing: 0.1em; color: var(--brass-hi); }
+.swap-sel { width: 100%; background: rgba(8, 30, 24, 0.85); color: var(--text); border: 1px solid var(--line-2); border-radius: 8px; padding: 5px 6px; font: inherit; font-size: 13px; }
+.swap-sel:focus { outline: 1px solid var(--brass); }
+.swap-cards { width: 100%; min-height: 30px; }
+.swap-cards .mini-hand { max-width: 100%; }
+.swap-status { text-align: center; color: var(--text-2); font-size: 13px; min-height: 18px; }
+@media (max-width: 560px) {
+  .swap-panel { --mcw: 15px; --mch: 21px; }
+  .swap-grid { gap: 5px; }
+  .swap-slot { padding: 6px 4px 8px; }
+  .swap-dir { font-size: 16px; }
+}
 .home-history { max-width: 620px; margin: 18px auto 0; text-align: left; }
 .home-history .panel { margin: 0; }
 .hist-row { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center; padding: 9px 12px; border-radius: 10px; background: rgba(0, 0, 0, 0.2); border: 1px solid transparent; }

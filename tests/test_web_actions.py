@@ -101,12 +101,12 @@ def test_the_deal_and_the_replay_have_an_icon_of_their_own():
 def test_the_two_confirm_dialogs_say_what_they_do():
     """重新发牌和重玩这局的确认框：话说清楚，按钮就叫确认 / 确定。"""
     src = source("table.js")
-    redeal = body(src, "function redealTable()", "// Play a round again")
+    redeal = body(src, "function redealTable()", "// 重玩之前先分配手牌")
     assert "T('不满意当前发到手的牌，要求重新发牌')" in redeal, "the redeal dialog does not say that"
     assert "T('确认')" in redeal, "the redeal dialog has no confirm button"
-    replay = body(src, "function replayRound(ended)", "// 复盘: look at the round")
-    assert "T('感觉没发挥好，要求重玩这局牌')" in replay, "the replay dialog does not say that"
-    assert "T('确定')" in replay, "the replay dialog has no ok button"
+    replay = body(src, "function openReplay(ended)", "// 复盘: look at the round")
+    assert "action: 'swap_open'" in replay, "the replay does not go through the panel"
+    assert "T('原样重玩')" not in replay, "there is still a plain replay button"
 
 
 def test_the_result_dialog_has_no_end_table_button():
@@ -124,7 +124,9 @@ def test_the_replay_button_is_called_重玩这局():
     src = source("table.js")
     assert "复盘重玩" not in src, "the old name is still on the page"
     assert "T('重玩这局')" in src, "the replay button has no name"
-    assert "T('重玩这局？')" in src, "the confirm dialog has no name"
+    # the replay goes through the allocation panel (换牌重玩)
+    assert "openReplay(false)" in src, "the top bar does not open the panel"
+    assert "openReplay(true)" in src, "the result dialog does not open the panel"
     # the english name goes with it
     lang = source("lang_table.js")
     assert "'重玩这局':" in lang, "the replay button has no english name"

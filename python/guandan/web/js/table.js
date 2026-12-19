@@ -1,5 +1,6 @@
 import { cardEl, columns, withIds, sortCards, playCards, miniRow, cardName, RANKS, SUITS, rankOf, arrangeCandidates, arrangedCards, cardCounter, straightFlushes, suitSvg, PLAY_COLUMNS, playedKinds, handPower, powerSummary, shrinkGroups, frozenArrange } from './cards.js';
 import { tributeBox } from './tribute.js';
+import { openSwap, askSwap } from './swap.js';
 import { openReview } from './history.js';
 import { sound } from './sound.js';
 import { api, toast, h, seatStore, modal, wsAuth } from './util.js';
@@ -55,6 +56,8 @@ export function mountTable(app, roomId, watch) {
     commentBox: null,   // the comment the player writes on the round that just ended
     canManage: false,   // the host / the device that opened this table
     canClose: false,    // ... and the system administrator on top of that
+    swap: null,         // the 换牌重玩 panel (the one who allocates the hands)
+    swapAsk: null,      // the dialog that asks the other players to agree
   };
 
   // ------------------------------------------------------------ skeleton
@@ -75,7 +78,8 @@ export function mountTable(app, roomId, watch) {
   // the host deals again at the same level
   const redealBtn = h('button', { class: 'btn small icon', title: T('重新发牌'), 'aria-label': T('重新发牌'), onclick: redealTable }, '🎲');
   // the host plays the running round again, to see whether the AI thinks the same way
-  const replayBtn = h('button', { class: 'btn small icon', title: T('重玩这局'), 'aria-label': T('重玩这局'), onclick: () => replayRound(false) }, '🔄');
+  // (点它先开**换牌分配**的面板：分好手牌才重打)
+  const replayBtn = h('button', { class: 'btn small icon', title: T('重玩这局'), 'aria-label': T('重玩这局'), onclick: () => openReplay(false) }, '🔄');
   // full screen hides the phone browser's address bar (more room for the table)
   // the Android app is fullscreen already (its WebView has no fullscreen API)
   const canFull = !/GuandanApp/.test(navigator.userAgent) && !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
@@ -195,6 +199,40 @@ export function mountTable(app, roomId, watch) {
       toast(T('重玩这局中…'), '');
       return;
     }
+    // 换牌重玩：**重玩之前**的手牌分配面板（分配的人）、别人的同意、取消、开始
+    if (m.type === 'swap_open') {
+      if (S.swap) S.swap.cancel();
+      S.swap = openSwap({
+        hands: m.hands, level: m.level, need: m.need || [],
+        onConfirm: (perm) => {
+          if (!perm) {                             // the panel was closed
+            send({ action: 'swap_cancel' });       // let somebody else allocate
+            return;
+          }
+          send({ action: 'swap_replay', perm, ended: !!m.ended });
+        },
+      });
+      return;
+    }
+    if (m.type === 'swap_state') {
+      if (S.swap) S.swap.state(m);
+      return;
+    }
+    if (m.type === 'swap_ask') {
+      if (S.swapAsk) S.swapAsk.close();
+      S.swapAsk = askSwap(m, send);
+      return;
+    }
+    if (m.type === 'swap_cancel') {
+      if (S.swap) { S.swap.cancel(); S.swap = null; }
+      if (S.swapAsk) { S.swapAsk.close(); S.swapAsk = null; }
+      toast(m.reason ? tr(m.reason) : T('换牌重玩取消了'), '');
+      return;
+    }
+    if (m.type === 'swap_replay') {
+      toast(T('换牌重玩中…'), '');
+      return;
+    }
     if (m.type === 'ai_log') {
       // 回放时看决策记录：回放保持暂停（窗口里的「当前第几手」不能转眼就过时）
       if (S.s && S.s.tape) send({ action: 'tape_pause', on: true });
@@ -238,7 +276,8 @@ export function mountTable(app, roomId, watch) {
     const isNew = !prev || (s.seq !== prev.seq && (ev.id == null || !prev.event || prev.event.id !== ev.id));
     let flyFrom = null;
     if (isNew && prev && ev.type === 'play' && ev.player === you()) flyFrom = captureHandRects(ev.cards);
-    const newRound = !prev || prev.round_no !== s.round_no || prev.match_no !== s.match_no || (prev.phase >= 2 && s.phase < 2) || (isNew && ev.redeal);
+    // 换牌重玩（ev.swap）：手牌整个换了 ⇒ 当新的一局处理（选中的牌、理的牌都作废）
+    const newRound = !prev || prev.round_no !== s.round_no || prev.match_no !== s.match_no || (prev.phase >= 2 && s.phase < 2) || (isNew && (ev.redeal || ev.swap));
     S.prev = prev;
     S.s = s;
     if (newRound) {
@@ -249,6 +288,8 @@ export function mountTable(app, roomId, watch) {
       S.held = null;
       if (S.modal) { S.modal.close(); S.modal = null; }
       if (S.reviewModal) { S.reviewModal.close(); S.reviewModal = null; }
+      if (S.swap) { S.swap.cancel(); S.swap = null; }        // 换牌重玩的面板
+      if (S.swapAsk) { S.swapAsk.close(); S.swapAsk = null; }  // 问别人同不同意的那一框
       S.resultShown = null;
       S.passQueue = [];           // a new round: the bubbles of the old one are gone
       S.passDone = {};
@@ -400,7 +441,9 @@ export function mountTable(app, roomId, watch) {
     tapeTag.style.display = s.tape ? '' : 'none';
     const may = s.status === 'playing' && S.canManage && !s.limited && !s.tape;
     redealBtn.style.display = may ? '' : 'none';
-    replayBtn.style.display = may ? '' : 'none';
+    // 重玩（先分配手牌）：桌上的**任意**真人玩家都能发起，不只房主 ——
+    // 原样重玩还是房主的特权（服务端说了算），换了手牌则要别的玩家点头。
+    replayBtn.style.display = canReplay() ? '' : 'none';
     // 录像回放：顶栏的 ⏸ 变成「暂停回放」（两个暂停键别挤在一起）
     tapeBtn.style.display = s.tape ? '' : 'none';
     tapeBtn.textContent = s.tape_paused ? '▶' : '⏸';
@@ -1329,7 +1372,7 @@ export function mountTable(app, roomId, watch) {
         h('div', { class: 'actions' },
           you() >= 0 ? h('button', { class: 'btn primary', disabled: meReady, onclick: () => { saveComment(); send({ action: 'ready' }); } }, meReady ? T('已准备') : btnText) : null,
           canReview() ? h('button', { class: 'btn', onclick: () => reviewEnded() }, T('复盘')) : null,
-          canReplay() ? h('button', { class: 'btn', onclick: () => replayRound(true) }, T('重玩这局')) : null,
+          canReplay() ? h('button', { class: 'btn', onclick: () => openReplay(true) }, T('重玩这局')) : null,
           h('button', { class: 'btn', onclick: leave }, T('离开'))),
         waiting.length && (meReady || you() < 0) ? h('div', { class: 'sub', style: { marginTop: '10px' } }, T('等待：{names}', { names: waiting.join(T('、')) })) : null,
       ].filter(Boolean));
@@ -1491,19 +1534,12 @@ export function mountTable(app, roomId, watch) {
       h('button', { class: 'btn primary', onclick: () => { m.close(); send({ action: 'redeal' }); } }, T('确认'))));
   }
 
-  // Play a round again: `ended` is the round that just ended (the button in the result
-  // dialog), otherwise the round that is being played.
-  function replayRound(ended) {
+  // 重玩之前先分配手牌：让服务端把这一局的手牌发过来，面板拿到手牌才开。
+  // `ended` 是刚打完的那一局（结算弹窗里的那个键），否则是正在打的这一局。
+  function openReplay(ended) {
     if (S.s && S.s.limited) return;      // 受限的游客：不能重玩这局
-    const box = h('div', {}, h('h2', {}, T('重玩这局？')), h('div', { class: 'sub' }, T('感觉没发挥好，要求重玩这局牌')));
-    const m = modal(box, { onClose: () => {} });
-    box.appendChild(h('div', { class: 'actions' },
-      h('button', { class: 'btn', onclick: () => m.close() }, T('取消')),
-      h('button', { class: 'btn primary', onclick: () => {
-        m.close();
-        if (S.modal) { S.modal.close(); S.modal = null; }  // the result dialog makes way for the replay
-        send({ action: 'replay', ended: !!ended });
-      } }, T('确定'))));
+    if (S.modal) { S.modal.close(); S.modal = null; }  // the result dialog makes way for the panel
+    send({ action: 'swap_open', ended: !!ended });
   }
 
   // 复盘: look at the round that just ended — the hands at the start, every play of the
@@ -1612,6 +1648,11 @@ export function mountTable(app, roomId, watch) {
         row(T('少单张'), T('同样按牌型分列，但尽量少留单牌：连牌可以拆对子，必要时连炸弹也拆')),
         row(T('排大小'), T('按牌力分三档：大牌、中牌、小牌，档内从大到小，一列最多 6 张（只是看牌，不是出牌）')),
         row(T('排花色'), T('按花色分列：一门花色一列，该花色的同花顺抽出来，大小王各占一列'))),
+      h('div', { class: 'sub', style: { marginTop: '14px', textAlign: 'left' } },
+        T('牌桌上的操作（顶栏那一排，从左到右）：')),
+      h('div', { class: 'result-list' },
+        row(T('🎲 重新发牌'), T('这一局不要了，在同一个级别上重新发牌')),
+        row(T('🔄 重玩这局'), T('重打这一局：**先分配手牌**（北/南/西/东 四个入口，选一个位置用谁的手牌），分好了才重打。手牌没动过就是原样重打；换了手牌则别的玩家要点头，进贡/还贡按新手牌重做一遍'))),
       h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => m.close() }, T('知道了'))));
     const m = modal(box, { onClose: () => {} });
   }
@@ -1640,7 +1681,16 @@ export function mountTable(app, roomId, watch) {
   // ... and it can also play the round that just ended again (to compare the AI's thinking)
   function canReplay() {
     // 受限的游客（没微信登录）不能重玩这局
-    return !!S.canManage && !!S.s && S.s.status === 'playing' && !S.s.limited;
+    if (!S.s || S.s.status !== 'playing' || S.s.limited || S.s.tape) return false;
+    // 桌上的**任意**真人玩家都能发起（不只房主）：原样重玩还是房主的特权
+    // （服务端说了算），换了手牌则要别的玩家点头。
+    return you() >= 0 || !!S.canManage;
+  }
+  // 换牌重玩：重新分配这一局的手牌再打一遍。
+  // 桌上的**任意**真人玩家都能发起（不只房主），别的真人玩家要点头同意。
+  function canSwap() {
+    // 受限的游客（没微信登录）不能换牌重玩
+    return you() >= 0 && !!S.s && S.s.status === 'playing' && !S.s.limited && !!S.s.can_swap;
   }
   function loadPerm() {
     api.get('/api/room' + (roomId ? '?id=' + encodeURIComponent(roomId) : '')).then((r) => {

@@ -155,6 +155,31 @@ remote_running_version() {
            done'
 }
 
+# 数据搬给哪一版：**正在跑的那一版**；没有在跑的 ⇒ 找**最新的、带着
+# guandan_data 的**那一版（版本号比大小，不看目录名的字母顺序）。
+# 少了这一步，服务器刚好停着的时候发版 ⇒ 数据不搬 ⇒ 微信配置/玩家账号全丢。
+remote_data_source() {
+  ssh_read 'for d in $(ls -1d ~/play/guandan-linux-*-v*/ 2>/dev/null | grep -v tar | sort -Vr); do
+             [ -d "$d/guandan_data" ] || continue
+             basename "$d" | sed "s/.*-v//"; exit 0
+           done
+           exit 0'
+}
+
+# 那些**丢不起的文件**（微信配置 / 本机密钥 / 玩家账号 / 权限设置）：
+# 从服务器上**任何一个还带着它们的版本**里捞回来 —— 一行一个「文件 源目录」。
+# 丢一个就少一个功能：微信配置没了 ⇒ 公网上的登录入口直接消失；
+# 密钥没了 ⇒ 登录玩家的座位 token 算不出来（回不去原来的座位）。
+remote_critical_files() {
+  ssh_read 'cd ~/play || exit 1
+             for f in wechat.json secret.key users.json settings.json; do
+               src=$(ls -1d guandan-linux-*-v*/ 2>/dev/null | grep -v tar | sort -Vr | \
+                     while read d; do [ -f "$d/guandan_data/$f" ] && echo "$d" && break; done)
+               if [ -n "$src" ]; then echo "$f $src"; fi
+             done
+             exit 0'
+}
+
 # ================================================================ 各个动作 / steps
 do_status() {
   log "服务器 $HOST 上的情况"
@@ -255,21 +280,44 @@ do_deploy() {
   ok "解压 / unpacked"
 
   # 搬上一版的数据：牌局记录 + 数据目录（玩家账号、微信配置、密钥都在里面）
+  #
+  # ⚠️ **数据源不能只看「正在跑的那一版」**（2026-12-19 修）：
+  # 以前是「旧实例没被认出来（服务器刚好停着 / 旧 pid 文件没了）⇒ 整段不搬」，
+  # 于是微信配置、玩家账号、本机密钥、权限设置全丢了 —— 公网上的微信登录入口
+  # 直接消失，游客限制还开着（游客没法登录来解锁）。
+  # ⇒ 数据源改成：**跑着的版本，没有就找最新的、带着 guandan_data 的版本**；
+  # 而且那几个**丢不起的文件**再单独兜一次底（从任何一个还带着它们的版本里捞回来）。
+  datasrc=""
   if [ -n "$old" ] && [ "$old" != "$VERSION" ]; then
-    for d in playHistory guandan_data; do
-      ssh_run "cd '$play' && if [ -d '$olddir/$d' ]; then \
-                 mkdir -p '$dir/$d' && cp -a '$olddir/$d/.' '$dir/$d/'; fi"
-    done
-    ok "搬了 v$old 的 playHistory/ 和 guandan_data/（含玩家账号和微信配置）"
-  elif [ -n "$old" ]; then
-    warn "服务器上跑的就是这个版本，数据不搬（重部同一版本）"
+    datasrc="$olddir"
   else
-    warn "没找到上一版在跑，数据不搬（第一次部署？）"
+    datasrc="$(remote_data_source || true)"
+    [ -n "$datasrc" ] && datasrc="guandan-linux-$ARCH-v$datasrc"
   fi
+  if [ -n "$datasrc" ]; then
+    for d in playHistory guandan_data; do
+      ssh_run "cd '$play' && if [ -d '$datasrc/$d' ]; then \
+                 mkdir -p '$dir/$d' && cp -a '$datasrc/$d/.' '$dir/$d/'; fi"
+    done
+    ok "搬了 $datasrc 的 playHistory/ 和 guandan_data/（含玩家账号和微信配置）"
+  else
+    warn "没找到带着数据的旧版本，数据不搬（第一次部署？）"
+  fi
+
+  # 兜底：微信配置 / 本机密钥 / 玩家账号 / 权限设置 —— 丢一个就少一个功能，
+  # 从**任何一个还带着它们的版本**里捞回来（新目录里没有才捞）。
+  remote_critical_files | while read -r f src; do
+    [ -n "$f" ] && [ -n "$src" ] || continue
+    ssh_run "cd '$play' && if [ ! -f '$dir/guandan_data/$f' ] && [ -f '$src/guandan_data/$f' ]; then \
+               mkdir -p '$dir/guandan_data' && cp -a '$src/guandan_data/$f' '$dir/guandan_data/$f' && \
+               echo '捞回了 $f（来自 $src）'; fi"
+  done
 
   # 包里那个 tables.json 是打包冒烟留下的（里面是打包机的绝对路径）⇒ 删掉
   ssh_run "rm -f '$play/$dir/guandan_data/tables.json'"
   ssh_run "chmod 600 '$play/$dir/guandan_data/wechat.json' 2>/dev/null || true"
+  ssh_run "chmod 600 '$play/$dir/guandan_data/secret.key' 2>/dev/null || true"
+  ssh_run "chmod 600 '$play/$dir/guandan_data/users.json' 2>/dev/null || true"
 
   # 停旧起新
   if [ -n "$old" ] && [ "$old" != "$VERSION" ]; then

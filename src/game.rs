@@ -178,6 +178,63 @@ impl Game {
         self.last_result = None;
     }
 
+    /// The four hands as they were dealt, before the tribute moved any card: the tribute is
+    /// undone (the card that was given goes back to the giver). The returns are undone
+    /// first — they came after the gifts.
+    ///
+    /// `dealt` is the hand at the start of the play, so the gifts have to be taken back
+    /// out of it to get the deal again.
+    pub fn dealt_before_tribute(&self) -> [Hand; 4] {
+        let mut hs = self.dealt;
+        for t in self.tribute.iter().rev() {
+            if t.is_return {
+                hs[t.from as usize][t.card as usize] += 1;
+                hs[t.to as usize][t.card as usize] -= 1;
+            }
+        }
+        for t in self.tribute.iter().rev() {
+            if !t.is_return {
+                hs[t.from as usize][t.card as usize] += 1;
+                hs[t.to as usize][t.card as usize] -= 1;
+            }
+        }
+        hs
+    }
+
+    /// Play the round again with the hands swapped: `perm[p]` is the seat whose hand seat
+    /// `p` gets (`perm = [0, 1, 2, 3]` is the round as it was).
+    ///
+    /// The hands are the ones that were dealt (the tribute is undone), and the tribute of
+    /// the round is done again with the new hands — the card that is given and the player
+    /// who resists depend on them — so the play goes on from the tribute, not from the
+    /// deal. `leader` leads when the round has no tribute at all.
+    pub fn replay_swapped(&mut self, perm: [u8; 4], leader: u8) {
+        let raw = self.dealt_before_tribute();
+        let mut hands = [[0u8; 54]; 4];
+        for p in 0..4usize {
+            hands[p] = raw[perm[p] as usize];
+        }
+        self.hands = hands;
+        self.played = [[0; 54]; 4];
+        self.last_move = None;
+        self.passes = 0;
+        self.finished.clear();
+        self.history.clear();
+        self.tribute.clear();
+        self.anti_tribute = false;
+        self.pending_returns.clear();
+        self.jiefeng = false;
+        self.trick_id = 0;
+        self.bombs = [0; 4];
+        self.winner = -1;
+        self.phase = Phase::Play;
+        match (self.prev_order, self.rules.tribute) {
+            (Some(order), true) => self.do_tribute(order),
+            _ => { self.current = leader; }
+        }
+        self.dealt = self.hands;
+    }
+
     pub fn start_round(&mut self) {
         self.round_no += 1;
         self.level = if self.banker < 0 { self.team_level[0] } else { self.team_level[self.banker as usize] };

@@ -800,7 +800,7 @@ console.log(JSON.stringify({
 process.exit(0);
 """
 
-MODULES = ["cards", "tribute", "history", "sound", "util", "reveal", "comment", "why",
+MODULES = ["cards", "tribute", "history", "sound", "util", "reveal", "comment", "why", "swap",
            "i18n", "lang_main", "lang_table", "lang_train"]
 
 

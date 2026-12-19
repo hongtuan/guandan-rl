@@ -1051,6 +1051,25 @@ def api_history_file(name: str):
                         media_type="application/json", filename=name)
 
 
+@app.post("/api/history/hands")
+def api_history_hands(body: dict):
+    """The four hands of a recorded round **as they were dealt** (before the tribute).
+
+    The home page's 「重玩」 shows the allocation panel first (换牌重玩), and the panel
+    needs the hands that are handed around."""
+    name = str(body.get("name") or "")
+    try:
+        rec = history.read_record(name)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    hands = history.dealt_hands(rec)
+    if not hands:
+        raise HTTPException(400, "这个记录摆不回手牌")
+    return {"hands": {str(p): hands[p] for p in range(4)},
+            "level": int(rec.get("level", 0) or 0),
+            "round_no": int(rec.get("round_no", 0) or 0)}
+
+
 @app.post("/api/history/import")
 def api_history_import(body: dict):
     """Read a record for the review window: a file on the server or one the player
@@ -1070,16 +1089,21 @@ async def api_room_load(body: dict, request: Request):
     """Put a recorded round on the table and play it back (录像回放).
 
     `replay` plays the round again instead of playing the recording back: the AI thinks
-    again on the same hands (the "重玩" button on the home page)."""
+    again on the same hands (the "重玩" button on the home page).
+
+    `perm` hands the round's hands around (换牌重玩): `perm[p]` is the seat whose hand
+    seat `p` gets. The tribute is done again with the new hands."""
     r = get_room(body.get("room"))
     if r is None:
         raise HTTPException(404, "这张牌桌不存在或已经关闭")
     if r.seat_of_token(body.get("token")) is None and not r.can_manage(ident(request)):
         raise HTTPException(403, "只有桌上的玩家或房主可以导入牌局")
     rec = _record_of(body)
+    perm = body.get("perm")
     try:
-        r.load_record(rec, replay=bool(body.get("replay")))
-    except ValueError as e:
+        r.load_record(rec, replay=bool(body.get("replay")),
+                      perm=[int(x) for x in perm] if perm else None)
+    except (ValueError, TypeError) as e:
         raise HTTPException(400, str(e))
     await r.broadcast()
     return {"ok": True, "moves": len(r.tape or []), "round_no": r.round_no}

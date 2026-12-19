@@ -184,6 +184,14 @@ class Room:
         self.tape_shown = 0        # 回放已经放到第几手（决策记录只给到这儿）
         self.tape_names: dict[int, str] = {}   # 录像里的座位名字
         self.replay_rec: dict | None = None
+        # 换牌重玩：一位玩家分配这一局的手牌，其他真人玩家要点头同意
+        self.swap_owner = -1     # 谁在分配（-1 = 没人）
+        self.swap_ask: dict[int, bool] = {}   # 座位 -> 同意了吗
+        self.swap_need: list[int] = []        # 要点头的真人座位（AI 不用点头）
+        self.swap_ended = False  # 分配的是刚打完的那一局（不是正在打的这一局）
+        self.swap_perm: list[int] | None = None  # 分配好的手牌（座位 -> 用谁的手牌）
+        self.swap_wait: list[int] | None = None  # 分配好了，等别人点头的那一份
+        self.ended_leader = 0    # 刚打完的那一局是谁先出牌
         self.snapshot_round()
 
     def new_event(self, ev: dict):
@@ -345,6 +353,20 @@ class Room:
         button in the result dialog)."""
         self.ended_start = self.round_start
         self.ended_base = self.round_base
+        self.ended_leader = self.round_leader
+
+    def can_swap(self) -> bool:
+        """换牌重玩：重新分配这一局的手牌再打一遍。
+
+        录像回放（磁带）不行 —— 那一局是照着录像放的，不是真的在打。
+        从记录摆回牌桌的那一局可以换：记录里有上一局的名次 ⇒ 进贡能按新手牌重做一遍。
+        还得有人在桌上 —— 分配手牌是真人做的事。
+        """
+        if self.tape is not None:
+            return False
+        if self.status != "playing":
+            return False
+        return any(s.kind == "human" for s in self.seats)
 
     async def do_replay(self, ended: bool = False):
         """Put the table back to the start of a round and play it again: the same cards, the
@@ -352,6 +374,12 @@ class Room:
 
         `ended` replays the round that just ended (the button in the result dialog); without
         it the round that is being played is replayed."""
+        if self.swap_perm is not None:
+            # 换牌重玩：按分配好的手牌重打这一局
+            perm = self.swap_perm
+            self.swap_perm = None
+            await self.do_swap_replay(perm, ended)
+            return
         self.pending_replay = False
         start, base = (self.ended_start, self.ended_base) if ended else (self.round_start, self.round_base)
         if start is None:
@@ -378,6 +406,42 @@ class Room:
             # 那是这张桌的，不是录像里的，混在一起会看出错的手）
             self.load_ai_log(self.replay_rec.get("ai_log"))
         self.new_event({"type": "deal", "replay": True})
+        await self.broadcast()
+
+    async def do_swap_replay(self, perm: list[int], ended: bool = False):
+        """换牌重玩：这一局按**分配好的手牌**再打一遍。
+
+        手牌是「发牌时的那四手」（进贡/还贡动过的那张牌先退回去），
+        按分配重新摊给四个位置；然后**进贡/还贡按换过的牌重做一遍**
+        （谁进贡、贡什么牌、抗不抗贡都跟着手牌变），出牌顺序按进贡的结果来。
+        """
+        self.pending_replay = False
+        start, base, leader = ((self.ended_start, self.ended_base, self.ended_leader) if ended
+                               else (self.round_start, self.round_base, self.round_leader))
+        if start is None:
+            # no round has ended yet: swap the hands of the round that is being played
+            start, base, leader = self.round_start, self.round_base, self.round_leader
+        if start is None:
+            return
+        self.game = start.copy()
+        self.game.replay_swapped(list(perm), int(leader))
+        self.totals = list(base[0])   # the round counts once, not twice
+        self.points = list(base[1])
+        self.score = list(base[2])
+        self.trick = {}
+        self.reset_play_counts()
+        self.review = None
+        self.deadline = None
+        self.turn_started = None
+        self.tape = None      # the cards are different now, a recording does not fit them
+        self.ai_log = {}      # the AI thinks again
+        self.playback = False
+        # the hands are different now: the round that is played again is this one
+        self.round_start = self.game.copy()
+        self.round_base = (list(self.totals), list(self.points), list(self.score))
+        # who leads: the one who plays first (the tribute decides it when there is one)
+        self.round_leader = self.game.current if self.game.phase == PHASE_PLAY else 0
+        self.new_event({"type": "deal", "replay": True, "swap": True})
         await self.broadcast()
 
     def set_pause(self, on: bool, by: str = ""):
@@ -521,7 +585,7 @@ class Room:
         rec["note"] = self.ended_note(rec)
         return rec
 
-    def load_record(self, rec: dict, replay: bool = False):
+    def load_record(self, rec: dict, replay: bool = False, perm: list[int] | None = None):
         """Put a recorded round on the table: the same hands and the same level, played
         back move by move (录像回放).
 
@@ -531,8 +595,16 @@ class Room:
 
         `replay` plays the round again instead of playing the recording back: the tape
         stays empty, so the table plays the round itself and the AI thinks again (the
-        hands, the level and everything else come from the record)."""
+        hands, the level and everything else come from the record).
+
+        `perm` hands the round's hands around: `perm[p]` is the seat whose hand seat `p`
+        gets. The tribute is done again with the new hands (the record has the finishing
+        order of the previous round, so it can be)."""
         g = history.rebuild_round(rec)
+        leader = int(rec.get("leader", 0) or 0)
+        if perm and sorted(int(x) for x in perm) == [0, 1, 2, 3] and list(perm) != [0, 1, 2, 3]:
+            # 换牌：把这一局的手牌重新分一遍，进贡/还贡按新手牌重做一遍
+            g.replay_swapped([int(x) for x in perm], leader)
         self.totals = list(rec.get("base_totals") or self.totals)
         self.points = list(rec.get("base_points") or self.points)
         self.score = list(rec.get("base_score") or self.score)
@@ -541,7 +613,7 @@ class Room:
         self.base_score = list(self.score)
         self.round_base = (list(self.totals), list(self.points), list(self.score))
         self.round_start = g            # the "重玩这局" button plays these hands again
-        self.round_leader = int(rec.get("leader", 0) or 0)
+        self.round_leader = leader
         self.manual_note = str(rec.get("note") or "")
         # 录像回放：还贡的那几手排在出牌的前面 ⇒ 回放从进贡/还贡开始
         self.tape = None if replay else (history.return_moves(rec) + list(rec.get("moves") or []))
@@ -809,6 +881,7 @@ class Room:
             "tape_paused": self.tape_paused,   # the playback is paused
             "tape_ai": self.tape_ai_seats(),   # the seats whose decisions the recording has
             "tape_shown": self.tape_shown,   # how many moves the playback has played
+            "can_swap": self.can_swap(),   # 换牌重玩：重新分配这一局的手牌再打一遍
         }
         lm = g.last_move()
         st["last_move"] = dict(self.move_info(*lm), player=g.last_player) if lm else None
@@ -864,6 +937,14 @@ class Room:
                 jobs.append(self.send(ws, msg))
         for ws in list(self.spectators):
             jobs.append(self.send(ws, msg))
+        if jobs:
+            await asyncio.gather(*jobs)
+
+    async def send_seat(self, seat: int, msg: dict):
+        """A message to one seat only (every device that sits there)."""
+        if seat < 0 or seat > 3:
+            return
+        jobs = [self.send(ws, msg) for ws in list(self.seats[seat].connections)]
         if jobs:
             await asyncio.gather(*jobs)
 
@@ -1371,6 +1452,128 @@ class Room:
             self.pending_replay = True
             self.replay_ended = bool(msg.get("ended"))
             await self.notify({"type": "replay"})
+            return
+        if act == "swap_open":
+            # 重玩之前的**换牌分配界面**：一位玩家分配这一局的手牌（北/南/西/东
+            # 四个入口）。分好之后点「开始重玩」才开始重打。
+            # ⇒ 别的真人玩家**要等分配好了才被问**（没动过手牌就不用问）。
+            if seat < 0:
+                return
+            if self.guest_limited(ws):
+                await self.send(ws, {"type": "error", "message": "微信登录之后才能换牌重玩"})
+                return
+            if not self.can_swap():
+                await self.send(ws, {"type": "error", "message": "这一局不能换牌重玩"})
+                return
+            if self.swap_owner >= 0 and self.swap_owner != seat:
+                await self.send(ws, {"type": "error", "message": "已经有人在分配手牌了"})
+                return
+            src = self.ended_start if msg.get("ended") else self.round_start
+            if src is None:
+                await self.send(ws, {"type": "error", "message": "这一局不能换牌重玩"})
+                return
+            self.swap_owner = seat
+            self.swap_ended = bool(msg.get("ended"))
+            self.swap_ask = {}
+            self.swap_perm = None
+            self.swap_wait = None
+            hands = {str(p): list(h) for p, h in enumerate(src.dealt_before_tribute())}
+            await self.send(ws, {"type": "swap_open", "hands": hands, "seat": seat,
+                                 "ended": self.swap_ended, "level": int(src.level)})
+            return
+        if act == "swap_reply":
+            # 其他真人玩家点头（或者不同意）
+            if seat < 0 or self.swap_owner < 0 or seat == self.swap_owner:
+                return
+            ok = bool(msg.get("ok"))
+            self.swap_ask[seat] = ok
+            if not ok:
+                await self.notify({"type": "swap_cancel", "reason": "有人不同意换牌重玩"})
+                self.swap_owner = -1
+                self.swap_ask = {}
+                self.swap_need = []
+                self.swap_perm = None
+                return
+            waiting = [self.seats[p].name for p in self.swap_need if p not in self.swap_ask]
+            await self.send_seat(self.swap_owner, {"type": "swap_state", "ok": not waiting,
+                                                   "need": waiting})
+            if not waiting and self.swap_wait is not None:
+                # everybody agreed: play the round again with the new hands
+                perm = self.swap_wait
+                self.swap_wait = None
+                self.swap_owner = -1
+                self.swap_ask = {}
+                self.swap_need = []
+                self.swap_perm = perm
+                self.tape = None
+                self.pending_replay = True
+                self.replay_ended = self.swap_ended
+                await self.notify({"type": "swap_replay"})
+            return
+        if act == "swap_cancel":
+            # 分配的人自己放弃了
+            if seat < 0 or self.swap_owner != seat:
+                return
+            self.swap_owner = -1
+            self.swap_ask = {}
+            self.swap_need = []
+            self.swap_perm = None
+            self.swap_wait = None
+            await self.notify({"type": "swap_cancel"})
+            return
+        if act == "swap_replay":
+            # 手牌分配好了：按分配好的手牌重打这一局。
+            #
+            # · **手牌没动过**（perm 就是原样）⇒ 就是原来的「重玩这局」：
+            #   还是房主的特权，不用问别人；
+            # · **手牌换了** ⇒ 桌上的真人玩家都要点头（AI 不用）；
+            #   换牌是「把别人的牌拿走」，比原样重玩更该问一声。
+            if seat < 0 or self.swap_owner != seat:
+                await self.send(ws, {"type": "error", "message": "只有分配手牌的人可以开始重玩"})
+                return
+            try:
+                perm = [int(x) for x in (msg.get("perm") or [])]
+            except (TypeError, ValueError):
+                perm = []
+            if len(perm) != 4 or sorted(perm) != [0, 1, 2, 3]:
+                await self.send(ws, {"type": "error", "message": "手牌分配不对"})
+                return
+            same = perm == [0, 1, 2, 3]
+            if same:
+                # 原样重玩：和「重玩这局」一个口径（房主或开这张桌的人）
+                if not self.can_manage(self.idents.get(ws)):
+                    await self.send(ws, {"type": "error", "message": "只有房主或开这张桌的人可以重玩这局"})
+                    return
+                self.swap_owner = -1
+                self.swap_ask = {}
+                self.swap_need = []
+                self.swap_perm = None
+                self.tape = None
+                self.pending_replay = True
+                self.replay_ended = self.swap_ended
+                await self.notify({"type": "replay"})
+                return
+            # 换了手牌：别的真人玩家要点头
+            self.swap_need = [s.index for s in self.human_seats()
+                              if s.index != seat and s.connected]
+            self.swap_ask = {}
+            for p in self.swap_need:
+                await self.send_seat(p, {"type": "swap_ask", "owner": self.seats[seat].name,
+                                         "owner_seat": seat})
+            waiting = [self.seats[p].name for p in self.swap_need if p not in self.swap_ask]
+            await self.send_seat(seat, {"type": "swap_state", "ok": not waiting, "need": waiting})
+            if waiting:
+                # 等别人点头：先记下分配，等回复
+                self.swap_wait = perm
+                return
+            self.swap_owner = -1
+            self.swap_ask = {}
+            self.swap_need = []
+            self.swap_perm = perm
+            self.tape = None
+            self.pending_replay = True
+            self.replay_ended = self.swap_ended
+            await self.notify({"type": "swap_replay"})
             return
         if act == "ai_log":
             # what an AI decided and why (the button next to its avatar)

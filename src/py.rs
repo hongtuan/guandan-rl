@@ -172,8 +172,12 @@ impl PyGame {
     /// external referee (packaging/arena): `hands` are the four hands at that moment (the
     /// player's own real hand, placeholders of the right size for the others), `tribute` the
     /// tribute / return records (from, to, card, is_return), `phase` 0 = return, 1 = play.
+    /// `prev_order` is the finishing order of the previous round — what the tribute of this
+    /// round was computed from (a round put back from a record needs it, so that the tribute
+    /// can be done again when the hands are swapped).
     #[pyo3(signature = (team_level, banker, level, hands, current, tribute = vec![], anti_tribute = false,
-                        a_fail = [0, 0], phase = 1, pending_returns = vec![], lead_after_tribute = 0))]
+                        a_fail = [0, 0], phase = 1, pending_returns = vec![], lead_after_tribute = 0,
+                        prev_order = None))]
     #[allow(clippy::too_many_arguments)]
     fn set_view(
         &mut self,
@@ -188,6 +192,7 @@ impl PyGame {
         phase: u8,
         pending_returns: Vec<(u8, u8)>,
         lead_after_tribute: u8,
+        prev_order: Option<Vec<u8>>,
     ) -> PyResult<()> {
         if hands.len() != 4 || level > 12 || current > 3 || team_level.iter().any(|&l| l > 12) {
             return Err(PyValueError::new_err("bad view"));
@@ -224,6 +229,11 @@ impl PyGame {
         g.trick_id = 0;
         g.bombs = [0; 4];
         g.winner = -1;
+        // the finishing order of the previous round (the tribute of this round comes from it)
+        g.prev_order = match prev_order {
+            Some(o) if o.len() == 4 => Some([o[0], o[1], o[2], o[3]]),
+            _ => None,
+        };
         Ok(())
     }
 
@@ -465,6 +475,32 @@ impl PyGame {
     }
     fn dealt(&self, p: usize) -> Vec<u8> {
         hand_to_vec(&self.g.dealt[p & 3])
+    }
+    /// The four hands as they were dealt, before the tribute moved any card: the cards
+    /// that were given are taken back, so the deal itself is left.
+    fn dealt_before_tribute(&self) -> Vec<Vec<u8>> {
+        let hs = self.g.dealt_before_tribute();
+        (0..4).map(|p| hand_to_vec(&hs[p])).collect()
+    }
+    /// Play the round again with the hands swapped: `perm[p]` is the seat whose hand seat
+    /// `p` gets. The tribute of the round is done again with the new hands, so the play
+    /// goes on from the tribute.
+    fn replay_swapped(&mut self, perm: Vec<u8>, leader: u8) -> PyResult<()> {
+        if perm.len() != 4 || leader > 3 {
+            return Err(PyValueError::new_err("bad permutation"));
+        }
+        let mut p = [0u8; 4];
+        let mut seen = [false; 4];
+        for i in 0..4 {
+            let v = perm[i];
+            if v > 3 || seen[v as usize] {
+                return Err(PyValueError::new_err("bad permutation"));
+            }
+            seen[v as usize] = true;
+            p[i] = v;
+        }
+        self.g.replay_swapped(p, leader);
+        Ok(())
     }
     fn played(&self, p: usize) -> Vec<u8> {
         hand_to_vec(&self.g.played[p & 3])

@@ -394,6 +394,66 @@ def _lead_after_tribute(tribute) -> int:
     return 0
 
 
+def dealt_hands(rec: dict) -> list[list[int]] | None:
+    """The four hands **as they were dealt** (before the tribute moved any card).
+
+    The record has the hands of the start of the play — the tribute is already in them.
+    The deal itself is what gets handed around when the round is played again with
+    other hands, so the tribute has to be taken out of them again."""
+    try:
+        g = rebuild_game(rec, apply_moves=False)
+    except Exception:
+        return None
+    return [list(h) for h in g.dealt_before_tribute()]
+
+
+def prev_order_of(rec: dict) -> list[int] | None:
+    """The finishing order of the **previous** round — what the tribute of this round
+    was computed from.
+
+    The record does not have it, but the tribute records say who it was:
+    the one who received the first tribute card is the head of the previous round,
+    the one who gave it is the last place.
+
+    * one tribute card ⇒ the other team finished second (else the tribute would have
+      been doubled) ⇒ the second place is on the giver's team;
+    * two tribute cards ⇒ both partners finished first and second, the two others
+      third and fourth.
+
+    None when the round had no tribute (the first round of a match, or 抗贡) — then
+    there is nothing to redo."""
+    gives = [t for t in (rec.get("tribute") or []) if not t.get("is_return")]
+    if not gives or rec.get("anti_tribute"):
+        return None
+    first = int(gives[0]["to"])
+    payer = int(gives[0]["from"])
+    team_first, team_payer = first & 1, payer & 1
+    if team_first == team_payer:
+        return None               # that cannot be: the tribute goes across the table
+    if len(gives) == 1:
+        # 单贡: the head is on one team, the last place on the other; the second place
+        # must be on the giver's team (else the tribute would have been doubled)
+        others = [p for p in range(4) if p not in (first, payer)]
+        second = next((p for p in others if p & 1 == team_payer), None)
+        third = next((p for p in others if p & 1 == team_first), None)
+        if second is None or third is None:
+            return None
+        return [first, second, third, payer]
+    if len(gives) == 2:
+        # 双贡: the two partners finished first and second, the other two third and fourth
+        second = int(gives[1]["to"])
+        others = [p for p in range(4) if p not in (first, second)]
+        if len(others) != 2:
+            return None
+        # third and fourth: the engine breaks a tie by seat order, so the one right
+        # after the head goes first (that is how the engine itself reads it)
+        nxt = (first + 1) & 3
+        third = nxt if nxt in others else others[0]
+        fourth = others[1] if third == others[0] else others[0]
+        return [first, second, third, fourth]
+    return None
+
+
 def tribute_start(rec: dict) -> dict | None:
     """The round at the start of the tribute phase (进贡/还贡).
 
@@ -531,6 +591,10 @@ def _rebuild(rec: dict, apply_moves: bool, tribute_phase: bool):
             phase=phase,
             pending_returns=pending,
             lead_after_tribute=lead,
+            # the finishing order of the previous round: the tribute of this round was
+            # computed from it, and it is needed to do the tribute again when the hands
+            # of the round are handed around (换牌重玩)
+            prev_order=prev_order_of(rec),
         )
     except Exception as e:
         raise ValueError(f"这个记录摆不回牌桌：{e}")
