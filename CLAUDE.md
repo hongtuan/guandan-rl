@@ -716,6 +716,75 @@ python -m maturin build --release --out dist
 （连着过的两个气泡之间隔了 2 秒以上 —— 用例真的把复盘播了一遍，数气泡出现的时间）。
 ⚠️ 那个 DOM 桩补了 `animate()` 和 `getBoundingClientRect()`（飞牌动画用）。
 
+## 桌面回放：进度条 + 空格键 + 剩下的牌按理牌摆（2026-12-19）
+
+### 跳进度（点那行提示就出来）
+
+- 中间那行提示（`actionbar` 里的「回放中，轮到 X」/「回放中…」/「等待 X 出牌…」）
+  **能点**：点开一个进度条，拖到想看的那一手 ⇒ 跳过去（`table.js::openSeek()`）；
+- 服务端：`tape_seek` 动作 ⇒ `Room.seek_tape(to)` ——
+  引擎的状态是**重摆**出来的（`history.rebuild_round(rec)` + 把前 to 手再走一遍），
+  顺手把这一墩的出牌、`leads`、`kind_counts` 都算出来
+  ⇒ 跳过去之后桌上的样子和一步步放过去的一样；
+- ⚠️ **正在放的那一手作废**：`tape_gen`（每跳一次 +1）——
+  取到那一手之后记下 `gen`，等完回来对不上就丢掉它
+  （不然会把旧的一手打到新的状态上）；
+- ⚠️ **跳回去了 ⇒ 这一局还没打完** ⇒ `playback = True`（别写新的记录文件）；
+- ⚠️ **这一局放完了就放完了**：磁带放完 `self.tape = None` ⇒ 进度条也没了
+  （这是老行为：回放放完，桌子开新的一局）；
+- 进度条上要标出每一手（谁出的、出了什么）⇒ 客户端问一次 `tape_info`，
+  服务端给 `steps`（**别塞进 state**：state 每 3 秒广播一次，那一大坨太重）。
+
+### 空格键：暂停/继续回放
+
+- 顶栏的 ⏸ 和空格键走同一条路（`toggleTape()`）；
+- ⚠️ **回放时空格不是「过」**：这时桌上的人不出牌（`renderActions` 显示的是「回放中…」），
+  原来空格会走 `doPass()` ⇒ 手牌打到录像里去；
+- ⚠️ **窗口开着的时候别动回放**：进度条窗口、AI 决策记录窗口
+  （那两个窗口都写着「关掉窗口才能继续放」）；
+- ⚠️ 回放时 **Enter 也不出牌**。
+
+### 剩下的牌按**理牌**摆（按出牌历史倒推）
+
+- 以前桌上每个人剩下的牌是**按点数排成一条**的（`miniRow` → `sortCards`）——
+  看着像随手摆的；
+- 现在按**牌型**分列摆（炸弹一列、同花顺一列、顺子一列…，
+  每一类牌型的第一张离前一张远一点 ⇒ 看得出是怎么分的）——
+  和复盘窗口（`history.js::arrangedCards`）一个样；
+- 录像回放里摆的是**这一局开局时**的那手牌（服务端给的 `tape_hands`），
+  打出去的牌**从原来那一列里去掉**（`shrinkGroups`）⇒
+  ① 剩下的牌和出牌历史对得上，
+  ② 拆散的一列还在原来的位置（重新理一遍的话，拆散的牌会跑到后面去）；
+- 手牌区（自己那手）也一样：回放时按录像里的理法摆（`playbackLayout()`）；
+- ⚠️ 受限的游客拿不到 `tape_hands`（别人的手牌本来就不给）⇒ 退回「按剩下的牌理」。
+
+### 出牌区的高度：北家略高于东西两家
+
+- 北家的出牌区往**上**挪（92px → 76px），东、西两家的往**下**挪（38% → 41%）；
+  复盘窗口（`.rv-zone`）也一样（100px → 88px、50% → 53%）；
+- ⚠️ **横屏（`max-height: 520px`）不动**：横屏时三家在顶上一排，出牌区紧挨着
+  自己的头像（位置由 JS 算：`table.js::placeZones()`），挪开就认不出是谁的牌了。
+
+### 防回归
+
+`tests/test_tape_playback.py`（+8 例）：
+`test_the_playback_can_be_jumped_to_another_move`（跳过去之后桌上的样子和
+一步步放过去的一样：手牌、当前该谁，都对得上）、
+`test_jumping_out_of_the_recording_lands_on_its_last_move`、
+`test_there_is_no_progress_to_jump_without_a_recording`、
+`test_the_moves_of_the_recording_are_given_to_the_viewer`（进度条上每一手的说明）、
+`test_the_playback_gives_the_hands_the_round_started_with`（`tape_hands`；
+受限的游客拿不到）、
+`test_the_space_bar_pauses_the_playback`（空格是暂停/继续，不是「过」；
+AI 决策记录的窗口开着的时候回放不动）、
+`test_the_line_in_the_middle_opens_the_progress_bar`（那行能点 ⇒ 进度条 ⇒ 跳过去）、
+`test_the_cards_a_player_has_left_stand_in_the_columns_of_their_arrangement`
+（剩下的牌按牌型分列，牌型之间有间隔）、
+`test_the_columns_come_from_the_hand_the_round_started_with`
+（拆散的一列还在原来的位置）、
+`test_the_north_plays_stand_a_little_higher_than_the_east_and_west_ones`（CSS）。
+⚠️ 那个 DOM 桩的 `window` 记下了事件监听器（按空格键要靠它）。
+
 ## 换牌重玩：**重玩之前先分配手牌**（2026-12-19）
 
 「重玩这局」的加强版：**重玩之前**先把这一局的手牌重新分给四个位置，

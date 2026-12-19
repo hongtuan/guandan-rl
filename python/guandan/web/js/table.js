@@ -1,4 +1,4 @@
-import { cardEl, columns, withIds, sortCards, playCards, miniRow, cardName, RANKS, SUITS, rankOf, arrangeCandidates, arrangedCards, cardCounter, straightFlushes, suitSvg, PLAY_COLUMNS, playedKinds, handPower, powerSummary, shrinkGroups, frozenArrange } from './cards.js';
+import { cardEl, columns, withIds, sortCards, playCards, cardName, RANKS, SUITS, rankOf, arrangeCandidates, arrangeHand, cardCounter, straightFlushes, suitSvg, PLAY_COLUMNS, playedKinds, handPower, powerSummary, shrinkGroups, frozenArrange } from './cards.js';
 import { tributeBox } from './tribute.js';
 import { openSwap, askSwap } from './swap.js';
 import { openReview } from './history.js';
@@ -50,6 +50,10 @@ export function mountTable(app, roomId, watch) {
     passMark: {},     // the seats whose 过 bubble is on the table right now (by seat number)
     passLast: -1,     // the seat whose 过 bubble is on the table (the one who passed last)
     zoneOrder: '',    // the order the plays were drawn in (the zones are stacked in it)
+    tapeSteps: null,  // the moves of the recording (the progress bar needs them)
+    tapeAsked: false, // ... asked for them yet?
+    tapeWin: null,    // the progress window (while it is open the playback stays put)
+    aiLogWin: null,   // the window with the AI's decisions (same: the playback stays put)
     held: null, heldTimer: null, offset: 0, lastTick: -1, raf: 0, busy: false,
     reviewKey: null, resultShown: null, modal: null, layout: null, lastTurnKey: null,
     reviewModal: null,   // the 复盘 window of the round that just ended
@@ -69,7 +73,7 @@ export function mountTable(app, roomId, watch) {
   const helpBtn = h('button', { class: 'btn small icon', title: T('规则与操作'), 'aria-label': T('规则与操作'), onclick: showHelp }, '?');
   const pauseBtn = h('button', { class: 'btn small icon', title: T('暂停'), 'aria-label': T('暂停牌桌'), onclick: () => send({ action: 'pause' }) }, '⏸');
   // 录像回放专用的暂停键（和「暂停牌桌」不是一回事：它只停回放，计时也一起冻住）
-  const tapeBtn = h('button', { class: 'btn small icon', title: T('暂停回放'), 'aria-label': T('暂停回放'), onclick: () => send({ action: 'tape_pause', on: !(S.s && S.s.tape_paused) }) }, '⏸');
+  const tapeBtn = h('button', { class: 'btn small icon', title: T('暂停回放'), 'aria-label': T('暂停回放'), onclick: () => toggleTape() }, '⏸');
   // 关闭整张牌桌：房主 / 开桌的人 / 系统管理员都能按。
   // 「玩家都离开了」的牌桌**不会自己消失**（人家回来还要接着打）——
   // 系统管理员在这儿兜底把它收掉。
@@ -179,6 +183,11 @@ export function mountTable(app, roomId, watch) {
     }
     if (m.type === 'choose') { S.busy = false; return chooseDialog(m.options); }
     if (m.type === 'hints') { S.hints = m.hints; S.hintsSeq = m.seq; return renderSide(); }
+    if (m.type === 'tape_info') {
+      // 录像的每一手（进度条上标出来：谁出的、出了什么）
+      S.tapeSteps = m.steps || [];
+      return;
+    }
     // somebody at the table is slow: the other players get a nudge
     if (m.type === 'timeout_warn') {
       if (you() >= 0 && m.player !== you()) {
@@ -280,6 +289,14 @@ export function mountTable(app, roomId, watch) {
     const newRound = !prev || prev.round_no !== s.round_no || prev.match_no !== s.match_no || (prev.phase >= 2 && s.phase < 2) || (isNew && (ev.redeal || ev.swap));
     S.prev = prev;
     S.s = s;
+    // 回放：向服务端要一份录像的每一手（进度条上标出来：谁出的、出了什么）
+    if (s.tape && !S.tapeAsked) { S.tapeAsked = true; send({ action: 'tape_info' }); }
+    if (!s.tape) {
+      S.tapeAsked = false;
+      S.tapeSteps = null;
+      // 回放放完了 ⇒ 进度条没有用了，关掉
+      if (S.tapeWin) { S.tapeWin.close(); S.tapeWin = null; }
+    }
     if (newRound) {
       S.sel.clear();
       S.custom = [];
@@ -384,6 +401,8 @@ export function mountTable(app, roomId, watch) {
     renderHand();
     renderCounter();
     renderSide();
+    // 回放进度窗口开着的时候，窗口里的进度跟着回放走
+    if (S.tapeWin && S.tapeWin.sync) S.tapeWin.sync();
   }
 
   function renderCounter() {
@@ -501,6 +520,40 @@ export function mountTable(app, roomId, watch) {
     return wrap.firstChild;
   }
 
+  // The cards a player has left, in the columns their owner would arrange them in
+  // (the classic layout: 炸弹 / 同花顺 / 三连对 / 钢板 / 顺子 / 三带二 / 三张 / 对子 /
+  // 单张 —— see cards.js::arrangeHand).
+  //
+  // 录像回放里摆的是**这一局开局时**的那手牌：打出去的牌从原来那一列里去掉
+  // ⇒ 剩下的牌和出牌历史对得上，也看得出这个人当时是怎么打算的。
+  // （不是拿剩下的牌重新理一遍 —— 理出来的样子和刚才出的那一手对不上，
+  //   看着像随手摆的。）
+  function handColumnsOf(seat, cards, level) {
+    const init = (S.s && S.s.tape_hands && S.s.tape_hands[seat]) || null;
+    const base = init && init.length ? init : cards;
+    const sh = shrinkGroups(arrangeHand(base, level), cards, level);
+    return { groups: sh.groups, miss: sh.miss };
+  }
+
+  // The remaining cards of a player, drawn as the columns of their arrangement. Only the
+  // first card of a new kind stands a little further away from the cards before it, so
+  // that the kinds can be told apart (the review window draws it the same way).
+  function handRow(seat, cards, level) {
+    const row = h('div', { class: 'mini-hand' });
+    const { groups, miss } = handColumnsOf(seat, cards, level);
+    groups.forEach((g, gi) => {
+      const before = groups[gi - 1];
+      g.cards.forEach((t, i) => {
+        const el = cardEl(t, { level, size: 'm' });
+        if (i === 0 && before && before.kind !== g.kind) el.classList.add('gap');
+        row.appendChild(el);
+      });
+    });
+    // the cards that no column took (there are none — unless the tribute moved one)
+    for (const t of miss) row.appendChild(cardEl(t, { level, size: 'm' }));
+    return row;
+  }
+
   function renderSeats() {
     const s = S.s;
     const mate = mateSeat();
@@ -561,8 +614,8 @@ export function mountTable(app, roomId, watch) {
       const vis = s.hands[String(p)];
       const showHand = vis && r !== 0 && p !== mate && (s.mode !== 'teach' || S.reveal || you() < 0);
       if (showHand && vis.length) {
-        // the open hands are shown in the order their owner would arrange them
-        const row = miniRow(arrangedCards(vis, s.level), s.level, 'm');
+        // the open hands are shown in the columns their owner would arrange them in
+        const row = handRow(p, vis, s.level);
         if (band) openSlots[3 - r].appendChild(row); else kids.push(row);
       }
       // The 「过」 of this player: it hangs next to his picture, not in the middle of the
@@ -799,6 +852,90 @@ export function mountTable(app, roomId, watch) {
     if (gestureFired) { e.preventDefault(); gestureFired = false; }
   });
 
+  // 那行提示（回放中 / 观战中 / 等待…）。
+  // 回放的时候它能点：点开进度条，跳到想看的那一手。
+  function waitLine(text, s) {
+    const tape = !!(s && s.tape);
+    return h('span', {
+      class: 'wait' + (tape ? ' seek' : ''),
+      title: tape ? T('点一下：选择回放进度') : '',
+      role: tape ? 'button' : null,
+      tabindex: tape ? '0' : null,
+      onclick: tape ? openSeek : null,
+      // the keyboard can open it too (the space bar belongs to the playback)
+      onkeydown: tape ? (e) => { if (e.key === 'Enter') { e.preventDefault(); openSeek(); } } : null,
+    }, text);
+  }
+
+  // 暂停/继续回放（顶栏的 ⏸、空格键、回放窗口里的键走的是同一条路）
+  function toggleTape() {
+    const s = S.s;
+    if (!s || !s.tape) return;
+    send({ action: 'tape_pause', on: !s.tape_paused });
+  }
+
+  // 跳到录像的第 n 手
+  function seekTo(n) {
+    const s = S.s;
+    if (!s || !s.tape) return;
+    const total = s.tape_total || 0;
+    const to = Math.max(0, Math.min(Math.round(n) || 0, total));
+    send({ action: 'tape_seek', to });
+  }
+
+  // 回放进度条：点一下那行「回放中…」就能打开，跳到想看的那一手。
+  function openSeek() {
+    const s = S.s;
+    if (!s || !s.tape) return;
+    const total = s.tape_total || 0;
+    if (!total) { toast(T('这一局没有可以跳的进度')); return; }
+    if (S.tapeWin) { S.tapeWin.close(); S.tapeWin = null; }
+    const pos = Math.max(0, Math.min(s.tape_pos || 0, total));
+    const label = h('div', { class: 'seek-label' });
+    const slider = h('input', {
+      type: 'range', min: '0', max: String(total), value: String(pos), class: 'seek-range',
+      'aria-label': T('回放进度'),
+    });
+    // 这一手是谁出的、出了什么（录像里的每一手，服务端给）
+    const stepText = (n) => {
+      const st = (S.tapeSteps || [])[n];
+      if (!st) return T('第 {n} 手', { n: n + 1 });
+      const who = nameOf(st.seat) || T('玩家{n}', { n: st.seat + 1 });
+      return T('{who}：{what}', { who, what: st.pass ? T('过') : tr(st.desc || '') });
+    };
+    const show = (n) => {
+      const at = Math.max(0, Math.min(n, total));
+      label.replaceChildren(
+        h('b', {}, T('第 {n} 手', { n: at + 1 })),
+        h('span', { class: 'dim' }, T('（一共 {m} 手）', { m: total })),
+        h('div', { class: 'seek-what' }, stepText(at)));
+    };
+    let moved = false;
+    slider.addEventListener('input', () => { moved = true; show(Number(slider.value)); });
+    slider.addEventListener('change', () => { moved = true; seekTo(Number(slider.value)); });
+    show(pos);
+    const box = h('div', { class: 'seek-box' });
+    box.appendChild(h('h2', {}, T('回放进度')));
+    box.appendChild(h('div', { class: 'sub' }, T('拖到想看的那一手，跳过去。')));
+    box.appendChild(label);
+    box.appendChild(slider);
+    box.appendChild(h('div', { class: 'actions' },
+      h('button', { class: 'btn', onclick: () => win.close() }, T('关闭')),
+      h('button', { class: 'btn primary', onclick: () => seekTo(Number(slider.value)) }, T('跳到这一手'))));
+    const win = modal(box, { onClose: () => { if (S.tapeWin === win) S.tapeWin = null; } });
+    // 右上角的 ✕（跟 AI 决策记录窗口一样）
+    const closeBtn = h('button', { class: 'modal-x', title: T('关闭'), 'aria-label': T('关闭') }, '✕');
+    win.el.querySelector('.modal').appendChild(closeBtn);
+    closeBtn.onclick = () => win.close();
+    // 回放还在放的时候，窗口里的进度跟着走（用户没动过滑块时才动）
+    win.sync = () => {
+      const p = S.s ? Math.max(0, Math.min(S.s.tape_pos || 0, total)) : pos;
+      if (!moved) slider.value = String(p);
+      show(Number(slider.value));
+    };
+    S.tapeWin = win;
+  }
+
   function renderActions() {
     const s = S.s;
     if (!s) return;
@@ -809,7 +946,7 @@ export function mountTable(app, roomId, watch) {
       actionbar.replaceChildren();
     } else if (myTurn() && s.tape) {
       // 回放中：磁带在放（录像里有他的手牌）⇒ 桌上的人不用出牌
-      kids.push(h('span', { class: 'wait' }, T('回放中…')));
+      kids.push(waitLine(T('回放中…'), s));
     } else if (myTurn()) {
       if (s.deadline) kids.push(h('span', { class: 'timer-text', id: 'timer' }, ''));
       if (s.phase === 0) {
@@ -825,8 +962,8 @@ export function mountTable(app, roomId, watch) {
       }
     } else if (s.phase < 2) {
       const cur = s.current;
-      kids.push(h('span', { class: 'wait' }, you() < 0 ? T(s.tape ? '回放中，轮到 {name}' : '观战中，轮到 {name}', { name: nameOf(cur) })
-        : s.phase === 0 ? T('等待 {name} 还贡…', { name: nameOf(cur) }) : T('等待 {name} 出牌…', { name: nameOf(cur) })));
+      kids.push(waitLine(you() < 0 ? T(s.tape ? '回放中，轮到 {name}' : '观战中，轮到 {name}', { name: nameOf(cur) })
+        : s.phase === 0 ? T('等待 {name} 还贡…', { name: nameOf(cur) }) : T('等待 {name} 出牌…', { name: nameOf(cur) }), s));
     }
     // landscape phones (short screens): the table between the top bar and the hand is only about
     // 90 px high, so the play buttons go to the tool bar under the hand (middle) instead of
@@ -1031,6 +1168,22 @@ export function mountTable(app, roomId, watch) {
   // arrangement does not cover (the tribute changes the hand at the root).
   const arrangeKey = () => `${mateSeat()}|${S.planId}|${JSON.stringify(S.custom)}`;
 
+  // Whose hand the area at the bottom of the table shows: the viewer's own, or — for a
+  // spectator — the south player's.
+  const handSeat = () => (you() >= 0 ? you() : 0);
+
+  // The layout of the hand at the bottom during a playback (录像回放): the columns of the
+  // hand the player had at the start of the round, with the cards they played taken out.
+  // null when there is no recording ⇒ the normal hand (the player's own arrangement).
+  function playbackLayout(cards) {
+    const s = S.s;
+    if (!s || !s.tape) return null;
+    const init = (s.tape_hands || [])[handSeat()];
+    if (!init || !init.length) return null;
+    const sh = shrinkGroups(arrangeHand(init, s.level), cards, s.level);
+    return { groups: sh.groups, miss: sh.miss };
+  }
+
   // The columns as they are now: the manual groups (理牌 on the selected cards) first, then
   // the arranged ones. Also the strength of the hand as it is laid out (docs/card_score.md).
   function arrangedGroups(cards) {
@@ -1065,8 +1218,16 @@ export function mountTable(app, roomId, watch) {
 
   // Columns to show: manual groups (理牌 on selected cards) first, then the rest either as
   // combinations (一键理牌) or by rank.
-  function handColumns(cards) {
+  function handColumns(cards, pb) {
     const s = S.s;
+    // 录像回放：按录像里这一局**开局时**的理法摆（打出去的牌从原来那一列里去掉）——
+    // 剩下的牌和出牌历史对得上，也看得出这个人当时是怎么打算的
+    if (pb) {
+      const cols = pb.groups.map((g) => g.cards);
+      const kinds = pb.groups.map((g) => (g.cards.length > 1 ? T(g.kind) : null));
+      if (pb.miss.length) { cols.push(sortCards(pb.miss, s.level, true)); kinds.push(null); }
+      return { cols, kinds };
+    }
     const { groups, rest } = arrangedGroups(cards);
     const cols = [];
     const kinds = [];
@@ -1093,8 +1254,10 @@ export function mountTable(app, roomId, watch) {
     const mate = mateSeat();
     const cards = shownHand();
     const interactive = mate < 0 && you() >= 0 && myTurn();
+    // 回放：手牌按录像里的理法摆 ⇒ 那一列上标着牌型（「炸弹」「顺子」…）
+    const pb = playbackLayout(cards);
     hand.classList.toggle('disabled', !interactive);
-    hand.classList.toggle('arranged', !!(S.arrange || S.custom.length));
+    hand.classList.toggle('arranged', !!(S.arrange || S.custom.length || pb));
     handWrap.classList.toggle('mate', mate >= 0);
     if (mate >= 0) { S.sel.clear(); S.custom = []; }
     if (!cards.length) { hand.replaceChildren(); hand.style.height = '8px'; return; }
@@ -1102,7 +1265,7 @@ export function mountTable(app, roomId, watch) {
     const byType = {};
     for (const c of ids) (byType[c.t] = byType[c.t] || []).push(c.id);
     for (const id of [...S.sel]) if (!ids.some((c) => c.id === id)) S.sel.delete(id);
-    const { cols, kinds } = handColumns(cards);
+    const { cols, kinds } = handColumns(cards, pb);
     const { cw, ch, sx, sy, per, stacks, rowTop, height, width } = handLayout(cols);
     hand.style.width = `${width}px`;
     hand.style.height = `${height}px`;
@@ -1608,7 +1771,8 @@ export function mountTable(app, roomId, watch) {
     }
     box.appendChild(list);
     box.appendChild(h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => m.close() }, T('关闭'))));
-    const m = modal(box, { onClose: () => {} });
+    const m = modal(box, { onClose: () => { S.aiLogWin = null; } });
+    S.aiLogWin = m;   // 窗口开着的时候回放别动（空格键也是）
     // 右上角的 ✕：在窗口的上沿（跟复盘窗口一样），不用滚到底下找「关闭」
     const closeBtn = h('button', { class: 'modal-x', title: T('关闭'), 'aria-label': T('关闭') }, '✕');
     m.el.querySelector('.modal').appendChild(closeBtn);
@@ -1752,9 +1916,21 @@ export function mountTable(app, roomId, watch) {
   reportSize();
   const onResize = () => { reportSize(); if (S.s && S.s.status === 'playing') { renderSeats(); renderActions(); renderHand(); placeZones(); } };
   window.addEventListener('resize', onResize);
+  // the key went into a field (the player is typing): the table must not react
+  const typing = (e) => !!(e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA'));
   const onKey = (e) => {
     // 明牌：隐藏入口（PC 热键）。跟轮次无关，所以放在 !myTurn() 早退之前。
     if (revealHotkey(e)) { e.preventDefault(); toggleReveal(); return; }
+    // 回放：空格键暂停/继续回放（这时桌上的人不出牌 ⇒ 空格不是「过」）
+    if (S.s && S.s.tape && !typing(e)) {
+      if (e.key === ' ') {
+        e.preventDefault();
+        // 窗口开着的时候别动回放（进度条、AI 决策记录：看着的时候它得停着）
+        if (!S.tapeWin && !S.aiLogWin) toggleTape();
+        return;
+      }
+      if (e.key === 'Enter') return;   // 回放着呢：桌上的人不出牌
+    }
     if (!myTurn() || e.target.tagName === 'INPUT') return;
     if (e.key === 'Enter') doPlay();
     else if (e.key === ' ' && !S.s.is_leading) { e.preventDefault(); doPass(); }

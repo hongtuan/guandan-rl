@@ -318,6 +318,91 @@ def test_the_state_says_that_a_recording_is_played_back():
     assert "tape_ai" in view
 
 
+# ------------------------------------------------------------------ jumping in the playback
+def test_the_playback_can_be_jumped_to_another_move():
+    """进度条：跳到录像的第 N 手 —— 桌上的样子和一步步放过去的一样。"""
+    r = make_room()
+    assert play_the_round(r)
+    rec = history.build_record(r)
+    table = make_room()
+    table.load_record(rec)
+    ws = FakeWS()
+
+    asyncio.run(table.handle(-1, ws, {"action": "tape_seek", "to": 3}))
+    assert table.tape_shown == 3
+    assert table.tape_i == 3
+    view = table.view(-1)
+    assert view["tape_pos"] == 3
+    assert view["tape_total"] == len(table.tape)
+
+    # the table is exactly as if the first three moves had been played
+    g2 = history.rebuild_round(rec)
+    for m in table.tape[:3]:
+        g2.apply(int(m["kind"]), int(m["key"]), [int(c) for c in (m.get("cards") or [])])
+    assert list(table.game.hand_counts()) == list(g2.hand_counts())
+    assert table.game.current == g2.current
+    for p in range(4):
+        assert list(table.game.hand(p)) == list(g2.hand(p))
+
+
+def test_jumping_out_of_the_recording_lands_on_its_last_move():
+    """跳到录像之外 ⇒ 落在最后一手（不越界，也不往前跑）。"""
+    r = make_room()
+    assert play_the_round(r)
+    rec = history.build_record(r)
+    table = make_room()
+    table.load_record(rec)
+    ws = FakeWS()
+
+    asyncio.run(table.handle(-1, ws, {"action": "tape_seek", "to": 999}))
+    assert table.tape_shown == len(table.tape)
+    asyncio.run(table.handle(-1, ws, {"action": "tape_seek", "to": -5}))
+    assert table.tape_shown == 0
+    assert table.tape_i == 0
+
+
+def test_there_is_no_progress_to_jump_without_a_recording():
+    """没有录像的时候，跳进度什么也不做。"""
+    table = make_room()
+    ws = FakeWS()
+    asyncio.run(table.handle(-1, ws, {"action": "tape_seek", "to": 3}))
+    assert table.tape_shown == 0
+    assert table.tape_i == 0
+
+
+def test_the_moves_of_the_recording_are_given_to_the_viewer():
+    """进度条上要标出每一手：谁出的、出了什么。"""
+    r = make_room()
+    assert play_the_round(r)
+    rec = history.build_record(r)
+    table = make_room()
+    table.load_record(rec)
+    ws = FakeWS()
+
+    asyncio.run(table.handle(-1, ws, {"action": "tape_info"}))
+    out = [m for m in ws.sent if m.get("type") == "tape_info"]
+    assert len(out) == 1, ws.sent
+    assert out[0]["total"] == len(table.tape)
+    assert len(out[0]["steps"]) == len(table.tape)
+    assert out[0]["steps"][0]["seat"] == table.tape[0]["seat"]
+
+
+def test_the_playback_gives_the_hands_the_round_started_with():
+    """回放时把开局的那四手给出去：前端按它理牌，剩下的牌才和出牌历史对得上。"""
+    r = make_room()
+    assert play_the_round(r)
+    rec = history.build_record(r)
+    table = make_room()
+    table.load_record(rec)
+
+    view = table.view(-1)
+    assert len(view["tape_hands"]) == 4
+    for p in range(4):
+        assert sorted(view["tape_hands"][p]) == sorted(table.game.dealt(p))
+    # 受限的游客：别人的手牌根本不下发
+    assert "tape_hands" not in table.view(-1, limited=True)
+
+
 # ------------------------------------------------------------------ the frontend
 JS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                       "python", "guandan", "web", "js")
@@ -335,7 +420,7 @@ def test_the_top_bar_has_a_pause_button_for_the_playback():
     """回放的时候顶栏有一个专用的暂停键（和「暂停牌桌」分开）。"""
     src = js("table.js")
     assert "action: 'tape_pause'" in src, "the button does not pause the playback"
-    assert "on: !(S.s && S.s.tape_paused)" in src, "the button does not toggle"
+    assert "on: !s.tape_paused" in src, "the button does not toggle"
     assert "tapeBtn.style.display = s.tape ? '' : 'none';" in src, \
         "the button is shown outside the playback as well"
     assert "'暂停回放'" in src and "'继续回放'" in src, "the button has no name"
@@ -430,7 +515,9 @@ globalThis.document = {
 globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 globalThis.window = { matchMedia: () => ({ matches: false, addEventListener: () => {} }),
                       innerWidth: 1200, innerHeight: 900, devicePixelRatio: 1,
-                      addEventListener: () => {}, removeEventListener: () => {} };
+                      listeners: {},
+                      addEventListener: (k, fn) => { (globalThis.window.listeners[k] = globalThis.window.listeners[k] || []).push(fn); },
+                      removeEventListener: () => {} };
 Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'node', vibrate: () => {} },
                                                 configurable: true, writable: true });
 globalThis.screen = { width: 1200, height: 900 };
@@ -797,6 +884,65 @@ console.log(JSON.stringify({
   futureRows: countCls('future') - before.future,
   stepText: stepEl ? textOfAll(stepEl) : '',
 }));
+
+// ---- 14. the space bar pauses the playback (during a playback it is not 「过」)
+feed(state({ seq: 90, you: 0, tape: true, tape_paused: false, current: 0, phase: 1, trick: {} }));
+const spaceEvent = { key: ' ', code: 'Space', preventDefault: () => {}, target: { tagName: 'BODY' } };
+const beforeSpace = sent.length;
+(globalThis.window.listeners.keydown || []).forEach((fn) => fn(spaceEvent));
+const withWindow = sent.slice(beforeSpace);
+// the window with the AI's decisions is still open (it says: close it to go on playing)
+// ⇒ the space bar must not move the playback; after closing it, the space bar works
+for (const x of document.body.querySelectorAll('modal-x')) { if (x.onclick) x.onclick(); }
+const beforeSpace2 = sent.length;
+(globalThis.window.listeners.keydown || []).forEach((fn) => fn(spaceEvent));
+console.log(JSON.stringify({ phase: 'space', withWindow, sent: sent.slice(beforeSpace2) }));
+
+// ---- 15. the line in the middle opens the progress bar, and it jumps to the chosen move
+feed(state({ seq: 91, you: -1, tape: true, tape_paused: false, current: 2, trick: {},
+             tape_total: 40, tape_pos: 12, tape_ai: [] }));
+const waitEl2 = byClass('wait');
+const canClick = !!(waitEl2 && waitEl2.listeners.click && waitEl2.listeners.click.length);
+if (canClick) waitEl2.listeners.click[0]({});
+const slider = document.body.querySelectorAll('seek-range')[0];
+const beforeSeek = sent.length;
+if (slider && slider.listeners.change) { slider.value = '25'; slider.listeners.change[0]({}); }
+console.log(JSON.stringify({ phase: 'seek', canClick, hasSlider: !!slider,
+                             sent: sent.slice(beforeSeek) }));
+
+// ---- 16. the cards a player has left stand in the columns of their arrangement
+const HAND = [3, 3, 12, 13, 14, 15, 8, 9, 10, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32, 33, 34, 36, 52, 53];
+feed(state({ seq: 92, you: -1, tape: true, tape_paused: false, current: 2, trick: {},
+             hands: { '0': HAND, '1': HAND, '2': HAND, '3': HAND },
+             tape_hands: [HAND, HAND, HAND, HAND],
+             played: [[], [], [], []] }));
+function cardsIn(root) {
+  const out = [];
+  const walk = (n) => {
+    if (String(n.className || '').split(' ').includes('card')) {
+      out.push({ t: n.dataset ? n.dataset.t : undefined,
+                 gap: String(n.className || '').split(' ').includes('gap') });
+    }
+    for (const c of n.children || []) walk(c);
+  };
+  walk(root);
+  return out;
+}
+const northCards = cardsIn(seat(2));
+// the hand at the bottom (the south player's, for a spectator) is arranged the same way
+const bottomCards = cardsIn(byClass('hand'));
+console.log(JSON.stringify({ phase: 'columns', cards: northCards, bottom: bottomCards.length,
+                             arranged: !!(byClass('hand') && String(byClass('hand').className || '').split(' ').includes('arranged')) }));
+
+// ---- 17. the columns come from the hand the round started with: a group that lost a card
+// keeps its place (the cards that are left of a broken straight stay together)
+const START2 = [12, 16, 20, 24, 28, 32, 33];   // a straight of one suit and a pair
+const LEFT2 = [12, 20, 24, 28, 32, 33];         // the player played one card of the straight
+feed(state({ seq: 93, you: -1, tape: true, tape_paused: false, current: 2, trick: {},
+             hands: { '1': LEFT2, '2': LEFT2, '3': LEFT2 },
+             tape_hands: [START2, START2, START2, START2] }));
+console.log(JSON.stringify({ phase: 'frozen', cards: cardsIn(seat(2)).map((c) => c.t) }));
+
 process.exit(0);
 """
 
@@ -988,6 +1134,60 @@ def test_the_table_draws_the_pause_button_of_the_playback(tmp_path):
         "the decision log does not show why the AI played that way"
 
 
+def test_the_space_bar_pauses_the_playback(tmp_path):
+    """回放的时候按空格：暂停/继续回放（这时桌上的人不出牌 ⇒ 空格不是「过」）。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    sp = by_phase["space"]
+    assert {"action": "tape_pause", "on": True} in sp["sent"], sp
+    # it is not the 「过」 of the table
+    assert not any(x.get("action") == "pass" for x in sp["sent"]), sp
+    # the window with the AI's decisions is open ⇒ the playback stays put (it says so)
+    assert sp["withWindow"] == [], sp
+
+
+def test_the_line_in_the_middle_opens_the_progress_bar(tmp_path):
+    """中间那行「回放中…」能点：点开进度条，跳到想看的那一手。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    sk = by_phase["seek"]
+    assert sk["canClick"] is True, sk          # the line reacts to a click
+    assert sk["hasSlider"] is True, sk          # and the progress bar is there
+    assert {"action": "tape_seek", "to": 25} in sk["sent"], sk
+
+
+def test_the_cards_a_player_has_left_stand_in_the_columns_of_their_arrangement(tmp_path):
+    """桌上每个人剩下的牌按**牌型**分列摆（炸弹一列、顺子一列…），
+    不是按点数排成一条 —— 每一类牌型的第一张离前一张远一点，看得出是怎么分的。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    cards = by_phase["columns"]["cards"]
+    assert cards, by_phase["columns"]
+    types = [c["t"] for c in cards]
+    # the four 5s are a bomb: they stand together
+    i = types.index(12)
+    assert types[i:i + 4] == [12, 13, 14, 15], types
+    # the first card of the next kind of combination stands a little further away
+    assert cards[i]["gap"] is False, cards[i]
+    assert any(c["gap"] for c in cards), cards
+    # the hand at the bottom (the south player's) is arranged the same way
+    col = by_phase["columns"]
+    assert col["bottom"] == len(cards), col
+    assert col["arranged"] is True, col   # the columns are marked with their kind
+
+
+def test_the_columns_come_from_the_hand_the_round_started_with(tmp_path):
+    """回放里剩下的牌按**开局时**那一手摆：打出去的牌从原来那一列里去掉，
+    那一列的位置不动 —— 重新理一遍的话，位置会乱（拆散的牌会跑到后面去）。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    cards = by_phase["frozen"]["cards"]
+    # 顺子拆了一手之后剩下的四张还在原来那一列 ⇒ 排在前面
+    assert cards[:4] == [12, 20, 24, 28], cards
+    # 对子还是对子，排在后面
+    assert cards[4:] == [32, 33], cards
+
+
 def test_the_east_and_west_plays_stand_closer_to_the_middle():
     """东、西两家的出牌区往中间挪了一截（约两三张牌的距离），
     屏幕不够宽的时候自动少挪 —— 两家的牌不能在中间撞在一起。"""
@@ -1005,3 +1205,38 @@ def test_the_east_and_west_plays_stand_closer_to_the_middle():
         assert "min(" in body, "on a narrow screen they would run into each other"
     for body in (left[1], right[1]):        # the narrow layout: never moved outward
         assert "max(" in body, "the narrow layout could move the plays outward"
+
+
+def test_the_north_plays_stand_a_little_higher_than_the_east_and_west_ones():
+    """北家的出牌区往**上**挪一点，东、西两家的往**下**挪一点 ⇒ 北家略高于东西两家。"""
+    css = open(os.path.join(JS_DIR, "../css/app.css"), encoding="utf-8").read()
+    plain = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    rules = re.findall(r"([^{}]+)\{([^{}]*)\}", plain)
+
+    def bodies(selector):
+        return [body.strip() for sel, body in rules if sel.strip() == selector]
+
+    def top_of(body):
+        m = re.search(r"top:\s*([0-9.]+)(px|%)", body)
+        return (float(m.group(1)), m.group(2)) if m else None
+
+    def first_with(selector, unit):
+        for body in bodies(selector):
+            t = top_of(body)
+            if t and t[1] == unit:
+                return t
+        return None
+
+    north = first_with(".zone.top", "px")
+    east = first_with(".zone.left", "%")
+    west = first_with(".zone.right", "%")
+    assert north and east and west, (bodies(".zone.top"), bodies(".zone.left"))
+    # 北家的往上挪了（原来是 92px）
+    assert north[0] < 92, north
+    # 东、西两家的往下挪了（原来是 38%）
+    assert east[0] > 38 and west[0] > 38, (east, west)
+    # 窄屏也一样
+    narrow_north = [t for t in (top_of(b) for b in bodies(".zone.top")) if t and t[1] == "px"]
+    narrow_east = [t for t in (top_of(b) for b in bodies(".zone.left")) if t and t[1] == "%"]
+    assert narrow_north[-1][0] < 66, narrow_north     # 窄屏原来是 66px
+    assert narrow_east[-1][0] > 44, narrow_east       # 窄屏原来是 44%

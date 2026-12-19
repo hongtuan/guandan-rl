@@ -322,7 +322,7 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 /* 明牌的时候出牌区还要再往外让出别人的手牌（跟上面挪的那一段一起让） */
 .board.revealed .zone.left { left: 296px; }
 .board.revealed .zone.right { right: 296px; }
-.board.revealed .zone.top { top: 128px; }
+.board.revealed .zone.top { top: 112px; }
 .seat.team-ours .avatar { border-color: var(--brass); }
 .seat.team-theirs .avatar { border-color: rgba(226, 90, 76, 0.75); }
 .avatar .ring { position: absolute; inset: -7px; width: calc(100% + 14px); height: calc(100% + 14px); transform: rotate(-90deg); pointer-events: none; }
@@ -354,6 +354,8 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 @keyframes stampflat { from { transform: scale(2); opacity: 0; } }
 .mini-hand { display: flex; flex-wrap: wrap; max-width: 300px; gap: 0; justify-content: center; }
 .mini-hand .card { margin-right: calc(var(--mcw) * -0.45); margin-bottom: 2px; }
+/* 每一类牌型（炸弹 / 同花顺 / 顺子 …）的第一张牌离前一张远一点 ⇒ 看得出牌是怎么分的 */
+.mini-hand .card.gap { margin-left: 3px; }
 .seat.left .mini-hand, .seat.right .mini-hand { max-width: 170px; }
 .open-hands { display: none; }
 
@@ -362,12 +364,14 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .zone .cards .card { margin-right: calc(var(--pcw) * -0.52); }
 .zone .cards .card:last-child { margin-right: 0; }
 .zone .desc { font-size: 12px; color: var(--brass-hi); background: rgba(0, 0, 0, 0.35); padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
-.zone.top { left: 50%; top: 92px; transform: translateX(-50%); }
+/* 北家的出牌区往**上**挪一点，东、西两家的往**下**挪一点 ⇒ 北家略高于东西两家，
+   四家的牌看着围成一圈，不像散在四个角上。 */
+.zone.top { left: 50%; top: 76px; transform: translateX(-50%); }
 /* 东、西两家的出牌区往中间挪一挪（约三张半牌的距离），四家的牌聚在一起，看着更整。
    挪多远按牌的大小算（牌叠着放，一张只露 48%，1.6 张牌宽 ≈ 三张半牌的可见宽度）。
    屏幕不够宽的时候自动少挪 —— 两家的牌不能在中间撞在一起（`50% - 一排牌`）。 */
-.zone.left { left: min(calc(120px + var(--pcw) * 1.6), calc(50% - 160px)); top: 38%; transform: translateY(-50%); align-items: flex-start; }
-.zone.right { right: min(calc(120px + var(--pcw) * 1.6), calc(50% - 160px)); top: 38%; transform: translateY(-50%); align-items: flex-end; }
+.zone.left { left: min(calc(120px + var(--pcw) * 1.6), calc(50% - 160px)); top: 41%; transform: translateY(-50%); align-items: flex-start; }
+.zone.right { right: min(calc(120px + var(--pcw) * 1.6), calc(50% - 160px)); top: 41%; transform: translateY(-50%); align-items: flex-end; }
 .zone.bottom { left: 50%; bottom: 40px; transform: translateX(-50%); }
 .zone.lead .desc { background: rgba(200, 162, 90, 0.25); color: var(--ivory); }
 .zone.fade { transition: opacity 0.5s; opacity: 0.35; }
@@ -410,6 +414,9 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 /* with the chip in front of them, the buttons get a little narrower (a phone is narrow too) */
 .actionbar.with-chip .btn { min-width: 4.6em; padding: 0.5em 0.9em; }
 .actionbar .wait { font-size: 13px; color: var(--text-2); background: rgba(0, 0, 0, 0.3); padding: 3px 12px; border-radius: 999px; }
+/* 回放的时候这一行能点：点开进度条，跳到想看的那一手 */
+.actionbar .wait.seek { cursor: pointer; border: 1px solid var(--line-2); color: var(--brass-hi); }
+.actionbar .wait.seek:hover { background: rgba(200, 162, 90, 0.18); }
 /* tool bar: its own row under the hand (it never covers a card) */
 .hand-bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 6px; min-height: 34px; padding: 2px max(8px, env(safe-area-inset-left)) max(4px, env(safe-area-inset-bottom)); z-index: 5; background: linear-gradient(0deg, rgba(4, 24, 18, 0.55), rgba(4, 24, 18, 0)); }
 .hand-bar:empty, .hand-bar.blank { display: none; }
@@ -632,6 +639,13 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .review-step .dim { font-size: 12px; white-space: nowrap; }
 .review-hint { text-align: center; font-size: 12px; color: var(--text-3); margin: 0 0 6px; }
 
+/* 回放进度条（桌面回放）：点开那行「回放中…」就能跳到想看的那一手 */
+.seek-label { display: flex; align-items: baseline; justify-content: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.seek-label b { font-family: var(--num); font-size: 20px; color: var(--brass-hi); }
+.seek-label .dim { font-size: 12px; color: var(--text-3); }
+.seek-what { width: 100%; text-align: center; font-size: 13px; color: var(--text-2); }
+.seek-range { width: 100%; accent-color: var(--brass); }
+
 /* the review table: the same view as the real one, seen from the south (下、右、上、左).
    The board takes the height it needs, but not more: the window has to fit without
    scrolling (the table is the tallest part of it). The lower bound keeps the cards the
@@ -689,10 +703,11 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .rv-seat.right .rv-hand .card { transform: rotate(270deg); }
 .rv-zone { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 3px; z-index: 2; pointer-events: none; }
 .rv-zone.bottom { left: 50%; bottom: 106px; transform: translateX(-50%); }
-.rv-zone.right { right: min(calc(122px + var(--pcw) * 1.6), calc(50% - 130px)); top: 50%; transform: translateY(-50%); align-items: flex-end; }
-.rv-zone.top { left: 50%; top: 100px; transform: translateX(-50%); }
+.rv-zone.right { right: min(calc(122px + var(--pcw) * 1.6), calc(50% - 130px)); top: 53%; transform: translateY(-50%); align-items: flex-end; }
+/* 跟牌桌一样：北家略高于东西两家 */
+.rv-zone.top { left: 50%; top: 88px; transform: translateX(-50%); }
 /* 跟牌桌一样：东、西两家的出牌区往中间挪一挪（屏幕窄的时候自动少挪） */
-.rv-zone.left { left: min(calc(122px + var(--pcw) * 1.6), calc(50% - 130px)); top: 50%; transform: translateY(-50%); align-items: flex-start; }
+.rv-zone.left { left: min(calc(122px + var(--pcw) * 1.6), calc(50% - 130px)); top: 53%; transform: translateY(-50%); align-items: flex-start; }
 .rv-zone .cards { display: flex; }
 .rv-zone .cards .card { margin-right: calc(var(--pcw) * -0.52); }
 .rv-zone .cards .card:last-child { margin-right: 0; }
@@ -708,7 +723,7 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
   .rv-zone.left { left: max(74px, min(calc(74px + var(--pcw) * 1.6), calc(50% - 90px))); }
   .rv-zone.right { right: max(74px, min(calc(74px + var(--pcw) * 1.6), calc(50% - 90px))); }
   .rv-zone.bottom { bottom: 92px; }
-  .rv-zone.top { top: 86px; }
+  .rv-zone.top { top: 74px; }
 }
 
 
@@ -797,9 +812,9 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
 
   .seat.left, .seat.right { top: 47%; }
   .avatar { width: 40px; height: 40px; font-size: 16px; }
-  .zone.top { top: 66px; }
-  .zone.left { left: max(64px, min(calc(64px + var(--pcw) * 1.6), calc(50% - 120px))); top: 44%; }
-  .zone.right { right: max(64px, min(calc(64px + var(--pcw) * 1.6), calc(50% - 120px))); top: 44%; }
+  .zone.top { top: 54px; }
+  .zone.left { left: max(64px, min(calc(64px + var(--pcw) * 1.6), calc(50% - 120px))); top: 46%; }
+  .zone.right { right: max(64px, min(calc(64px + var(--pcw) * 1.6), calc(50% - 120px))); top: 46%; }
   .seat .info { min-width: 48px; font-size: 11px; }
   .seat .info .nm { max-width: 64px; font-size: 12px; }
   .me-slot .seat .avatar { width: 30px; height: 30px; font-size: 12px; }
@@ -819,7 +834,7 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .seat.left .mini-hand, .seat.right .mini-hand { max-width: 90px; }
   .board.revealed .zone.left { left: 174px; }
   .board.revealed .zone.right { right: 174px; }
-  .board.revealed .zone.top { top: 110px; }
+  .board.revealed .zone.top { top: 96px; }
   .btn { font-size: 14px; }
 }
 @media (max-height: 520px) {

@@ -182,6 +182,7 @@ class Room:
         self.tape_i = 0
         self.tape_paused = False   # 录像回放暂停（和「暂停牌桌」是两回事）
         self.tape_shown = 0        # 回放已经放到第几手（决策记录只给到这儿）
+        self.tape_gen = 0          # 每跳一次进度 +1（正在放的那一手作废）
         self.tape_names: dict[int, str] = {}   # 录像里的座位名字
         self.replay_rec: dict | None = None
         # 换牌重玩：一位玩家分配这一局的手牌，其他真人玩家要点头同意
@@ -620,6 +621,7 @@ class Room:
         self.tape_i = 0
         self.tape_paused = False
         self.tape_shown = 0
+        self.tape_gen = 0
         # 回放不是自己打的一局：打完了**不写新的记录文件**（那一局已经有一份记录了）
         self.playback = not replay
         self.playback_file = str(rec.get("file") or "")
@@ -684,6 +686,89 @@ class Room:
                     [int(c) for c in (m.get("cards") or [])])
         self.tape = None
         return None
+
+    def seek_tape(self, to: int) -> bool:
+        """把录像回放跳到第 to 手（进度条）。
+
+        引擎的状态是**重摆**出来的：录像回放本来就是「把这一局摆回牌桌再放一遍」，
+        跳进度不过是把它摆到别的地方 —— 从这一局的起点重摆，把前 to 手再走一遍。
+
+        摆的时候顺手把这一墩的出牌、每家领出几次、出了哪些牌型都算出来，
+        这样跳过去之后桌上的样子和一步步放过去的一样。"""
+        if self.tape is None or self.replay_rec is None:
+            return False
+        try:
+            to = max(0, min(int(to), len(self.tape)))
+        except (TypeError, ValueError):
+            return False
+        try:
+            g = history.rebuild_round(self.replay_rec)
+        except Exception:
+            return False
+        trick: dict[int, dict] = {}
+        leads = [0, 0, 0, 0]
+        kind_counts = [[0] * NUM_KINDS for _ in range(4)]
+        ev: dict = {"type": "seek"}
+        for m in self.tape[:to]:
+            seat = int(m.get("seat", -1))
+            kind = int(m.get("kind", 0))
+            key = int(m.get("key", 0))
+            cards = [int(c) for c in (m.get("cards") or [])]
+            before_trick = g.trick_id
+            phase_before = g.phase
+            try:
+                g.apply(kind, key, cards)
+            except Exception:
+                return False
+            if phase_before == PHASE_RETURN:
+                # 还贡不是出牌：桌面上不出牌区，只记一笔
+                ev = {"type": "return", "from": seat, "card": cards[0] if cards else 0}
+                if g.phase == PHASE_PLAY:
+                    trick = {}
+                continue
+            info = {"kind": kind, "key": key, "cards": cards,
+                    "desc": g.describe(kind, key, cards) if kind != KIND_PASS else "过"}
+            if kind != KIND_PASS and not trick:
+                leads[seat] += 1
+            if kind != KIND_PASS and kind < NUM_KINDS:
+                kind_counts[seat][kind] += 1
+            trick[seat] = dict(info, pass_=kind == KIND_PASS)
+            ev = dict(info, type="pass" if kind == KIND_PASS else "play", player=seat, how="tape")
+            if g.trick_id != before_trick:
+                ev["trick_end"] = True
+                ev["leader"] = g.current
+                trick = {}
+        self.game = g
+        self.trick = trick
+        self.leads = leads
+        self.kind_counts = kind_counts
+        self.tape_i = to
+        self.tape_shown = to
+        self.tape_gen += 1     # 正在放的那一手作废（它已经算过 tape_i 了）
+        self.deadline = None
+        self.turn_started = None
+        self.review = None
+        # 跳回去了 ⇒ 这一局还没打完 ⇒ 还是回放（别写新的记录文件）
+        self.playback = True
+        self.ended_record_file = ""
+        self.new_event(ev)
+        return True
+
+    def tape_steps(self) -> list[dict]:
+        """录像的每一手（进度条上标出来：谁出的、出了什么）。"""
+        out = []
+        for i, m in enumerate(self.tape or []):
+            kind = int(m.get("kind", 0))
+            cards = [int(c) for c in (m.get("cards") or [])]
+            out.append({
+                "i": i,
+                "seat": int(m.get("seat", -1)),
+                "kind": kind,
+                "cards": cards,
+                "desc": str(m.get("desc") or ("过" if kind == KIND_PASS else "")),
+                "pass": bool(m.get("pass")) or kind == KIND_PASS,
+            })
+        return out
 
     def join(self, seat_index: int | None, name: str, token: str | None = None, user: str | None = None):
         """Take a seat.
@@ -881,6 +966,8 @@ class Room:
             "tape_paused": self.tape_paused,   # the playback is paused
             "tape_ai": self.tape_ai_seats(),   # the seats whose decisions the recording has
             "tape_shown": self.tape_shown,   # how many moves the playback has played
+            "tape_total": len(self.tape) if self.tape is not None else 0,   # how many it has
+            "tape_pos": self.tape_shown,   # where the playback is (the progress bar)
             "can_swap": self.can_swap(),   # 换牌重玩：重新分配这一局的手牌再打一遍
         }
         lm = g.last_move()
@@ -898,6 +985,11 @@ class Room:
             # they played (the card counter shows both)
             st["leads"] = list(self.leads)
             st["kind_counts"] = [list(self.kind_counts[p]) for p in range(4)]
+            if self.tape is not None:
+                # 录像回放：这一局**摆回牌桌时**的那四手（前端按它理牌，
+                # 再把打出去的牌从原来那一列里去掉 ⇒ 剩下的牌和出牌历史对得上，
+                # 也看得出这个人当时是怎么打算的）
+                st["tape_hands"] = [list(g.dealt(p)) for p in range(4)]
         visible = set()
         if not limited and (all_hands or (v < 0 and not self.human_seats()) or self.mode == "teach"):
             visible = {0, 1, 2, 3}
@@ -1175,17 +1267,23 @@ class Room:
         for s in self.seats:
             s.ready = s.kind == "ai"
         await self.broadcast()
+        gen = self.tape_gen      # 跳了回放进度就别再等了
         humans = self.human_seats()
         if not humans:
             # nobody has to press "ready": wait a moment, but a re-deal or a replay cuts it short
             end = time.time() + 5
-            while time.time() < end and not (self.pending_redeal or self.pending_replay):
+            while time.time() < end and not (self.pending_redeal or self.pending_replay) \
+                    and self.tape_gen == gen:
                 await asyncio.sleep(0.2)
+            if self.tape_gen != gen:
+                return
             await self.hold()
             return
         t_end = time.time() + self.ready_limit()
         while not self.closed:
             if self.pending_redeal or self.pending_replay:
+                return
+            if self.tape_gen != gen:
                 return
             if not self.can_run():
                 await self.hold()
@@ -1239,6 +1337,7 @@ class Room:
                 await self.broadcast()
                 await asyncio.sleep(1.0)
             while not self.closed:
+                g = self.game      # the game may have been replaced (跳进度 / 换牌重玩)
                 if self.pending_replay:
                     await self.do_replay(self.replay_ended)
                     g = self.game
@@ -1249,9 +1348,12 @@ class Room:
                 if g.phase in (PHASE_ROUND_OVER, PHASE_MATCH_OVER):
                     self.deadline = None
                     self.remember_ended_round()   # this round can be played again
+                    gen = self.tape_gen
                     await self.wait_continue()
                     if self.closed:
                         break
+                    if self.tape_gen != gen:
+                        continue   # the playback was jumped: go on playing the recording
                     if self.pending_replay:
                         # the round is played again instead of the next one
                         await self.do_replay(self.replay_ended)
@@ -1282,6 +1384,7 @@ class Room:
                 await self.hold()
                 if self.closed:
                     break
+                g = self.game      # the game may have been replaced (跳进度 / 换牌重玩)
                 p = g.current
                 seat = self.seats[p]
                 if self.tape is not None:
@@ -1290,7 +1393,10 @@ class Room:
                     if mv is None:
                         await self.broadcast()   # the recording is over
                         continue
+                    gen = self.tape_gen
                     await self.wait_tape()
+                    if gen != self.tape_gen:
+                        continue   # the playback was jumped in the meantime: this move is dropped
                     if not self.can_run():
                         continue
                     if self.closed:
@@ -1592,6 +1698,21 @@ class Room:
                 return
             self.tape_paused = bool(msg.get("on"))
             await self.broadcast()
+            return
+        if act == "tape_seek":
+            # 跳到录像的第几手（进度条）
+            if self.tape is None:
+                return
+            if not self.seek_tape(msg.get("to", 0)):
+                return
+            await self.broadcast()
+            return
+        if act == "tape_info":
+            # 录像的每一手（进度条上标出来：谁出的、出了什么）
+            if self.tape is None:
+                return
+            await self.send(ws, {"type": "tape_info", "total": len(self.tape),
+                                 "pos": self.tape_shown, "steps": self.tape_steps()})
             return
         if act == "reveal":
             # open cards: this viewer sees every hand. The AI is not affected in any way.
