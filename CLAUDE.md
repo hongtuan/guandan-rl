@@ -747,23 +747,40 @@ python -m maturin build --release --out dist
 ### 剩下的牌按**理牌**摆（按出牌历史倒推）
 
 - 以前桌上每个人剩下的牌是**按点数排成一条**的（`miniRow` → `sortCards`）——
-  看着像随手摆的；
-- 现在按**牌型**分列摆（炸弹一列、同花顺一列、顺子一列…，
-  每一类牌型的第一张离前一张远一点 ⇒ 看得出是怎么分的）——
-  和复盘窗口（`history.js::arrangedCards`）一个样；
+  看着像随手摆的：同花顺散在中间、三连对看不出来、一对小王就是两张牌、
+  红心配（逢人配）跟别的牌一样；
+- 现在摆法跟**玩牌界面的一键理牌**是同一套（`cards.js::arrangeCandidates`）：
+  八种理法（多炸弹 / 多同花 / 多顺子 / 多牌型 / 少单张 / 用配 / 排大小 / 排花色）
+  里挑**牌力最强**的那一种 ⇒
+  ① 逢人配被花在最划算的牌型上（多半是同花顺），
+  ② 炸弹 / 同花顺 / 钢板 / 三连对 都成列摆着；
+- **每一列不写牌型标签**（用户 2026-12-19：标签多余，还占地方）：
+  列与列之间靠**空当**分出来（每列最后一张不压下一列，`.card.end`），
+  牌叠得更紧（一张只露一半，`margin-right: -0.5`）⇒
+  二十七张牌**两行摆得下**（`tests/test_tape_playback.py` 里算过）；
+  ⚠️ 手牌区（自己那手）**照旧写牌型**（那边就是玩牌界面，是对的）；
 - 录像回放里摆的是**这一局开局时**的那手牌（服务端给的 `tape_hands`），
   打出去的牌**从原来那一列里去掉**（`shrinkGroups`）⇒
   ① 剩下的牌和出牌历史对得上，
   ② 拆散的一列还在原来的位置（重新理一遍的话，拆散的牌会跑到后面去）；
 - 手牌区（自己那手）也一样：回放时按录像里的理法摆（`playbackLayout()`）；
+- ⚠️ **理一遍不便宜**（八种理法 × 十六种配的用法）⇒ 开局那几手理一次就存起来
+  （`S.tapeLayout`，手牌换了就重理）；
 - ⚠️ 受限的游客拿不到 `tape_hands`（别人的手牌本来就不给）⇒ 退回「按剩下的牌理」。
 
-### 出牌区的高度：北家略高于东西两家
+### 出牌区的高度：东、西两家在南北两家的**纵向中间**
 
-- 北家的出牌区往**上**挪（92px → 76px），东、西两家的往**下**挪（38% → 41%）；
-  复盘窗口（`.rv-zone`）也一样（100px → 88px、50% → 53%）；
+- 北家的出牌区在上（`--zone-north`，76px；窄屏 54px），南家的在下
+  （`--zone-south`，40px）；
+- 东、西两家的出牌区放在两者的**纵向中间**：
+  `top: calc(50% + (var(--zone-north) - var(--zone-south)) / 2)`
+  ⇒ 四家的牌围成一圈，不像散在四个角上；
+- ⚠️ **明牌的时候北家的出牌区往下让**（给北家的手牌腾地方）⇒
+  东西两家也跟着让（`.board.revealed { --zone-north: 112px }`，
+  窄屏 96px）—— 变量一改，中间位置自己跟着走；
 - ⚠️ **横屏（`max-height: 520px`）不动**：横屏时三家在顶上一排，出牌区紧挨着
-  自己的头像（位置由 JS 算：`table.js::placeZones()`），挪开就认不出是谁的牌了。
+  自己的头像（位置由 JS 算：`table.js::placeZones()`），挪开就认不出是谁的牌了；
+- 复盘窗口（`.rv-zone`）是另一套尺寸，没跟着改（它那边的中间位置本来就在 47%）。
 
 ### 防回归
 
@@ -779,10 +796,13 @@ python -m maturin build --release --out dist
 AI 决策记录的窗口开着的时候回放不动）、
 `test_the_line_in_the_middle_opens_the_progress_bar`（那行能点 ⇒ 进度条 ⇒ 跳过去）、
 `test_the_cards_a_player_has_left_stand_in_the_columns_of_their_arrangement`
-（剩下的牌按牌型分列，牌型之间有间隔）、
+（剩下的牌按牌型分列，牌型之间有间隔，**不写牌型标签**）、
+`test_the_cards_of_the_others_fit_in_two_rows`（两行摆得下：按 CSS 里的叠法和
+列间距算一遍）、
 `test_the_columns_come_from_the_hand_the_round_started_with`
 （拆散的一列还在原来的位置）、
-`test_the_north_plays_stand_a_little_higher_than_the_east_and_west_ones`（CSS）。
+`test_the_east_and_west_plays_stand_in_the_middle_between_north_and_south`
+（CSS：东、西两家的出牌区在南北两家的纵向中间 —— 算一遍，桌子多高都准）。
 ⚠️ 那个 DOM 桩的 `window` 记下了事件监听器（按空格键要靠它）。
 
 ## 换牌重玩：**重玩之前先分配手牌**（2026-12-19）

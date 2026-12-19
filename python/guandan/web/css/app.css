@@ -27,6 +27,9 @@
   --pch: 76px;
   --mcw: 24px;
   --mch: 34px;
+  /* 出牌区离桌沿多远：北家在上、南家在下，东西两家用它们算出中间的位置 */
+  --zone-north: 76px;
+  --zone-south: 40px;
   --radius: 10px;
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
   color-scheme: dark;
@@ -322,7 +325,8 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 /* 明牌的时候出牌区还要再往外让出别人的手牌（跟上面挪的那一段一起让） */
 .board.revealed .zone.left { left: 296px; }
 .board.revealed .zone.right { right: 296px; }
-.board.revealed .zone.top { top: 112px; }
+/* 明牌：北家的出牌区往下让（给北家的手牌腾地方）⇒ 东西两家也跟着下来 */
+.board.revealed { --zone-north: 112px; }
 .seat.team-ours .avatar { border-color: var(--brass); }
 .seat.team-theirs .avatar { border-color: rgba(226, 90, 76, 0.75); }
 .avatar .ring { position: absolute; inset: -7px; width: calc(100% + 14px); height: calc(100% + 14px); transform: rotate(-90deg); pointer-events: none; }
@@ -352,11 +356,16 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .badge.p1 { background: linear-gradient(180deg, #f4dfa8, var(--brass)); color: #2a1f08; border-color: #fff1c8; }
 @keyframes stamp { from { transform: rotate(10deg) scale(2.4); opacity: 0; } }
 @keyframes stampflat { from { transform: scale(2); opacity: 0; } }
-.mini-hand { display: flex; flex-wrap: wrap; max-width: 300px; gap: 0; justify-content: center; }
-.mini-hand .card { margin-right: calc(var(--mcw) * -0.45); margin-bottom: 2px; }
-/* 每一类牌型（炸弹 / 同花顺 / 顺子 …）的第一张牌离前一张远一点 ⇒ 看得出牌是怎么分的 */
-.mini-hand .card.gap { margin-left: 3px; }
-.seat.left .mini-hand, .seat.right .mini-hand { max-width: 170px; }
+/* 桌上每个人剩下的牌：按理好的牌型分列摆（炸弹一列、同花顺一列…），
+   牌叠着放（只露一半，牌点看得见），列与列之间留一点空当
+   ⇒ 几行就摆得下（牌多的时候两行）。 */
+.mini-hand { display: flex; flex-wrap: wrap; max-width: 300px; gap: 0; justify-content: center; align-items: center; }
+.mini-hand .card { margin-right: calc(var(--mcw) * -0.5); margin-bottom: 2px; }
+/* 新的一列的第一张：离前一张远一点，看得出这里换了一列 */
+.mini-hand .card.gap { margin-left: 2px; }
+/* 每一列的最后一张：这一列到这儿为止（下一列离它远一点） */
+.mini-hand .card.end { margin-right: calc(var(--mcw) * -0.3); }
+.seat.left .mini-hand, .seat.right .mini-hand { max-width: 190px; }
 .open-hands { display: none; }
 
 .zone { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 4px; z-index: 2; pointer-events: none; }
@@ -364,15 +373,17 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .zone .cards .card { margin-right: calc(var(--pcw) * -0.52); }
 .zone .cards .card:last-child { margin-right: 0; }
 .zone .desc { font-size: 12px; color: var(--brass-hi); background: rgba(0, 0, 0, 0.35); padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
-/* 北家的出牌区往**上**挪一点，东、西两家的往**下**挪一点 ⇒ 北家略高于东西两家，
-   四家的牌看着围成一圈，不像散在四个角上。 */
-.zone.top { left: 50%; top: 76px; transform: translateX(-50%); }
+/* 北家的出牌区在上，南家的在下；东、西两家的出牌区放在南北两家**纵向的中间**，
+   四家的牌看着围成一圈，不像散在四个角上。
+   （中间的位置 = 桌子的一半 +（北家离上沿多远 - 南家离下沿多远）的一半，
+     北家往下让的时候（明牌），东西两家也跟着让。） */
+.zone.top { left: 50%; top: var(--zone-north); transform: translateX(-50%); }
 /* 东、西两家的出牌区往中间挪一挪（约三张半牌的距离），四家的牌聚在一起，看着更整。
    挪多远按牌的大小算（牌叠着放，一张只露 48%，1.6 张牌宽 ≈ 三张半牌的可见宽度）。
    屏幕不够宽的时候自动少挪 —— 两家的牌不能在中间撞在一起（`50% - 一排牌`）。 */
-.zone.left { left: min(calc(120px + var(--pcw) * 1.6), calc(50% - 160px)); top: 41%; transform: translateY(-50%); align-items: flex-start; }
-.zone.right { right: min(calc(120px + var(--pcw) * 1.6), calc(50% - 160px)); top: 41%; transform: translateY(-50%); align-items: flex-end; }
-.zone.bottom { left: 50%; bottom: 40px; transform: translateX(-50%); }
+.zone.left { left: min(calc(120px + var(--pcw) * 1.6), calc(50% - 160px)); top: calc(50% + (var(--zone-north) - var(--zone-south)) / 2); transform: translateY(-50%); align-items: flex-start; }
+.zone.right { right: min(calc(120px + var(--pcw) * 1.6), calc(50% - 160px)); top: calc(50% + (var(--zone-north) - var(--zone-south)) / 2); transform: translateY(-50%); align-items: flex-end; }
+.zone.bottom { left: 50%; bottom: var(--zone-south); transform: translateX(-50%); }
 .zone.lead .desc { background: rgba(200, 162, 90, 0.25); color: var(--ivory); }
 .zone.fade { transition: opacity 0.5s; opacity: 0.35; }
 /* The 「过」 of a player: a small pill next to his picture — not in the middle of the table.
@@ -805,16 +816,15 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .meta div:first-child { display: none; }
 }
 @media (max-width: 640px) {
-  :root { --pcw: 40px; --pch: 56px; --mcw: 18px; --mch: 26px; }
+  :root { --pcw: 40px; --pch: 56px; --mcw: 18px; --mch: 26px; --zone-north: 54px; }
   .counter { left: max(8px, env(safe-area-inset-left)); top: calc(100% + 2px); transform: none; }
   .counter th, .counter td { min-width: 16px; padding: 0 2px; font-size: 10px; }
   .seat.bottom { bottom: 58px; }
 
   .seat.left, .seat.right { top: 47%; }
   .avatar { width: 40px; height: 40px; font-size: 16px; }
-  .zone.top { top: 54px; }
-  .zone.left { left: max(64px, min(calc(64px + var(--pcw) * 1.6), calc(50% - 120px))); top: 46%; }
-  .zone.right { right: max(64px, min(calc(64px + var(--pcw) * 1.6), calc(50% - 120px))); top: 46%; }
+  .zone.left { left: max(64px, min(calc(64px + var(--pcw) * 1.6), calc(50% - 120px))); }
+  .zone.right { right: max(64px, min(calc(64px + var(--pcw) * 1.6), calc(50% - 120px))); }
   .seat .info { min-width: 48px; font-size: 11px; }
   .seat .info .nm { max-width: 64px; font-size: 12px; }
   .me-slot .seat .avatar { width: 30px; height: 30px; font-size: 12px; }
@@ -831,10 +841,10 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .lvbox { gap: 6px; }
   .seat-chip { width: 120px; padding: 6px; }
   .mini-hand { max-width: 160px; }
-  .seat.left .mini-hand, .seat.right .mini-hand { max-width: 90px; }
+  .seat.left .mini-hand, .seat.right .mini-hand { max-width: 150px; }
   .board.revealed .zone.left { left: 174px; }
   .board.revealed .zone.right { right: 174px; }
-  .board.revealed .zone.top { top: 96px; }
+  .board.revealed { --zone-north: 96px; }
   .btn { font-size: 14px; }
 }
 @media (max-height: 520px) {
@@ -879,7 +889,7 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .board.revealed .zone.right { right: 88px; }
   .board.revealed .zone.top { top: calc(var(--band) - 2px); }
   .seat .mini-hand { flex-basis: 100%; }
-  .seat.left .mini-hand, .seat.right .mini-hand { max-width: 112px; }
+  .seat.left .mini-hand, .seat.right .mini-hand { max-width: 140px; }
   .seat.top .mini-hand { max-width: 200px; }
   .actionbar { bottom: 4px; }
   .actionbar .wait { display: none; }

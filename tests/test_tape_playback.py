@@ -929,9 +929,19 @@ function cardsIn(root) {
   return out;
 }
 const northCards = cardsIn(seat(2));
+// the mini hand has no labels (the cards are the point; the labels take room)
+const northTags = [];
+{
+  const walk = (n) => {
+    if (String(n.className || '').split(' ').includes('mini-tag')) northTags.push(textOfAll(n));
+    for (const c of n.children || []) walk(c);
+  };
+  walk(seat(2));
+}
 // the hand at the bottom (the south player's, for a spectator) is arranged the same way
 const bottomCards = cardsIn(byClass('hand'));
-console.log(JSON.stringify({ phase: 'columns', cards: northCards, bottom: bottomCards.length,
+console.log(JSON.stringify({ phase: 'columns', cards: northCards, tags: northTags,
+                             bottom: bottomCards.length,
                              arranged: !!(byClass('hand') && String(byClass('hand').className || '').split(' ').includes('arranged')) }));
 
 // ---- 17. the columns come from the hand the round started with: a group that lost a card
@@ -1158,7 +1168,7 @@ def test_the_line_in_the_middle_opens_the_progress_bar(tmp_path):
 
 def test_the_cards_a_player_has_left_stand_in_the_columns_of_their_arrangement(tmp_path):
     """桌上每个人剩下的牌按**牌型**分列摆（炸弹一列、顺子一列…），
-    不是按点数排成一条 —— 每一类牌型的第一张离前一张远一点，看得出是怎么分的。"""
+    不是按点数排成一条 —— 每一列的第一张离前一张远一点，看得出是怎么分的。"""
     got = run_table(tmp_path)
     by_phase = {g["phase"]: g for g in got}
     cards = by_phase["columns"]["cards"]
@@ -1167,13 +1177,51 @@ def test_the_cards_a_player_has_left_stand_in_the_columns_of_their_arrangement(t
     # the four 5s are a bomb: they stand together
     i = types.index(12)
     assert types[i:i + 4] == [12, 13, 14, 15], types
-    # the first card of the next kind of combination stands a little further away
-    assert cards[i]["gap"] is False, cards[i]
+    # the first card of a column stands a little further away from the cards before it,
+    # the cards behind it do not
+    assert cards[i]["gap"] is True, cards[i]
+    assert not any(c["gap"] for c in cards[i + 1:i + 4]), cards[i:i + 4]
     assert any(c["gap"] for c in cards), cards
     # the hand at the bottom (the south player's) is arranged the same way
     col = by_phase["columns"]
     assert col["bottom"] == len(cards), col
     assert col["arranged"] is True, col   # the columns are marked with their kind
+    # 桌上别人手里的牌**不写牌型标签**（标签占地方，牌才是要紧的）
+    assert col["tags"] == [], col
+
+
+def test_the_cards_of_the_others_fit_in_two_rows():
+    """别人手里剩下的牌两行摆得下：牌叠着放（一张只露一半），列与列之间留一点空当。
+    （以前加上牌型标签要占地方，还摆了三行 —— 标签去掉了，牌也叠得更紧。）"""
+    css = open(os.path.join(JS_DIR, "../css/app.css"), encoding="utf-8").read()
+    plain = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    rules = re.findall(r"([^{}]+)\{([^{}]*)\}", plain)
+
+    def bodies(selector):
+        return [body.strip() for sel, body in rules if sel.strip() == selector]
+
+    assert ".mini-hand .mini-tag" not in plain, "the mini hand still has labels on it"
+    # the cards lie over each other: only half of a card shows
+    m = re.search(r"margin-right:\s*calc\(var\(--mcw\)\s*\*\s*(-?[\d.]+)\)", bodies(".mini-hand .card")[0])
+    assert m, "the cards of the mini hand do not lie over each other"
+    overlap = float(m.group(1))
+    assert overlap <= -0.5, "the cards of the mini hand take too much room"
+    # the last card of a column stops earlier: the next column starts further away
+    m = re.search(r"margin-right:\s*calc\(var\(--mcw\)\s*\*\s*(-?[\d.]+)\)", bodies(".mini-hand .card.end")[0])
+    assert m, "the columns of the mini hand are not told apart"
+    end = float(m.group(1))
+    # the room for the east and west players
+    w = bodies(".seat.left .mini-hand, .seat.right .mini-hand")[0]
+    m = re.search(r"max-width:\s*([0-9]+)px", w)
+    assert m, "the mini hand of the east and west players has no width"
+    width = int(m.group(1))
+    # the width of the whole mini hand: 27 cards and the space between the columns
+    mcw = 24                                  # the mini card of the wide layout
+    seen = mcw * (1 + overlap)                # the part of a card that shows
+    gap = mcw * (1 + end) - seen + 2          # the space between two columns
+    content = 27 * seen + 8 * gap             # 27 cards, eight columns at most
+    rows = -(-content // width)               # the rows it takes
+    assert rows <= 2, (content, width, rows)  # two rows, please
 
 
 def test_the_columns_come_from_the_hand_the_round_started_with(tmp_path):
@@ -1207,8 +1255,8 @@ def test_the_east_and_west_plays_stand_closer_to_the_middle():
         assert "max(" in body, "the narrow layout could move the plays outward"
 
 
-def test_the_north_plays_stand_a_little_higher_than_the_east_and_west_ones():
-    """北家的出牌区往**上**挪一点，东、西两家的往**下**挪一点 ⇒ 北家略高于东西两家。"""
+def test_the_east_and_west_plays_stand_in_the_middle_between_north_and_south():
+    """东、西两家的出牌区放在南、北两家出牌区**纵向的中间**（四家的牌围成一圈）。"""
     css = open(os.path.join(JS_DIR, "../css/app.css"), encoding="utf-8").read()
     plain = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     rules = re.findall(r"([^{}]+)\{([^{}]*)\}", plain)
@@ -1216,27 +1264,23 @@ def test_the_north_plays_stand_a_little_higher_than_the_east_and_west_ones():
     def bodies(selector):
         return [body.strip() for sel, body in rules if sel.strip() == selector]
 
-    def top_of(body):
-        m = re.search(r"top:\s*([0-9.]+)(px|%)", body)
-        return (float(m.group(1)), m.group(2)) if m else None
-
-    def first_with(selector, unit):
-        for body in bodies(selector):
-            t = top_of(body)
-            if t and t[1] == unit:
-                return t
-        return None
-
-    north = first_with(".zone.top", "px")
-    east = first_with(".zone.left", "%")
-    west = first_with(".zone.right", "%")
-    assert north and east and west, (bodies(".zone.top"), bodies(".zone.left"))
-    # 北家的往上挪了（原来是 92px）
-    assert north[0] < 92, north
-    # 东、西两家的往下挪了（原来是 38%）
-    assert east[0] > 38 and west[0] > 38, (east, west)
-    # 窄屏也一样
-    narrow_north = [t for t in (top_of(b) for b in bodies(".zone.top")) if t and t[1] == "px"]
-    narrow_east = [t for t in (top_of(b) for b in bodies(".zone.left")) if t and t[1] == "%"]
-    assert narrow_north[-1][0] < 66, narrow_north     # 窄屏原来是 66px
-    assert narrow_east[-1][0] > 44, narrow_east       # 窄屏原来是 44%
+    # how far the north and the south play areas stand from the edge of the table
+    root = bodies(":root")[0]
+    north = int(re.search(r"--zone-north:\s*([0-9]+)px", root).group(1))
+    south = int(re.search(r"--zone-south:\s*([0-9]+)px", root).group(1))
+    assert north > 0 and south > 0, (north, south)
+    # the north and the south use those distances
+    assert "top: var(--zone-north)" in bodies(".zone.top")[0], bodies(".zone.top")
+    assert "bottom: var(--zone-south)" in bodies(".zone.bottom")[0], bodies(".zone.bottom")
+    # the east and the west stand in the middle between them
+    for sel in (".zone.left", ".zone.right"):
+        body = bodies(sel)[0]
+        assert "calc(50% + (var(--zone-north) - var(--zone-south)) / 2)" in body, body
+    # and the middle really is the middle: the centre of the east/west play area is
+    # (north + south) / 2 — the same for every table height
+    h = 90                                  # the height of a play area (cards + the caption)
+    for height in (500, 600, 700):
+        n = north + h / 2
+        s = height - south - h / 2
+        ew = height / 2 + (north - south) / 2
+        assert abs((n + s) / 2 - ew) < 0.01, (height, n, s, ew)

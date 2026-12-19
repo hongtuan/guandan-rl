@@ -290,10 +290,15 @@ export function mountTable(app, roomId, watch) {
     S.prev = prev;
     S.s = s;
     // 回放：向服务端要一份录像的每一手（进度条上标出来：谁出的、出了什么）
-    if (s.tape && !S.tapeAsked) { S.tapeAsked = true; send({ action: 'tape_info' }); }
+    if (s.tape && !S.tapeAsked) {
+      S.tapeAsked = true;
+      S.tapeLayout = {};      // 换了一段录像 ⇒ 开局那几手重新理
+      send({ action: 'tape_info' });
+    }
     if (!s.tape) {
       S.tapeAsked = false;
       S.tapeSteps = null;
+      S.tapeLayout = {};
       // 回放放完了 ⇒ 进度条没有用了，关掉
       if (S.tapeWin) { S.tapeWin.close(); S.tapeWin = null; }
     }
@@ -520,9 +525,12 @@ export function mountTable(app, roomId, watch) {
     return wrap.firstChild;
   }
 
-  // The cards a player has left, in the columns their owner would arrange them in
-  // (the classic layout: 炸弹 / 同花顺 / 三连对 / 钢板 / 顺子 / 三带二 / 三张 / 对子 /
-  // 单张 —— see cards.js::arrangeHand).
+  // The cards a player has left, in the columns their owner would arrange them in.
+  //
+  // 摆法跟**玩牌界面的一键理牌**是同一套：八种理法（多炸弹 / 多同花 / 多顺子 /
+  // 多牌型 / 少单张 / 用配 / 排大小 / 排花色）里挑**牌力最强**的那一种
+  // （cards.js::arrangeCandidates）—— 逢人配（红桃级牌）就是这么被用在最划算的
+  // 牌型上的。
   //
   // 录像回放里摆的是**这一局开局时**的那手牌：打出去的牌从原来那一列里去掉
   // ⇒ 剩下的牌和出牌历史对得上，也看得出这个人当时是怎么打算的。
@@ -530,22 +538,55 @@ export function mountTable(app, roomId, watch) {
   //   看着像随手摆的。）
   function handColumnsOf(seat, cards, level) {
     const init = (S.s && S.s.tape_hands && S.s.tape_hands[seat]) || null;
-    const base = init && init.length ? init : cards;
-    const sh = shrinkGroups(arrangeHand(base, level), cards, level);
-    return { groups: sh.groups, miss: sh.miss };
+    if (init && init.length) {
+      const sh = shrinkGroups(startLayout(seat, init, level), cards, level);
+      return { groups: sh.groups, miss: sh.miss };
+    }
+    // 没有录像（正常打的一局）：就按现在手里的牌理
+    const cands = arrangeCandidates(cards, level);
+    return { groups: cands.length ? cands[0].groups : arrangeHand(cards, level), miss: [] };
   }
 
-  // The remaining cards of a player, drawn as the columns of their arrangement. Only the
-  // first card of a new kind stands a little further away from the cards before it, so
-  // that the kinds can be told apart (the review window draws it the same way).
+  // The arrangement of the hand a player had at the start of the round. It does not change
+  // while the recording plays back — only the cards that were played leave the columns —
+  // so it is worked out once and kept (the arrangement is the expensive part).
+  function startLayout(seat, base, level) {
+    S.tapeLayout = S.tapeLayout || {};
+    const key = `${seat}|${level}`;
+    const hand = base.join(',');
+    const hit = S.tapeLayout[key];
+    if (hit && hit.hand === hand) return hit.groups;
+    const cands = arrangeCandidates(base, level);
+    const groups = cands.length ? cands[0].groups : arrangeHand(base, level);
+    S.tapeLayout[key] = { hand, groups };
+    return groups;
+  }
+
+  // The name of a column (炸弹 / 同花顺 / 三连对 …). The single cards stand on their own and
+  // the columns of the 「排花色」 way have no name worth showing.
+  const kindLabel = (kind) => (kind && kind !== '单张' && kind !== '花色' ? T(kind) : null);
+
+  // The remaining cards of a player, drawn as the columns of their arrangement. The
+  // columns are told apart by the space between them (the last card of a column does not
+  // lie over the next one) — no labels: they take room and the cards are the point.
   function handRow(seat, cards, level) {
     const row = h('div', { class: 'mini-hand' });
     const { groups, miss } = handColumnsOf(seat, cards, level);
-    groups.forEach((g, gi) => {
-      const before = groups[gi - 1];
-      g.cards.forEach((t, i) => {
+    // the single cards flow together (one on its own says nothing)
+    const blocks = [];
+    for (const g of groups) {
+      const last = blocks[blocks.length - 1];
+      if (g.kind === '单张' && last && last.kind === '单张') last.cards.push(...g.cards);
+      else blocks.push({ kind: g.kind, cards: g.cards.slice() });
+    }
+    blocks.forEach((b, bi) => {
+      const before = blocks[bi - 1];
+      b.cards.forEach((t, i) => {
         const el = cardEl(t, { level, size: 'm' });
-        if (i === 0 && before && before.kind !== g.kind) el.classList.add('gap');
+        // the first card of a new kind stands a little further away from the cards before it
+        if (i === 0 && before && before.kind !== b.kind) el.classList.add('gap');
+        // the last card of a column: the column ends here (the next one starts further away)
+        if (i === b.cards.length - 1) el.classList.add('end');
         row.appendChild(el);
       });
     });
@@ -1180,7 +1221,7 @@ export function mountTable(app, roomId, watch) {
     if (!s || !s.tape) return null;
     const init = (s.tape_hands || [])[handSeat()];
     if (!init || !init.length) return null;
-    const sh = shrinkGroups(arrangeHand(init, s.level), cards, s.level);
+    const sh = shrinkGroups(startLayout(handSeat(), init, s.level), cards, s.level);
     return { groups: sh.groups, miss: sh.miss };
   }
 
@@ -1224,7 +1265,7 @@ export function mountTable(app, roomId, watch) {
     // 剩下的牌和出牌历史对得上，也看得出这个人当时是怎么打算的
     if (pb) {
       const cols = pb.groups.map((g) => g.cards);
-      const kinds = pb.groups.map((g) => (g.cards.length > 1 ? T(g.kind) : null));
+      const kinds = pb.groups.map((g) => (g.cards.length > 1 ? kindLabel(g.kind) : null));
       if (pb.miss.length) { cols.push(sortCards(pb.miss, s.level, true)); kinds.push(null); }
       return { cols, kinds };
     }
