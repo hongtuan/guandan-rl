@@ -275,6 +275,10 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .gt { position: fixed; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; grid-template-columns: minmax(0, 1fr); overflow: hidden; }
 .topbar { display: flex; align-items: center; gap: 10px; padding: 8px max(12px, env(safe-area-inset-left)) 6px; background: linear-gradient(180deg, rgba(0, 0, 0, 0.35), transparent); z-index: 5; }
 .topbar .grow { flex: 1; display: flex; justify-content: center; min-width: 0; }
+/* the playback notice: it stands next to the 离开 button in the top bar (in the middle of
+   the table it covered the plays) */
+.tape-tag { display: inline-flex; align-items: center; flex: none; padding: 0.15em 0.6em; border-radius: 999px; border: 1px solid var(--line-2); background: rgba(200, 162, 90, 0.16); color: var(--brass-hi); font-size: 12px; white-space: nowrap; }
+.tape-tag .short { display: none; }
 .topbar > .btn { flex: none; }
 .lvbox { display: flex; align-items: center; gap: 10px; }
 .teamlv { display: grid; text-align: center; font-size: 11px; color: var(--text-2); line-height: 1.1; white-space: nowrap; }
@@ -360,8 +364,26 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .zone.bottom { left: 50%; bottom: 40px; transform: translateX(-50%); }
 .zone.lead .desc { background: rgba(200, 162, 90, 0.25); color: var(--ivory); }
 .zone.fade { transition: opacity 0.5s; opacity: 0.35; }
-.pass-bubble { font-family: var(--serif); font-size: 18px; font-weight: 700; color: var(--text-2); background: rgba(0, 0, 0, 0.3); border: 1px solid var(--line); padding: 4px 14px; border-radius: 999px; animation: pop 0.35s cubic-bezier(.2, 1.5, .4, 1) both; }
+/* The 「过」 of a player: a small pill next to his picture — not in the middle of the table.
+   The picture and the pill sit in a wrapper of their own, so the pill can hang on the
+   picture no matter how the seat is laid out. */
+.av-wrap { position: relative; flex: none; display: flex; }
+.pass-mark { position: absolute; z-index: 4; pointer-events: none; }
+.pass-bubble { font-family: var(--serif); font-size: 18px; font-weight: 700; color: var(--brass-hi);
+  background: rgba(10, 38, 30, 0.92); border: 1px solid var(--line-2); padding: 3px 12px;
+  border-radius: 999px; white-space: nowrap; }
+/* The pill is put in and taken out again (the seat is drawn again on every state), so the
+   animation sits on a class of its own: it plays when the bubble appears, not every time. */
+.pass-bubble.pop { animation: pop 0.35s cubic-bezier(.2, 1.5, .4, 1) both; }
 @keyframes pop { from { transform: scale(0.4); opacity: 0; } }
+/* where the pill hangs: on the side of the table, right next to the picture */
+.seat.top .pass-mark { top: 100%; left: 50%; transform: translateX(-50%); margin-top: 3px; }
+.seat.bottom .pass-mark { bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 3px; }
+.seat.left .pass-mark { left: 100%; top: 50%; transform: translateY(-50%); margin-left: 4px; }
+.seat.right .pass-mark { right: 100%; top: 50%; transform: translateY(-50%); margin-right: 4px; }
+/* the player's own chip stands in front of the action buttons on their turn: the pill hangs
+   above the picture there, like it does in its own place at the bottom of the table */
+.me-slot .pass-mark { bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 3px; }
 .fly-in .card { animation: flyin 0.38s cubic-bezier(.2, .9, .3, 1) both; }
 @keyframes flyin { from { transform: translate(var(--fx, 0), var(--fy, 0)) scale(0.55); opacity: 0.2; } }
 
@@ -395,6 +417,16 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .hand-bar .plans { display: inline-flex; gap: 4px; min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .hand-bar .plans::-webkit-scrollbar { display: none; }
 .hand-bar .plans .btn.small { padding: 0.28em 0.5em; flex: none; }
+/* the strength of the hand on the button: the number the ways of arranging are ranked by
+   (docs/card_score.md) */
+.hand-bar .plans .btn.small .sc { margin-left: 4px; font-size: 11px; opacity: 0.62; font-family: var(--num); }
+.hand-bar .plans .btn.small.primary .sc { opacity: 0.78; }
+/* the strength of the hand as it is laid out: the number and the role */
+.hand-bar .power { display: inline-flex; align-items: baseline; gap: 3px; flex: none; padding: 0.2em 0.55em; border-radius: 999px; border: 1px solid var(--line-2); background: rgba(5, 28, 22, 0.85); font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.hand-bar .power b { font-family: var(--num); font-size: 14px; color: var(--brass-hi); }
+.hand-bar .power.strong { border-color: rgba(234, 208, 150, 0.6); }
+.hand-bar .power.strong b { color: var(--brass-hi); }
+.hand-bar .power.weak { opacity: 0.72; }
 .sfpick { white-space: nowrap; display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: rgba(5, 28, 22, 0.75); }
 .sfpick .lab { font-size: 12px; color: var(--text-2); margin-right: 2px; }
 .sfpick .sfb { width: 26px; height: 24px; border-radius: 6px; border: 0; background: #fbf6ea; color: #1d1d1d; line-height: 1; cursor: pointer; padding: 4px 5px; display: inline-grid; place-items: center; }
@@ -582,6 +614,9 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 /* the player that passes flashes for a moment (the cards on the table stay as they are) */
 .rv-seat.passing .avatar { box-shadow: 0 0 0 3px rgba(233, 207, 146, 0.4), 0 0 24px rgba(233, 207, 146, 0.6); animation: turnglow 0.7s ease-in-out 1; }
 .rv-seat .info { display: grid; gap: 1px; text-align: center; font-size: 11px; }
+/* the 「过」 of a player hangs next to his picture, not in the middle of the table */
+.rv-seat.top .pass-mark, .rv-seat.bottom .pass-mark { right: 100%; top: 50%; transform: translateY(-50%); margin-right: 5px; }
+.rv-seat.left .pass-mark, .rv-seat.right .pass-mark { bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 5px; }
 .rv-seat .count { font-family: var(--num); font-size: 13px; color: var(--ivory); }
 .rv-seat .badge { position: static; transform: none; font-size: 11px; padding: 0 5px; border-radius: 4px; }
 /* the cards a player still holds: next to his picture */
@@ -736,6 +771,9 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .meta { font-size: 10.5px; }
   .plaque .sub { font-size: 9px; letter-spacing: 0; }
   .topbar { gap: 6px; }
+  .tape-tag { padding: 0.1em 0.45em; font-size: 11px; }
+  .tape-tag .full { display: none; }
+  .tape-tag .short { display: inline; }
   .lvbox { gap: 6px; }
   .seat-chip { width: 120px; padding: 6px; }
   .mini-hand { max-width: 160px; }
@@ -780,6 +818,9 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .zone .cards { position: relative; }
   .zone.bottom { bottom: 2px; }
   .pass-bubble { font-size: 14px; padding: 2px 10px; }
+  /* the seats are one row each in the top band: the pill hangs under the picture */
+  .seat.left .pass-mark, .seat.right .pass-mark {
+    top: 100%; bottom: auto; left: 50%; right: auto; transform: translateX(-50%); margin: 3px 0 0; }
   .board.revealed .zone.left { left: 88px; }
   .board.revealed .zone.right { right: 88px; }
   .board.revealed .zone.top { top: calc(var(--band) - 2px); }

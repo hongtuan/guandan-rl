@@ -18,6 +18,9 @@ const FLY_MS = 340;
 // the shortest time between two plays of the review: the next player takes over (or passes)
 // only after this, so that one play can be read before the next one comes
 const STEP_MS = 1200;
+// a pass gets a longer pause: the AI answers a big play with a pass, and the bubbles of
+// the three of them would come one after the other without a break in between
+const PASS_STEP_MS = 2400;
 
 function seatName(rec, seat) {
   const s = (rec.seats || []).find((x) => x.seat === seat);
@@ -242,12 +245,14 @@ function reviewSteps(rec, moves) {
   let places = {};
   let trick = -1;
   let done = 0;
+  let order = [];   // the seats in the order they played (the newest last)
   const push = () => {
     steps.push({
       hands: hands.map((x) => x.slice()),
       plays: Object.assign({}, plays),
       places: Object.assign({}, places),
       trick,
+      order: order.slice(),
     });
   };
   push();
@@ -255,6 +260,7 @@ function reviewSteps(rec, moves) {
     if (m.trick !== trick) {   // the last trick is over: the table is cleared
       plays = {};
       trick = m.trick;
+      order = [];
     }
     if (!m.pass) {
       const h2 = hands[m.seat] || [];
@@ -265,6 +271,8 @@ function reviewSteps(rec, moves) {
       if (!h2.length && places[m.seat] === undefined) places[m.seat] = done++;
     }
     plays[m.seat] = m;
+    order = order.filter((x) => x !== m.seat);
+    order.push(m.seat);
     push();
   }
   // who is to move at each step: the player of the next move
@@ -315,16 +323,21 @@ function reviewBoard(rec, steps, moves) {
     const av = h('div', { class: 'avatar' + (isAiSeat(rec, p) ? ' ai' : '') },
       h('span', { class: 'av-main' }, isAiSeat(rec, p) ? 'AI' : (seatName(rec, p) || '?').slice(0, 1)),
       h('span', { class: 'av-dir' }, DIRS[p]));
+    // the picture and the 「过」 that hangs next to it (the pill is put in and taken out
+    // again — the picture itself stays where it is)
+    const avWrap = h('div', { class: 'av-wrap' }, av);
+    const bubble = h('div', { class: 'pass-bubble' }, T('过'));
+    const mark = h('div', { class: 'pass-mark' }, bubble);
     const count = h('span', { class: 'count' });
     const badge = h('span', { class: 'badge' });
     badge.style.display = 'none';
     // the cards the player holds: they lie next to the picture (up and down, or on the side),
     // the cards that are left, arranged by the kind of combination (see arrangedCards)
     const hand = h('div', { class: 'rv-hand' });
-    parts[p] = { av, count, badge, hand, ai: isAiSeat(rec, p), key: '' };
+    parts[p] = { av, avWrap, mark, bubble, count, badge, hand, ai: isAiSeat(rec, p), key: '', passed: false };
     // the picture says who it is (the name or AI, and the seat), so only the number of cards
     // is written next to it
-    seats[p].replaceChildren(h('div', { class: 'rv-who' }, av, h('div', { class: 'info' }, count, badge)), hand);
+    seats[p].replaceChildren(h('div', { class: 'rv-who' }, avWrap, h('div', { class: 'info' }, count, badge)), hand);
     seats[p].dataset.p = p;
     shown[p] = null;
   }
@@ -360,7 +373,6 @@ function reviewBoard(rec, steps, moves) {
     if (!mv) return;
     if (mv.pass) {
       // a pass only flashes the player that passes; the cards on the table stay
-      el.appendChild(h('div', { class: 'pass-bubble' }, T('过')));
       if (animate) flashPass(p);
       return;
     }
@@ -368,6 +380,29 @@ function reviewBoard(rec, steps, moves) {
     for (const c of playCards(mv.cards || [], level, mv.kind, mv.key)) row.appendChild(cardEl(c, { level, size: 'p' }));
     el.append(row, h('div', { class: 'desc' }, tr(mv.desc || '')));
     if (animate) flyIn(el, seats[p]);
+  }
+
+  // The 「过」 on the table: only the player who passed last has one. The bubble of the one
+  // before him gives way to the new one — otherwise the two of them stand next to each
+  // other for a moment, and that reads badly (user 2026-12-19).
+  function drawPasses(st) {
+    let last = -1;
+    for (const p of st.order) {
+      const mv = st.plays[p];
+      if (mv && mv.pass) last = p;    // the order is the order they played in (the newest last)
+    }
+    for (const p of Object.keys(parts)) setPass(+p, +p === last);
+  }
+
+  // the 「过」 next to the picture of the player: it is put in and taken out again, so it
+  // pops every time it appears (the pop is the animation on the bubble itself)
+  function setPass(p, on) {
+    const s = parts[p];
+    if (s.passed === on) return;   // nothing changed: the bubble stays where it is
+    s.passed = on;
+    s.bubble.classList.remove('pop');
+    if (on) s.bubble.classList.add('pop');
+    s.avWrap.replaceChildren(s.av, ...(on ? [s.mark] : []));
   }
 
   // the player that passes flashes for a moment
@@ -400,6 +435,10 @@ function reviewBoard(rec, steps, moves) {
       drawSeat(p, st);
       drawZone(p, st, animate);
     }
+    drawPasses(st);   // the 「过」 of the player who passed last
+    // The plays are drawn in the order they came in, and the newest one last: the places can
+    // overlap, and the play that came last must not be covered by the one before it.
+    for (const p of st.order) board.insertBefore(zones[p], center);
     center.replaceChildren(
       h('div', {}, T('打 {r}', { r: rec.level_name || '' })),
       h('div', { class: 'dim' }, T('第 {n} 轮', { n: st.trick + 1 })));
@@ -522,6 +561,13 @@ export function openReview(rec, opts = {}) {
   const playLabel = document.createTextNode(T('播放'));
   const playBtn = h('button', { class: 'btn small', onclick: () => toggle() }, playLabel);
 
+  // How long the next step waits: a pass gets more time than a play, so that the bubbles
+  // of the players who pass one after the other do not come without a break in between.
+  function stepDelay() {
+    const mv = k > 0 ? moves[k - 1] : null;   // the move that is on the table right now
+    return mv && mv.pass ? PASS_STEP_MS : STEP_MS;
+  }
+
   function schedule() {
     if (!playing) return;
     timer = setTimeout(() => {
@@ -530,7 +576,7 @@ export function openReview(rec, opts = {}) {
       if (k >= moves.length) { setPlaying(false); return; }
       show(k + 1, true);
       schedule();
-    }, STEP_MS);
+    }, stepDelay());
   }
   function setPlaying(on) {
     playing = on;

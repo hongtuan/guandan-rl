@@ -542,3 +542,257 @@ def test_both_wild_cards_are_used(tmp_path):
     res = json.loads(out.stdout.strip().splitlines()[-1])
 
     assert res["n"] == 0, res["problems"]
+
+
+# ---------------------------------------------------------------- 牌力 (docs/card_score.md)
+#
+# The points of a hand, the way docs/card_score.md sets them down, and the ways of
+# arranging are ranked by them. The engine is JavaScript, so the test runs it with node.
+POWER = """
+const mod = await import(process.argv[2]);
+const problems = [];
+const level = 0;                 // playing 2
+const wild = level * 4 + 1;      // the heart of the level rank: the wild card
+const c = (r, s) => r * 4 + s;
+const eq = (name, got, want) => { if (got !== want) problems.push(name + ': got ' + got + ', wanted ' + want); };
+const score = (groups) => mod.handPower(groups, level).score;
+
+// 炸弹 +4；同花顺和天王炸也是炸弹
+eq('炸弹', score([{ kind: '炸弹', cards: [c(5,0), c(5,1), c(5,2), c(5,3)] }]), 4);
+eq('同花顺', score([{ kind: '同花顺', cards: [c(0,0), c(1,0), c(2,0), c(3,0), c(4,0)] }]), 4);
+eq('天王炸', score([{ kind: '天王炸', cards: [52, 52, 53, 53] }]), 5);   // 炸弹 +4，登基牌（大王）+1
+// 钢板 +1、木板（三连对）+1、顺子 0
+eq('钢板', score([{ kind: '钢板', cards: [c(1,0), c(1,1), c(1,2), c(2,0), c(2,1), c(2,2)] }]), 1);
+eq('三连对', score([{ kind: '三连对', cards: [c(1,0), c(1,1), c(2,0), c(2,1), c(3,0), c(3,1)] }]), 1);
+eq('顺子', score([{ kind: '顺子', cards: [c(2,0), c(3,0), c(4,0), c(5,0), c(6,0)] }]), 0);
+// 登基牌：整手只加一次
+eq('登基牌-大王', score([{ kind: '单张', cards: [53] }, { kind: '单张', cards: [52] }]), 1);
+eq('登基牌-级牌对子', score([{ kind: '对子', cards: [c(0,0), c(0,2)] }]), 1);
+eq('单张A不是登基牌', score([{ kind: '单张', cards: [c(12,0)] }]), 0);
+// 赘牌：10 以下的单张、6 以下的对子
+eq('赘牌-单张10', score([{ kind: '单张', cards: [c(8,0)] }]), -1);
+eq('单张J不算赘牌', score([{ kind: '单张', cards: [c(9,0)] }]), 0);
+eq('赘牌-对子6', score([{ kind: '对子', cards: [c(4,0), c(4,1)] }]), -1);
+eq('对子7不算赘牌', score([{ kind: '对子', cards: [c(5,0), c(5,1)] }]), 0);
+// 三带二：带的是小对子、或者三同张大 ⇒ 0；否则 -1
+eq('三带二-小对子', score([{ kind: '三带二', cards: [c(1,0), c(1,1), c(1,2), c(2,0), c(2,1)] }]), 0);
+eq('三带二-A三张', score([{ kind: '三带二', cards: [c(12,0), c(12,1), c(12,2), c(2,0), c(2,1)] }]), 0);
+eq('三带二-负担', score([{ kind: '三带二', cards: [c(1,0), c(1,1), c(1,2), c(12,0), c(12,1)] }]), -1);
+// 逢人配 +1；已经在炸弹里就不重复加
+eq('逢人配', score([{ kind: '单张', cards: [wild] }]), 1);
+eq('逢人配在炸弹里', score([{ kind: '炸弹', cards: [c(3,0), c(3,1), c(3,2), wild] }]), 4);
+
+// 角色线：按手牌张数分档（docs/card_score.md 第四节）
+eq('角色-27张8分', mod.powerRole(8, 27), '强牌');
+eq('角色-27张6分', mod.powerRole(6, 27), '中牌');
+eq('角色-27张4分', mod.powerRole(4, 27), '弱牌');
+eq('角色-8张-2分', mod.powerRole(-2, 8), '强牌');
+eq('角色-8张-5分', mod.powerRole(-5, 8), '弱牌');
+
+// 多种理法按牌力排：牌力大的在前，牌力一样时按原来的理牌分
+let seed = 7;
+const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+const pick = (n) => Math.floor(rnd() * n);
+for (let i = 0; i < 300; i++) {
+  const lv = pick(13);
+  const deck = [];
+  for (let d = 0; d < 2; d++) {
+    for (let r = 0; r < 13; r++) for (let s = 0; s < 4; s++) deck.push(r * 4 + s);
+    deck.push(52, 53);
+  }
+  for (let k = deck.length - 1; k > 0; k--) {
+    const j = pick(k + 1);
+    const t = deck[k]; deck[k] = deck[j]; deck[j] = t;
+  }
+  const cards = deck.slice(0, 5 + pick(23));
+  const cands = mod.arrangeCandidates(cards, lv);
+  if (cands.length !== 8) { problems.push('the ways of arranging are not 8: ' + cands.length); continue; }
+  for (let k = 1; k < cands.length; k++) {
+    if (cands[k - 1].power < cands[k].power) { problems.push('the ways of arranging are not ranked by the strength of the hand'); break; }
+  }
+  for (const cd of cands) {
+    if (mod.handPower(cd.groups, lv).score !== cd.power) problems.push(cd.id + ': the strength does not match the layout');
+  }
+}
+// the summary the hints show: the positive points, the negative ones and what they are for
+{
+  const lv = 7;                 // this hand is played at 9
+  const w = lv * 4 + 1;         // the heart of the 9: the wild card
+  const hand = [
+    { kind: '同花顺', cards: [c(7, 2), w, c(9, 2), c(10, 2), c(11, 2)] },       // 炸弹 +4
+    { kind: '同花顺', cards: [c(8, 1), c(9, 1), c(10, 1), c(11, 1), c(12, 1)] },  // 炸弹 +4
+    { kind: '三连对', cards: [c(4, 0), c(4, 2), c(5, 0), c(5, 2), c(6, 1), c(6, 2)] },  // 木板 +1
+    { kind: '三带二', cards: [c(2, 0), c(2, 0), c(2, 3), c(1, 1), c(1, 3)] },   // 0
+    { kind: '对子', cards: [c(7, 0), c(7, 3)] },                              // 0
+    { kind: '单张', cards: [53] },                                            // 登基牌 +1
+    { kind: '单张', cards: [c(12, 3)] },                                      // 0
+    { kind: '单张', cards: [c(10, 0)] },                                      // 0
+    { kind: '单张', cards: [c(0, 0)] },                                       // 赘牌 -1
+  ];
+  const pw = mod.handPower(hand, lv);
+  const sum = mod.powerSummary(pw);
+  eq('牌力分', pw.score, 9);
+  eq('正分', sum.pos, 10);
+  eq('负分', sum.neg, -1);
+  eq('明细', sum.text, '炸弹×2 +8、三连对 +1、登基牌 +1、赘牌 -1');
+}
+console.log(JSON.stringify({ problems: problems.slice(0, 8), n: problems.length }));
+"""
+
+
+# ---------------------------------------------------------------- 冻结的理牌
+#
+# The arrangement is worked out once and then stays as it is: while the cards are played the
+# columns only lose the cards that were played, in the order they were arranged in. It is
+# worked out again only when the player asks for it (another way of arranging, or cards
+# grouped by hand) or when a card shows up that the arrangement does not cover (the tribute).
+FROZEN = """
+const mod = await import(process.argv[2]);
+const problems = [];
+const level = 3;
+const c = (r, s) => r * 4 + s;
+const deck = [];
+for (let d = 0; d < 2; d++) {
+  for (let r = 0; r < 13; r++) for (let s = 0; s < 4; s++) deck.push(r * 4 + s);
+  deck.push(52, 53);
+}
+const cards = deck.slice(0, 20);
+
+// the arrangement is worked out, and it covers the whole hand
+const f1 = mod.frozenArrange(null, 'k1', 'few:keep', cards, level);
+if (!f1 || !f1.groups.length) problems.push('no arrangement');
+const covered = f1.groups.flatMap((g) => g.cards).length;
+if (covered !== cards.length) problems.push('the arrangement does not cover the hand: ' + covered + '/' + cards.length);
+
+// the cards are played: the arrangement stays the same, the columns only lose those cards
+const less = cards.slice(0, 14);
+const f2 = mod.frozenArrange(f1, 'k1', 'few:keep', less, level);
+if (f2 !== f1) problems.push('the arrangement was worked out again while the cards were played');
+const sh = mod.shrinkGroups(f1.groups, less, level);
+const left = sh.groups.flatMap((g) => g.cards).length;
+if (left !== less.length) problems.push('the columns do not hold the cards that are left: ' + left + '/' + less.length);
+if (sh.miss.length) problems.push('there are cards that no column took: ' + sh.miss.length);
+// the columns that are left keep their order (a column that was played out is gone);
+// the kind of a column may change (a 三带二 that lost its triple is a pair now)
+const before = f1.groups;
+const after = sh.groups;
+let at = 0;
+for (const g of after) {
+  let found = -1;
+  for (let i = at; i < before.length; i++) {
+    if (g.cards.every((t) => before[i].cards.includes(t))) { found = i; break; }
+  }
+  if (found < 0) { problems.push('the order of the columns changed: ' + JSON.stringify(g.cards)); break; }
+  at = found + 1;
+}
+
+// the player changes the way of arranging: a new arrangement
+const f3 = mod.frozenArrange(f1, 'k2', 'few:keep', less, level);
+if (f3 === f1) problems.push('a new way of arranging did not make a new arrangement');
+
+// a card shows up that the arrangement does not cover (the tribute): a new arrangement
+const more = [...less, c(11, 2)];
+const f4 = mod.frozenArrange(f1, 'k1', 'few:keep', more, level);
+if (f4 === f1) problems.push('a card that showed up did not make a new arrangement');
+const f4covered = f4.groups.flatMap((g) => g.cards).length;
+if (f4covered !== more.length) problems.push('the new arrangement does not cover the hand');
+console.log(JSON.stringify({ problems: problems.slice(0, 8), n: problems.length }));
+"""
+
+
+# ------------------------------------------------- 两张配 + 列缩小后牌型重判
+#
+# 两处：
+# ① 两张配各用一处时，炸弹不能把同花顺的「替身牌」也吞掉（那会让布局里出现第三张配）
+# ② 一列的牌打出去以后，牌型要重新判定（三带二少了三张就是一对了）
+WILD_TWICE = """
+const mod = await import(process.argv[2]);
+const problems = [];
+const level = 0;                 // playing 2
+const wild = level * 4 + 1;      // the heart of the 2: the wild card
+const c = (r, s) => r * 4 + s;
+
+// the hand of the screenshot: three eights, two wild cards, clubs 4-7 and a straight 3-7
+const hand = [52, wild, wild, c(0, 0), c(0, 3), c(11, 2), c(11, 3), c(10, 3),
+              c(9, 0), c(9, 2), c(9, 3), c(8, 2), c(8, 3), c(7, 1),
+              c(6, 1), c(6, 1), c(6, 3), c(5, 2), c(5, 2),
+              c(4, 2), c(4, 3),
+              c(3, 2), c(3, 1), c(3, 3), c(2, 2), c(2, 0), c(1, 0)];
+
+// no layout may use more wild cards than the hand has
+for (const cand of mod.arrangeCandidates(hand, level)) {
+  const used = cand.groups.flatMap((g) => g.cards).filter((t) => t === wild).length;
+  if (used > 2) problems.push(cand.id + ': the wild card is used ' + used + ' times (the hand has 2)');
+}
+
+// no plan at all may use more wild cards than the hand has: the bomb must not swallow the
+// stand-in card of the straight flush (the wild card that completes it)
+const plans = mod.wildPlans(hand, level);
+let both = 0;
+for (const wp of plans) {
+  const groups = mod.arrangeHand(hand, level, wp.uses);
+  const wilds = groups.flatMap((g) => g.cards).filter((t) => t === wild).length;
+  if (wilds > 2) problems.push(wp.id + ': the wild card is used ' + wilds + ' times (the hand has 2)');
+  const isBombAndFlush = wp.uses.length === 2 && wp.uses.some((u) => u.kind === '炸弹') && wp.uses.some((u) => u.kind === '同花顺');
+  if (isBombAndFlush) {
+    both++;
+    const bomb = groups.find((g) => g.kind === '炸弹');
+    const flush = groups.find((g) => g.kind === '同花顺');
+    if (!bomb || bomb.cards.length !== 4) problems.push(wp.id + ': the bomb is not 4 cards (3 + a wild card)');
+    if (!flush || flush.cards.length !== 5) problems.push(wp.id + ': the straight flush is not 5 cards (4 + a wild card)');
+  }
+}
+if (!both) problems.push('there is no plan with a wild card for the bomb and one for the straight flush');
+
+// a column that lost cards is named again: a 三带二 that lost its triple is a pair
+const check = (kind, cards, left, want) => {
+  const sh = mod.shrinkGroups([{ kind: kind, cards: cards }], left, level);
+  const got = sh.groups.length ? sh.groups[0].kind : null;
+  if (got !== want) problems.push(kind + ' → ' + got + ', wanted ' + want);
+};
+check('三带二', [c(8, 0), c(8, 2), c(8, 3), c(7, 0), c(7, 1)], [c(7, 0), c(7, 1)], '对子');
+check('三带二', [c(8, 0), c(8, 2), c(8, 3), c(7, 0), c(7, 1)], [c(8, 0), c(8, 2), c(8, 3)], '三张');
+check('炸弹', [c(8, 0), c(8, 1), c(8, 2), c(8, 3)], [c(8, 0), c(8, 1), c(8, 2)], '三张');
+check('炸弹', [c(8, 0), c(8, 1), c(8, 2), c(8, 3)], [c(8, 0), c(8, 1), c(8, 2), c(8, 3)], '炸弹');
+check('同花顺', [c(2, 2), c(3, 2), c(4, 2), c(5, 2), c(6, 2)], [c(2, 2), c(3, 2), c(4, 2), c(5, 2)], null);
+check('对子', [c(7, 0), c(7, 1)], [c(7, 0)], '单张');
+check('三张', [c(7, 0), c(7, 1), c(7, 2)], [c(7, 0), c(7, 1)], '对子');
+check('同花顺', [c(2, 2), c(3, 2), c(4, 2), c(5, 2), c(6, 2)], [c(2, 2), c(3, 2), c(4, 2), c(5, 2), c(6, 2)], '同花顺');
+check('自选', [c(7, 0), c(9, 1)], [c(7, 0)], '自选');
+console.log(JSON.stringify({ problems: problems.slice(0, 8), n: problems.length }));
+"""
+
+
+def _run_js(tmp_path, script_text):
+    """The engine is JavaScript: the test runs it with node."""
+    src = CARDS_JS.read_text()
+    src = src.replace("import { T, isEn } from './i18n.js';", "const T = (s) => s; const isEn = false;")
+    mod = tmp_path / "cards.mjs"
+    mod.write_text(src)
+    script = tmp_path / "check.mjs"
+    script.write_text(script_text)
+
+    out = subprocess.run([node, str(script), str(mod)], capture_output=True, text=True, timeout=180)
+    assert out.returncode == 0, out.stdout + out.stderr
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+@needs_node
+def test_hand_power_counts_the_points_of_the_doc(tmp_path):
+    """牌力：按 docs/card_score.md 记分，多种理法按牌力排。"""
+    res = _run_js(tmp_path, POWER)
+    assert res["n"] == 0, res["problems"]
+
+
+@needs_node
+def test_two_wild_cards_are_not_used_thrice(tmp_path):
+    """两张配各用一处：炸弹不能把同花顺的替身牌吞掉；列缩小时牌型重新判定。"""
+    res = _run_js(tmp_path, WILD_TWICE)
+    assert res["n"] == 0, res["problems"]
+
+
+@needs_node
+def test_the_arrangement_stays_while_the_cards_are_played(tmp_path):
+    """理好的牌不重排：出牌时一列一列地少，只有玩家自己动才重新理。"""
+    res = _run_js(tmp_path, FROZEN)
+    assert res["n"] == 0, res["problems"]

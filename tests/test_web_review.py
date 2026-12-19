@@ -33,6 +33,15 @@ class N {
   getAttribute(k) { return this.attrs[k]; }
   appendChild(c) { this.children.push(c); return c; }
   append(...nodes) { for (const n of nodes) if (n) this.children.push(n); }
+  // like the DOM: the node is taken out of its old place first
+  insertBefore(node, ref) {
+    const i = this.children.indexOf(node);
+    if (i >= 0) this.children.splice(i, 1);
+    const j = this.children.indexOf(ref);
+    if (j < 0) { this.children.push(node); return node; }
+    this.children.splice(j, 0, node);
+    return node;
+  }
   replaceChildren(...nodes) { this.children = nodes.filter(Boolean); }
   querySelector(sel) {
     const want = String(sel).replace(/^[.]/, '');
@@ -45,6 +54,16 @@ class N {
     for (const c of this.children || []) walk(c);
     return found;
   }
+  querySelectorAll(sel) {
+    const want = String(sel).replace(/^[.]/, '');
+    const out = [];
+    const walk = (n) => {
+      if (String(n.className || '').split(' ').includes(want)) out.push(n);
+      for (const c of n.children || []) walk(c);
+    };
+    walk(this);
+    return out;
+  }
   addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); }
   remove() {}
   set innerHTML(v) { this.html = v; }
@@ -52,6 +71,9 @@ class N {
   set textContent(v) { this.text = String(v); }
   focus() {}
   setSelectionRange() {}
+  getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
+  // the web animations API: the cards of a play fly into the middle of the table
+  animate() { return { finished: Promise.resolve(), cancel() {}, play() {}, onfinish: null }; }
 }
 globalThis.Element = class Element { };
 globalThis.Node = N;
@@ -172,8 +194,142 @@ console.log(JSON.stringify({
 }));
 """
 
+# the review window: the plays stand in the order they came in, the newest one last
+CHECK_ORDER = """
+const { openReview } = await import(process.argv[2]);
+
+const hands = {
+  '0': [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32, 33, 34],
+  '1': [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32, 33, 34],
+  '2': [3, 3, 12, 13, 14, 15, 8, 9, 10, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32, 33, 34, 36, 52, 53],
+  '3': [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32, 33, 34],
+};
+const rec = {
+  format: 'guandan-round-record', version: 1, level: 0, level_name: '2', match_no: 1, round_no: 1,
+  created_at: '2026-12-14T17:51:31',
+  seats: [{ seat: 0, name: '玩家' }, { seat: 1, name: 'AI 东' }, { seat: 2, name: 'AI 北' }, { seat: 3, name: 'AI 西' }],
+  hands,
+  moves: [
+    { seat: 2, kind: 1, cards: [3], desc: '单张 2', pass: false, trick: 0 },
+    { seat: 0, kind: 0, cards: [], desc: '过', pass: true, trick: 0 },
+    { seat: 1, kind: 1, cards: [5], desc: '单张 3', pass: false, trick: 0 },
+  ],
+};
+
+openReview(rec);
+
+// jump to the last step: the three plays are on the table
+function sliderOf() {
+  let found = null;
+  const walk = (n) => {
+    if (found) return;
+    if (n.attrs && n.attrs.type === 'range') { found = n; return; }
+    for (const c of n.children || []) walk(c);
+  };
+  walk(globalThis.document.body);
+  return found;
+}
+const slider = sliderOf();
+slider.value = 3;
+slider.oninput();
+
+// the places where the cards are played, in the order they are drawn
+const zoneOrder = [];
+{
+  const walk = (n) => {
+    if (String(n.className || '').split(' ').includes('rv-zone')) zoneOrder.push(String(n.className).split(' ')[1]);
+    for (const c of n.children || []) walk(c);
+  };
+  walk(globalThis.document.body);
+}
+console.log(JSON.stringify({ zoneOrder }));
+"""
+
 RECORD = """
   '2': [3, 3, 12, 13, 14, 15, 8, 9, 10, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32, 33, 34, 36, 52, 53],
+"""
+
+# the review window: where the 「过」 hangs and how long the pauses between them are
+CHECK_PASS = """
+const { openReview } = await import(process.argv[2]);
+
+const hands = {
+  '0': [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32, 33, 34],
+  '1': [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32, 33, 34],
+  '2': [3, 3, 12, 13, 14, 15, 8, 9, 10, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32, 33, 34, 36, 52, 53],
+  '3': [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32, 33, 34],
+};
+// one play and two passes in a row: the passes of a trick must not come without a pause
+const rec = {
+  format: 'guandan-round-record', version: 1, level: 0, level_name: '2', match_no: 1, round_no: 1,
+  created_at: '2026-12-14T17:51:31',
+  seats: [{ seat: 0, name: '玩家' }, { seat: 1, name: 'AI 东' }, { seat: 2, name: 'AI 北' }, { seat: 3, name: 'AI 西' }],
+  hands,
+  moves: [
+    { seat: 0, kind: 1, cards: [3], desc: '单张 2', pass: false, trick: 0 },
+    { seat: 1, kind: 0, cards: [], desc: '过', pass: true, trick: 0 },
+    { seat: 2, kind: 0, cards: [], desc: '过', pass: true, trick: 0 },
+  ],
+};
+
+openReview(rec);
+
+function walk(root, fn) { fn(root); for (const c of root.children || []) walk(c, fn); }
+function bubblesUnder(root, skipRoot) {
+  let n = 0;
+  const visit = (el) => {
+    if (String(el.className || '').split(' ').includes('pass-bubble')) n++;
+    for (const c of el.children || []) visit(c);
+  };
+  if (skipRoot) { for (const c of root.children || []) visit(c); } else visit(root);
+  return n;
+}
+function countIn(cls) {
+  let n = 0;
+  walk(globalThis.document.body, (el) => {
+    if (String(el.className || '').split(' ').includes(cls)) n += bubblesUnder(el, true);
+  });
+  return n;
+}
+
+// the play button of the review window
+function playButton() {
+  let found = null;
+  walk(globalThis.document.body, (el) => {
+    if (found) return;
+    if (el.tagName === 'BUTTON' && el.children && el.children.some((c) => c.text === '播放')) found = el;
+  });
+  return found;
+}
+
+// the seat whose picture has a bubble on it (null when there is none)
+function passSeat() {
+  let found = null;
+  const visit = (el, seat) => {
+    const s = (el.dataset && el.dataset.p !== undefined) ? String(el.dataset.p) : seat;
+    if (String(el.className || '').split(' ').includes('pass-bubble')) found = s;
+    for (const c of el.children || []) visit(c, s);
+  };
+  visit(globalThis.document.body, null);
+  return found;
+}
+
+// play the review and watch when the bubbles appear
+const btn = playButton();
+const t0 = Date.now();
+const seen = [];
+btn.listeners.click[0]();
+for (let i = 0; i < 70; i++) {
+  await new Promise((r) => setTimeout(r, 100));
+  const s = passSeat();
+  if (s !== null && (!seen.length || seen[seen.length - 1][0] !== s)) seen.push([s, Date.now() - t0]);
+}
+
+console.log(JSON.stringify({
+  inSeats: countIn('rv-seat'),
+  inZones: countIn('rv-zone'),
+  seen,
+}));
 """
 
 
@@ -216,6 +372,58 @@ def run(tmp_path):
                          capture_output=True, text=True, timeout=60)
     assert res.returncode == 0, res.stdout + res.stderr
     return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+def run_order(tmp_path):
+    """The review window with the plays of one trick."""
+    _util, _cards, history, _why = _modules(tmp_path)
+    script = tmp_path / "check_order.mjs"
+    script.write_text(STUB + CHECK_ORDER)
+    res = subprocess.run([node, str(script), str(history)], capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, res.stdout + res.stderr
+    return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+def test_the_plays_stand_in_the_order_they_came_in(tmp_path):
+    """复盘里的出牌按顺序依次展示：最后出的画在最上面（各家的出牌区会重叠）。"""
+    order = run_order(tmp_path)["zoneOrder"]
+    # seat 2 played first, then seat 0 passed, then seat 1 played: the last one is seat 1
+    assert order[-1] == "right", order
+    assert order[-2] == "bottom", order
+
+
+def run_pass(tmp_path):
+    """The review window played through: where the 「过」 hangs and when it comes."""
+    _util, _cards, history, _why = _modules(tmp_path)
+    script = tmp_path / "check_pass.mjs"
+    script.write_text(STUB + CHECK_PASS)
+    res = subprocess.run([node, str(script), str(history)], capture_output=True, text=True, timeout=120)
+    assert res.returncode == 0, res.stdout + res.stderr
+    return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+def test_the_pass_bubbles_hang_next_to_the_picture(tmp_path):
+    """复盘里的「过」挂在玩家头像旁边，不在桌面中央。"""
+    got = run_pass(tmp_path)
+    assert got["inZones"] == 0, got      # not in the middle of the table
+    assert got["inSeats"] == 1, got      # the one who passed last: next to his picture
+
+
+def test_the_previous_pass_bubble_gives_way_to_the_next_one(tmp_path):
+    """一个「过」冒出来的时候，前一个就该消失（不然两个气泡并排站在桌上）。"""
+    got = run_pass(tmp_path)
+    seen = got["seen"]
+    assert [s for s, _ in seen] == ["1", "2"], got     # both of them came out, one after the other
+    assert got["inSeats"] == 1, got                    # but only one of them is on the table
+
+
+def test_the_passes_in_the_review_come_with_a_pause_in_between(tmp_path):
+    """复盘里连着过的时候，两个气泡之间要停一下（以前是一个接一个蹦出来）。"""
+    got = run_pass(tmp_path)
+    seen = got["seen"]
+    assert len(seen) == 2, got          # both bubbles came out
+    gap = seen[1][1] - seen[0][1]
+    assert gap >= 2000, (seen, gap)     # a real pause between them (the play's step is 1200)
 
 
 def test_the_cards_are_shown_by_the_kind_of_combination(tmp_path):

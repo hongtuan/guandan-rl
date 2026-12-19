@@ -385,13 +385,16 @@ class N {
   set title(v) { this.attrs.title = v; }
   setAttribute(k, v) { this.attrs[k] = v; }
   getAttribute(k) { return this.attrs[k]; }
-  appendChild(c) { this.children.push(c); return c; }
-  append(...nodes) { for (const n of nodes) if (n) this.children.push(n); }
+  // like the DOM: a node that is already a child is moved, not copied
+  appendChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); this.children.push(c); return c; }
+  append(...nodes) { for (const n of nodes) if (n) this.appendChild(n); }
   replaceChildren(...nodes) { this.children = nodes.filter(Boolean); }
   remove() {}
   focus() {}
   setSelectionRange() {}
   getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
+  // the web animations API: the table animates the cards that fly in
+  animate() { return { finished: Promise.resolve(), cancel() {}, play() {}, onfinish: null }; }
   querySelectorAll(sel) { const want = String(sel).replace(/^[.]/, ''); const out = [];
     const walk = (n) => {
       if (String(n.className || '').split(' ').includes(want)) out.push(n);
@@ -582,6 +585,164 @@ console.log(JSON.stringify({
   hasWhy: modalText.includes('期望升级'),
   text: modalText.slice(0, 400),
 }));
+// ---- 5. every seat shows how many cards it has left — the player's own seat too
+feed(state({ seq: 5 }));
+const countTexts = [];
+{
+  const walk = (n) => {
+    if (String(n.className || '').split(' ').includes('count')) {
+      let out = '';
+      const inner = (m) => { if (m.text) out += m.text; for (const c of m.children || []) inner(c); };
+      inner(n);
+      countTexts.push(out);
+    }
+    for (const c of n.children || []) walk(c);
+  };
+  walk(app);
+}
+console.log(JSON.stringify({ phase: 'counts', countTexts }));
+
+// ---- 6. the plays are drawn in the order they came in: the newest one last (in landscape
+// the zones overlap, and the play that came last must not be covered by the one before it)
+feed(state({ seq: 6, current: 1, trick: {
+  '0': { cards: [3], kind: 1, key: 0, desc: '单张 2' },
+  '2': { cards: [4], kind: 1, key: 0, desc: '单张 3' },
+} }));
+const zoneOrder = app.querySelectorAll('.zone').map((z) => String(z.className || '').split(' ')[1]);
+console.log(JSON.stringify({ phase: 'order', zoneOrder }));
+
+// ---- 7. the playback notice stands in the top bar, not in the middle of the table
+feed(state({ seq: 7, tape: true, current: 1, trick: {} }));
+const tag = byClass('tape-tag');
+const center = byClass('center-msg');
+console.log(JSON.stringify({
+  phase: 'tag',
+  tagShown: tag ? tag.style.display !== 'none' : false,
+  tagText: tag ? textOfAll(tag) : '',
+  centerText: center ? textOfAll(center) : '',
+}));
+
+// ---- 8. the passes come out one after another (the AIs answer a big play at once, and the
+// bubbles popping up together reads badly)
+// the server sends one state per move: a play, then one pass per seat
+const PLAY = { cards: [3], kind: 1, key: 0, desc: '单张 2' };
+// the seat whose picture has a bubble on it (null when there is none)
+function passSeat() {
+  let found = null;
+  const visit = (el, seat) => {
+    const s = (el.dataset && el.dataset.p !== undefined) ? String(el.dataset.p) : seat;
+    if (String(el.className || '').split(' ').includes('pass-bubble')) found = s;
+    for (const c of el.children || []) visit(c, s);
+  };
+  visit(app, null);
+  return found;
+}
+let ps = 20;
+const tl = [];
+const seats1 = [];
+const t0 = Date.now();
+const sample = () => {
+  tl.push([Date.now() - t0, app.querySelectorAll('.pass-bubble').length]);
+  const s = passSeat();
+  if (s !== null && seats1[seats1.length - 1] !== s) seats1.push(s);
+};
+// the server keeps the entries of the trick (every seat that acted stays in it)
+let trick = { '0': PLAY };
+feed(state({ seq: ps++, current: 1, trick: { ...trick }, event: { type: 'play', player: 0, cards: [3] } }));
+sample();
+for (let p = 1; p <= 3; p++) {
+  await new Promise((r) => setTimeout(r, 80));
+  trick[String(p)] = { pass_: true };
+  feed(state({ seq: ps++, current: (p + 1) % 4, trick: { ...trick }, event: { type: 'pass', player: p } }));
+  sample();
+}
+const rightAfter = app.querySelectorAll('.pass-bubble').length;
+for (let i = 0; i < 45; i++) { await new Promise((r) => setTimeout(r, 100)); sample(); }
+const counts = tl.map((x) => x[1]);
+const jumps = counts.filter((c, i) => i && c > counts[i - 1] + 1).length;
+const first = tl.find((x) => x[1] > 0);
+console.log(JSON.stringify({
+  phase: 'passes', rightAfter, jumps, max: Math.max(...counts), seats: seats1,
+  firstAt: first ? first[0] : null,
+}));
+
+// ---- 9. the trick ends: the server empties the trick and the last pass comes with it —
+// the bubbles still have to come out one after another (this is where they used to pop up
+// all at once)
+let qs = 40;
+const tl2 = [];
+const seats2 = [];
+const t1 = Date.now();
+const sample2 = () => {
+  tl2.push([Date.now() - t1, app.querySelectorAll('.pass-bubble').length]);
+  const s = passSeat();
+  if (s !== null && seats2[seats2.length - 1] !== s) seats2.push(s);
+};
+let trick2 = { '0': PLAY };
+// the table is cleared between the tricks (the server empties it)
+feed(state({ seq: qs++, current: 1, trick: {} }));
+feed(state({ seq: qs++, current: 1, trick: { ...trick2 }, event: { type: 'play', player: 0, cards: [3] } }));
+sample2();
+for (let p = 1; p <= 2; p++) {
+  await new Promise((r) => setTimeout(r, 60));
+  trick2[String(p)] = { pass_: true };
+  feed(state({ seq: qs++, current: p + 1, trick: { ...trick2 }, event: { type: 'pass', player: p } }));
+  sample2();
+}
+await new Promise((r) => setTimeout(r, 60));
+feed(state({ seq: qs++, current: 0, trick: {},
+             event: { type: 'pass', player: 3, trick_end: true, leader: 0 } }));
+sample2();
+const rightAfterEnd = app.querySelectorAll('.pass-bubble').length;
+for (let i = 0; i < 45; i++) { await new Promise((r) => setTimeout(r, 100)); sample2(); }
+const counts2 = tl2.map((x) => x[1]);
+const jumps2 = counts2.filter((c, i) => i && c > counts2[i - 1] + 1).length;
+console.log(JSON.stringify({
+  phase: 'trickend', rightAfterEnd, jumps: jumps2, max: Math.max(...counts2), seats: seats2,
+}));
+
+// ---- 10. several passes in one state (a server that sends them together): they still have
+// to come out one after another
+let rs = 60;
+const tl3 = [];
+const seats3 = [];
+const t2 = Date.now();
+const sample3 = () => {
+  tl3.push([Date.now() - t2, app.querySelectorAll('.pass-bubble').length]);
+  const s = passSeat();
+  if (s !== null && seats3[seats3.length - 1] !== s) seats3.push(s);
+};
+// the table is cleared between the tricks (the server empties it)
+feed(state({ seq: rs++, current: 1, trick: {} }));
+feed(state({ seq: rs++, current: 1, trick: { '0': PLAY }, event: { type: 'play', player: 0, cards: [3] } }));
+sample3();
+await new Promise((r) => setTimeout(r, 80));
+feed(state({ seq: rs++, current: 0, trick: {
+  '0': PLAY, '1': { pass_: true }, '2': { pass_: true }, '3': { pass_: true },
+} }));
+sample3();
+for (let i = 0; i < 45; i++) { await new Promise((r) => setTimeout(r, 100)); sample3(); }
+const counts3 = tl3.map((x) => x[1]);
+const jumps3 = counts3.filter((c, i) => i && c > counts3[i - 1] + 1).length;
+console.log(JSON.stringify({
+  phase: 'together', jumps: jumps3, max: Math.max(...counts3), seats: seats3,
+}));
+
+// ---- 11. the 「过」 hangs next to the picture of the player, not in the middle of the table
+function bubblesUnder(root) {
+  let n = 0;
+  const walk = (el) => {
+    if (String(el.className || '').split(' ').includes('pass-bubble')) n++;
+    for (const c of el.children || []) walk(c);
+  };
+  for (const c of root.children || []) walk(c);
+  return n;
+}
+const bubbles = app.querySelectorAll('.pass-bubble').length;
+const inZones = app.querySelectorAll('.zone').reduce((a, z) => a + bubblesUnder(z), 0);
+const inSeats = app.querySelectorAll('.seat').reduce((a, s) => a + bubblesUnder(s), 0)
+  + app.querySelectorAll('.me-slot').reduce((a, s) => a + bubblesUnder(s), 0);
+console.log(JSON.stringify({ phase: 'where', bubbles, inZones, inSeats }));
 process.exit(0);
 """
 
@@ -615,6 +776,89 @@ def run_table(tmp_path):
         if line.startswith("{"):
             out.append(json.loads(line))
     return out
+
+
+def test_every_seat_shows_the_cards_it_has_left(tmp_path):
+    """每个人（包括自己）都在头像下面显示还剩几张牌：图标在左、数字在右。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    counts = by_phase["counts"]["countTexts"]
+    assert len(counts) == 4, counts
+    assert all(c == "27" for c in counts), counts
+
+
+def test_the_passes_come_out_one_after_another(tmp_path):
+    """别人连着过：一个一个冒出来，不要一起蹦出来（AI 对一手大牌几乎同时过）。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    p = by_phase["passes"]
+    assert p["jumps"] == 0, p              # never two at once
+    assert p["max"] == 1, p                # and only one of them is on the table
+    assert p["seats"] == ["1", "2", "3"], p   # but all three come out in the end
+    assert p["firstAt"] >= 500, p          # and the first one waits for the cards to land
+
+
+def test_the_passes_come_out_one_after_another_when_the_trick_ends(tmp_path):
+    """一墩结束（服务端把出牌区清空、最后一个「过」跟着结束事件来）：
+    气泡还是一个一个出来 —— 这里以前是一起蹦出来的。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    p = by_phase["trickend"]
+    assert p["jumps"] == 0, p
+    assert p["max"] == 1, p
+    assert p["seats"] == ["1", "2", "3"], p
+
+
+def test_several_passes_in_one_state_come_out_one_after_another(tmp_path):
+    """一口气来了好几个「过」（服务端把几手一起发过来）：还是一个一个出来。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    p = by_phase["together"]
+    assert p["jumps"] == 0, p
+    assert p["max"] == 1, p
+    assert p["seats"] == ["1", "2", "3"], p
+
+
+def test_the_previous_pass_bubble_gives_way_to_the_next_one(tmp_path):
+    """一个「过」冒出来的时候，前一个就该消失（不然两个气泡并排站在桌上，
+    新的那个还在冒出来的时候，两个叠在一起）。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    for phase in ("passes", "trickend", "together"):
+        p = by_phase[phase]
+        assert p["max"] == 1, (phase, p)          # never two bubbles on the table
+        assert p["seats"] == ["1", "2", "3"], (phase, p)   # each one had its turn
+
+
+def test_the_pass_bubbles_hang_next_to_the_picture(tmp_path):
+    """「过」的气泡挂在玩家头像旁边，不在桌面中央的出牌区里。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    w = by_phase["where"]
+    assert w["bubbles"] == 1, w            # the one who passed last
+    assert w["inZones"] == 0, w             # none of them in the middle of the table
+    assert w["inSeats"] == w["bubbles"], w  # it is next to a picture
+
+
+def test_the_plays_are_drawn_in_the_order_they_came_in(tmp_path):
+    """出牌按顺序依次展示，最新出的牌画在最上面（横屏时各家的出牌区会重叠）。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    order = by_phase["order"]["zoneOrder"]
+    # seat 0 played last (the player to act is seat 1, the one after him) => its zone is last;
+    # seat 2 played before that => its zone comes before it
+    assert order[-1] == "bottom", order
+    assert order[-2] == "top", order
+
+
+def test_the_playback_notice_stands_in_the_top_bar(tmp_path):
+    """回放的时候「录像回放中」在顶栏（和离开按钮一行），不在桌子中间。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    tag = by_phase["tag"]
+    assert tag["tagShown"] is True, tag
+    assert "录像回放中" in tag["tagText"], tag
+    assert "录像回放中" not in tag["centerText"], tag
 
 
 def test_the_table_draws_the_pause_button_of_the_playback(tmp_path):

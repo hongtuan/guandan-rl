@@ -297,7 +297,7 @@ function runSuit(w, r, cnt) {
 // Every plan is a list of spends: one entry per wild card, saying which combination it
 // completes and which card it stands for. `value` says what the plan is worth before the
 // layout is built — the ways of arranging are tried with the plans that are worth the most.
-function wildPlans(cards, level) {
+export function wildPlans(cards, level) {
   const wild = level * 4 + 1;
   const nw = cards.filter((t) => t === wild).length;
   const keep = { id: 'keep', label: '', uses: [], value: 0 };
@@ -392,12 +392,25 @@ function wildPlans(cards, level) {
   return plans;
 }
 
+// Where a bomb stands in the layout.
+//
+// The engine ranks the bombs by their size (src/moves.rs): the straight flush has power 2,
+// a bomb of five cards 1 and a bomb of four cards 0 — so the straight flush beats a bomb of
+// five cards or fewer and comes before it; a bomb of six cards or more (power 3 and up) is
+// the stronger one and comes before the straight flush.
+function bombOrder(orders, n) {
+  return n >= 6 ? orders.flush - 0.5 : orders.flush + 0.5;
+}
+
 // The groups the wild card(s) are spent on. They come out before everything else, so the
 // wild really is used for that and not for something else.
 function takeWildGroup(H, level, uses, add, orders) {
   for (const u of uses || []) {
     if (u.kind === '炸弹') {
-      add('炸弹', H.takeRank(u.rank, H.rankCount(u.rank)), orders.bomb);
+      // 只拿这个炸弹自己的牌（u.slots）：整副点数的牌都拿走的话，会把另一张配的
+      // "替身牌"也吞掉 —— 那张配要留给同花顺（同花顺就少了一张，还挂着同花顺的标签）
+      const cards = u.slots.map((t) => H.take(t));
+      add('炸弹', cards, bombOrder(orders, cards.length));
     } else if (u.kind === '同花顺') {
       add('同花顺', u.slots.map((t) => H.take(t)), orders.flush);
     } else if (u.kind === '顺子') {
@@ -656,9 +669,9 @@ export function arrangeHand(cards, level, uses) {
   if (cnt[52] === 2 && cnt[53] === 2) add('天王炸', [take(53), take(53), take(52), take(52)], 1);
   takeWildGroup(H, level, uses, add, o);
   // bombs of 6+ outrank a straight flush: keep them whole
-  for (let r = 0; r < 13; r++) if (rankCount(r) >= 6) add('炸弹', takeRank(r, rankCount(r)), o.bomb);
+  for (let r = 0; r < 13; r++) if (rankCount(r) >= 6) { const cs = takeRank(r, rankCount(r)); add('炸弹', cs, bombOrder(o, cs.length)); }
   takeStraightFlushes(H, level, groups, add, o.flush);
-  for (let r = 0; r < 13; r++) if (rankCount(r) >= 4) add('炸弹', takeRank(r, rankCount(r)), o.bomb);
+  for (let r = 0; r < 13; r++) if (rankCount(r) >= 4) { const cs = takeRank(r, rankCount(r)); add('炸弹', cs, bombOrder(o, cs.length)); }
   takeStraights(H, level, groups, add, o.straight, 1);
   takePlates(H, level, add, o.plate);
   takeTubes(H, level, add, o.tube);
@@ -683,7 +696,7 @@ function arrangeFew(cards, level, uses) {
   if (cnt[52] === 2 && cnt[53] === 2) add('天王炸', [take(53), take(53), take(52), take(52)], 1);
   takeWildGroup(H, level, uses, add, o);
   takeRunsFew(H, level, groups, add, o);
-  for (let r = 0; r < 13; r++) if (rankCount(r) >= 4) add('炸弹', takeRank(r, rankCount(r)), o.bomb);
+  for (let r = 0; r < 13; r++) if (rankCount(r) >= 4) { const cs = takeRank(r, rankCount(r)); add('炸弹', cs, bombOrder(o, cs.length)); }
   takeRest(H, level, groups, add, o);
   const str = (r) => strength(r, level);
   const top = (g) => Math.max(...g.cards.map((t) => (t >= 52 ? t - 52 + 14 : str(rankOf(t)))));
@@ -708,7 +721,7 @@ function arrangeBomb(cards, level, uses) {
   ranks.sort((a, b) => rankCount(b) - rankCount(a) || strength(b, level) - strength(a, level));
   for (const r of ranks) {
     const n = rankCount(r);
-    if (n >= 4) add('炸弹', takeRank(r, n), o.bomb);
+    if (n >= 4) { const cs = takeRank(r, n); add('炸弹', cs, bombOrder(o, cs.length)); }
     else if (n === 3) add('三张', takeRank(r, 3), o.triple);
     else if (n === 2) add('对子', takeRank(r, 2), o.pair);
     else add('单张', takeRank(r, 1), o.single);
@@ -756,7 +769,7 @@ function arrangeFlush(cards, level, uses) {
   ranks.sort((a, b) => strength(b, level) - strength(a, level));
   for (const r of ranks) {
     const n = rankCount(r);
-    if (n >= 4) add('炸弹', takeRank(r, n), o.bomb);
+    if (n >= 4) { const cs = takeRank(r, n); add('炸弹', cs, bombOrder(o, cs.length)); }
     else if (n === 3) add('三张', takeRank(r, 3), o.triple);
     else if (n === 2) add('对子', takeRank(r, 2), o.pair);
     else add('单张', takeRank(r, 1), o.single);
@@ -790,7 +803,7 @@ function arrangeRuns(cards, level, uses) {
   ranks.sort((a, b) => strength(b, level) - strength(a, level));
   for (const r of ranks) {
     const n = rankCount(r);
-    if (n >= 4) add('炸弹', takeRank(r, n), o.bomb);
+    if (n >= 4) { const cs = takeRank(r, n); add('炸弹', cs, bombOrder(o, cs.length)); }
     else if (n === 3) add('三张', takeRank(r, 3), o.triple);
     else if (n === 2) add('对子', takeRank(r, 2), o.pair);
     else add('单张', takeRank(r, 1), o.single);
@@ -968,6 +981,255 @@ function scoringGroups(groups) {
   return [...groups.filter((g) => g.kind !== '小王' && g.kind !== '大王'), merged];
 }
 
+// ---------------------------------------------------------------- 手牌牌力 (docs/card_score.md)
+//
+// The points of a hand, the way docs/card_score.md sets them down:
+//
+//   炸弹（同花顺和天王炸也算炸弹）      +4
+//   登基牌（手里最大的那张牌）           +1   （整手只加一次）
+//   钢板 / 木板（三连对）                +1
+//   逢人配                              +1   （已经在炸弹里就不重复加）
+//   赘牌：10 以下的单张、6 以下的对子     -1
+//   三带二：三同张大、或带的是小对子 → 0；否则 -1
+//
+// The points are counted on the layout that is on the table: the combinations have been
+// optimized first (that is what the arrangement does), so only the cards that could not be
+// used in anything are 赘牌.
+const POWER_BOMB = 4;
+const POWER_BOARD = 1;
+const POWER_ONE = 1;
+const POWER_CLUTTER = -1;
+// the strengths of the 10 and of the 6 (the level card is the biggest of the naturals, so it
+// is never a small card)
+const POWER_SMALL = 8;
+const POWER_SMALL_PAIR = 4;
+// the level card, A and K are big enough to carry a 三带二 on their own
+const POWER_BIG_TRIPLE = 11;
+
+// The lines that say what the points mean, by the number of cards in the hand
+// (docs/card_score.md, section four): a short hand cannot make a bomb, so the same points
+// mean something else in a hand of 8 cards than in a hand of 27.
+const POWER_LINES = [
+  { n: 8, strong: -2, weak: -4 },
+  { n: 11, strong: -1, weak: -4 },
+  { n: 14, strong: 0, weak: -3 },
+  { n: 17, strong: 1, weak: -2 },
+  { n: 20, strong: 3, weak: -1 },
+  { n: 24, strong: 6, weak: 2 },
+  { n: 27, strong: 8, weak: 4 },
+];
+
+// 强牌 / 中牌 / 弱牌 — the lines above, interpolated in between.
+export function powerRole(score, n) {
+  const lines = POWER_LINES;
+  let a = lines[0], b = lines[0];
+  if (n >= lines[lines.length - 1].n) a = b = lines[lines.length - 1];
+  else {
+    for (let i = 0; i < lines.length - 1; i++) {
+      if (n >= lines[i].n && n <= lines[i + 1].n) { a = lines[i]; b = lines[i + 1]; break; }
+    }
+  }
+  const t = a === b ? 0 : (n - a.n) / (b.n - a.n);
+  const strong = Math.round(a.strong + (b.strong - a.strong) * t);
+  const weak = Math.round(a.weak + (b.weak - a.weak) * t);
+  if (score >= strong) return '强牌';
+  if (score > weak) return '中牌';
+  return '弱牌';
+}
+
+// The points of a layout: how strong the hand is as it is laid out.
+// `groups` are the columns of the layout (the kinds are the ones of cards.js).
+export function handPower(groups, level) {
+  const wild = level * 4 + 1;
+  const items = [];
+  let score = 0;
+  let n = 0;
+  const add = (label, delta, cards) => { score += delta; items.push({ label, delta, cards }); };
+  // the biggest card of the hand: the 登基牌. Only the big joker, the small joker and the
+  // level card (when there are two of them) count — a single A is not a 登基牌.
+  let levelCount = 0;
+  for (const g of groups) for (const t of g.cards) if (t < 52 && rankOf(t) === level) levelCount++;
+  const bigOf = (t) => (t === 53 ? 4 : t === 52 ? 3 : (t < 52 && rankOf(t) === level && levelCount >= 2 ? 2 : 0));
+  let foundation = null;
+  for (const g of groups) {
+    for (const t of g.cards) {
+      const p = bigOf(t);
+      if (p && (!foundation || p > foundation.p)) foundation = { p, g };
+    }
+  }
+  for (const g of groups) {
+    n += g.cards.length;
+    const ranks = new Map();
+    for (const t of g.cards) { const r = rankOf(t); ranks.set(r, (ranks.get(r) || 0) + 1); }
+    const isBomb = g.kind === '炸弹' || g.kind === '天王炸' || g.kind === '同花顺';
+    if (isBomb) add('炸弹', POWER_BOMB, g.cards);
+    else if (g.kind === '钢板' || g.kind === '三连对') add(g.kind, POWER_BOARD, g.cards);
+    if (foundation && g === foundation.g) add('登基牌', POWER_ONE, g.cards);
+    if (g.cards.includes(wild) && !isBomb) add('逢人配', POWER_ONE, g.cards);
+    if (g.kind === '单张') {
+      const t = g.cards[0];
+      if (t < 52 && strength(rankOf(t), level) <= POWER_SMALL) add('赘牌', POWER_CLUTTER, g.cards);
+    } else if (g.kind === '对子') {
+      const t = g.cards[0];
+      if (t < 52 && strength(rankOf(t), level) <= POWER_SMALL_PAIR) add('赘牌', POWER_CLUTTER, g.cards);
+    } else if (g.kind === '三带二') {
+      let triple = null, pair = null;
+      for (const [r, c] of ranks) { if (c === 3) triple = r; else if (c === 2) pair = r; }
+      const big = triple !== null && (triple === level || strength(triple, level) >= POWER_BIG_TRIPLE);
+      const small = pair !== null && strength(pair, level) <= POWER_SMALL_PAIR;
+      if (!(big || small)) add('三带二', POWER_CLUTTER, g.cards);
+    }
+  }
+  return { score, role: powerRole(score, n), items, cards: n };
+}
+
+// The kinds that are a play of their own (the columns the arrangement makes).
+const PLAY_KINDS = ['炸弹', '天王炸', '同花顺', '钢板', '三连对', '顺子', '三带二', '三张', '对子', '单张'];
+
+// What kind of combination these cards are.
+//
+// A column can lose cards while they are played (the arrangement stays as it is), and then
+// it is no longer the kind it was: a 三带二 that lost its triple is a pair now. This names
+// the kind of what is left; null when the cards are not a combination of their own.
+export function kindOf(cards, level) {
+  const n = cards.length;
+  if (!n) return null;
+  const wild = level * 4 + 1;
+  // the jokers stand on their own
+  const jokers = cards.filter((t) => t >= 52);
+  if (jokers.length === n) {
+    if (n === 4) return '天王炸';
+    if (n === 2 && cards[0] === cards[1]) return '对子';
+    return null;
+  }
+  // the ranks and how many cards of each: the wild card counts as the level rank
+  const ranks = new Map();
+  for (const t of cards) {
+    const r = t === wild ? level : (t >> 2);
+    ranks.set(r, (ranks.get(r) || 0) + 1);
+  }
+  const list = [...ranks.entries()];
+  if (list.length === 1) {
+    if (n === 1) return '单张';
+    if (n === 2) return '对子';
+    if (n === 3) return '三张';
+    if (n >= 4) return '炸弹';
+    return null;
+  }
+  if (n === 5) {
+    // a full house: three of one rank and two of another
+    const counts = list.map(([, c]) => c).sort((a, b) => b - a);
+    if (counts[0] === 3 && counts[1] === 2) return '三带二';
+    // a straight or a straight flush: five ranks in a row (A2345 and 10JQKA are the two
+    // that wrap, the engine's own windows)
+    const window = WINDOWS.find((w) => list.every(([r]) => w.includes(r)));
+    if (!window) return null;
+    const suits = new Set(cards.filter((t) => t < 52).map((t) => t & 3));
+    return suits.size === 1 ? '同花顺' : '顺子';
+  }
+  if (n === 6) {
+    // two triples in a row (钢板) or three pairs in a row (三连对)
+    const counts = list.map(([, c]) => c);
+    if (list.length === 2 && counts.every((c) => c === 3)) {
+      return PLATE_WINDOWS.some((w) => list.every(([r]) => w.includes(r))) ? '钢板' : null;
+    }
+    if (list.length === 3 && counts.every((c) => c === 2)) {
+      return TUBE_WINDOWS.some((w) => list.every(([r]) => w.includes(r))) ? '三连对' : null;
+    }
+    return null;
+  }
+  return null;
+}
+
+// The frozen arrangement: the columns keep their order and only lose the cards that were
+// played. `cards` are the cards that are still in the hand; `miss` are the cards that no
+// column took (there should be none).
+export function shrinkGroups(groups, cards, level) {
+  const left = new Map();
+  for (const t of cards) left.set(t, (left.get(t) || 0) + 1);
+  const out = [];
+  for (const g of groups) {
+    const keep = [];
+    for (const t of g.cards) {
+      const n = left.get(t) || 0;
+      if (n <= 0) continue;
+      left.set(t, n - 1);
+      keep.push(t);
+    }
+    if (!keep.length) continue;
+    // the kind may no longer be the one it was: a 三带二 that lost its triple is a pair now,
+    // and cards that are not a combination of their own get no name at all
+    let kind = g.kind;
+    if (keep.length !== g.cards.length && PLAY_KINDS.includes(g.kind)) {
+      kind = kindOf(keep, level);
+    }
+    out.push({ kind, cards: keep });
+  }
+  const miss = [];
+  for (const [t, n] of left) for (let i = 0; i < n; i++) miss.push(t);
+  return { groups: out, miss };
+}
+
+// Does the arrangement cover all these cards? A card that it does not cover is a card that
+// showed up out of nowhere (the tribute) — the arrangement is out of date then.
+export function groupsCover(groups, cards) {
+  const have = new Map();
+  for (const g of groups) for (const t of g.cards) have.set(t, (have.get(t) || 0) + 1);
+  for (const t of cards) {
+    const n = have.get(t) || 0;
+    if (n <= 0) return false;
+    have.set(t, n - 1);
+  }
+  return true;
+}
+
+// The points of a layout in one line: how much is positive and how much is negative, and
+// what the points are for（炸弹×2 +8、三连对 +1、赘牌 -1）.
+export function powerSummary(power) {
+  const m = new Map();
+  let pos = 0, neg = 0;
+  for (const it of (power && power.items) || []) {
+    const e = m.get(it.label) || { n: 0, delta: it.delta };
+    e.n++;
+    m.set(it.label, e);
+    if (it.delta > 0) pos += it.delta; else neg += it.delta;
+  }
+  const parts = [];
+  for (const [label, e] of m) {
+    const sum = e.delta * e.n;
+    parts.push((e.n > 1 ? T(label) + '×' + e.n : T(label)) + ' ' + (sum > 0 ? '+' : '') + sum);
+  }
+  return { pos, neg, parts, text: parts.join('、') };
+}
+
+// The frozen arrangement.
+//
+// It is worked out when the player arranges (or changes the way of arranging, or groups
+// cards by hand) and then it stays as it is: while the cards are played the columns only
+// lose the cards that were played, in the order they were arranged in. A new arrangement is
+// only made when the key changed — the key says what the arrangement was made for (the way
+// of arranging and the cards the player grouped by hand) — or when a card shows up that the
+// arrangement does not cover (the tribute changes the hand at the root).
+//
+// `frozen` is the arrangement in force ({key, groups}), `cards` are the cards the
+// arrangement is about.
+export function frozenArrange(frozen, key, planId, cards, level) {
+  if (frozen && frozen.key === key && groupsCover(frozen.groups, cards)) return frozen;
+  const groups = arrangeWith(planId, cards, level).map((g) => ({ kind: g.kind, cards: g.cards.slice() }));
+  // the cards that no column took become a column of their own: then the arrangement covers
+  // the whole hand, and a card that shows up later is a sign that it is out of date
+  const taken = new Map();
+  for (const g of groups) for (const t of g.cards) taken.set(t, (taken.get(t) || 0) + 1);
+  const miss = [];
+  for (const t of cards) {
+    const n = taken.get(t) || 0;
+    if (n > 0) { taken.set(t, n - 1); continue; }
+    miss.push(t);
+  }
+  if (miss.length) groups.push({ kind: '单张', cards: sortCards(miss, level, true) });
+  return { key, groups };
+}
+
 // The ways to arrange a hand on offer. Each one lays the cards out differently.
 //
 //   多炸弹   按点数聚拢：炸弹排最前，三张、对子依次，看哪些点数差一张成炸弹
@@ -1099,7 +1361,13 @@ export function arrangeCandidates(cards, level) {
     byPlan.set(mode.id, best);
   }
   const out = [];
-  for (const c of [...byPlan.values()].sort((a, b) => (b.score - a.score) || (a.groups.length - b.groups.length))) {
+  // the strength of the hand each way of arranging leaves (docs/card_score.md): the ways are
+  // ranked by it, and the best one is the one the player gets by default
+  for (const c of byPlan.values()) {
+    c.pw = handPower(c.groups, level);
+    c.power = c.pw.score;
+  }
+  for (const c of [...byPlan.values()].sort((a, b) => (b.power - a.power) || (b.score - a.score) || (a.groups.length - b.groups.length))) {
     // every way of arranging stays on offer, even when two of them give the same columns
     // for this hand: the player asked for a way of arranging, not for a set of layouts
     out.push(c);

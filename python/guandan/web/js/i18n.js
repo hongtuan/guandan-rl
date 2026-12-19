@@ -38,6 +38,8 @@ const CORE = {
   '花色': 'By suit', '大牌': 'Big cards', '中牌': 'Mid cards', '小牌': 'Small cards',
   '·炸弹': '·bomb', '·同花顺': '·flush', '·顺子': '·run',
   '小王': 'Small joker', '大王': 'Big joker',
+  // the points of a hand (docs/card_score.md)
+  '登基牌': 'Foundation card', '赘牌': 'Clutter', '逢人配': 'Wild card',
   // scoring options (scoring.py / android room.rs)
   '标准倍数': 'Standard multiplier',
   '6 张及以上炸弹、同花顺、天王炸每出一个翻一倍，封顶 16 倍': 'Each bomb of 6+ cards, straight flush or joker bomb doubles the score, up to 16×',

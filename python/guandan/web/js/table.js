@@ -1,4 +1,4 @@
-import { cardEl, columns, withIds, sortCards, playCards, miniRow, cardName, RANKS, SUITS, rankOf, arrangeCandidates, arrangeWith, arrangedCards, cardCounter, straightFlushes, suitSvg, PLAY_COLUMNS, playedKinds } from './cards.js';
+import { cardEl, columns, withIds, sortCards, playCards, miniRow, cardName, RANKS, SUITS, rankOf, arrangeCandidates, arrangedCards, cardCounter, straightFlushes, suitSvg, PLAY_COLUMNS, playedKinds, handPower, powerSummary, shrinkGroups, frozenArrange } from './cards.js';
 import { tributeBox } from './tribute.js';
 import { openReview } from './history.js';
 import { sound } from './sound.js';
@@ -41,6 +41,14 @@ export function mountTable(app, roomId, watch) {
     sel: new Set(), desc: true, reveal: false, hints: null, hintsSeq: -1,
     arrange: pref.get('arrange', false), counter: pref.get('counter', false), stats: pref.get('stats', false), custom: [], sfPick: {},
     planId: pref.get('arrangePlan', ''),
+    arranged: null,   // the frozen arrangement: {key, groups} — see arrangedGroups()
+    passQueue: [],    // the seats whose 过 bubble is waiting for its turn
+    passDone: {},     // the seats whose 过 bubble is already out (this trick)
+    passAt: 0,        // when the next 过 bubble may show
+    passTimer: null,  // the timer that lets the next bubble out
+    passMark: {},     // the seats whose 过 bubble is on the table right now (by seat number)
+    passLast: -1,     // the seat whose 过 bubble is on the table (the one who passed last)
+    zoneOrder: '',    // the order the plays were drawn in (the zones are stacked in it)
     held: null, heldTimer: null, offset: 0, lastTick: -1, raf: 0, busy: false,
     reviewKey: null, resultShown: null, modal: null, layout: null, lastTurnKey: null,
     reviewModal: null,   // the 复盘 window of the round that just ended
@@ -85,10 +93,22 @@ export function mountTable(app, roomId, watch) {
     }).catch(() => {});
   }
   const counterEl = h('div', { class: 'counter', title: T('记牌器：其他三家手里还剩的牌（不含已出的牌和你的手牌）') });
-  const topbar = h('div', { class: 'topbar' }, backBtn, h('div', { class: 'grow' }, lvBox), meta, redealBtn, replayBtn, pauseBtn, tapeBtn, closeBtn, fullBtn, helpBtn, soundBtn, counterEl);
+  // The playback notice stands in the top bar next to the 离开 button: in the middle of the
+  // table it covered the plays, and in landscape the table is short.
+  const tapeTag = h('span', { class: 'tape-tag', role: 'status', style: { display: 'none' } },
+    h('span', { class: 'full' }, T('录像回放中')), h('span', { class: 'short' }, T('回放')));
+  const topbar = h('div', { class: 'topbar' }, backBtn, tapeTag, h('div', { class: 'grow' }, lvBox), meta, redealBtn, replayBtn, pauseBtn, tapeBtn, closeBtn, fullBtn, helpBtn, soundBtn, counterEl);
   const board = h('div', { class: 'board' });
   const seatEls = DIR.map((d) => h('div', { class: `seat ${d}` }));
   const zoneEls = DIR.map((d) => h('div', { class: `zone ${d}` }));
+  // The picture of a player and the 「过」 that hangs next to it. The wrapper is built once
+  // (the picture inside it is new every time — the seat is drawn again on every state),
+  // the pill is put in and taken out again: it belongs to the player who passed.
+  const avWraps = DIR.map(() => h('div', { class: 'av-wrap' }));
+  const passMarks = DIR.map(() => {
+    const bubble = h('div', { class: 'pass-bubble' }, T('过'));
+    return { mark: h('div', { class: 'pass-mark' }, bubble), bubble };
+  });
   const centerMsg = h('div', { class: 'center-msg' });
   // the player's own chip (the avatar and the name) moves in here while it is their turn, so
   // that it stands right in front of the action buttons
@@ -222,21 +242,60 @@ export function mountTable(app, roomId, watch) {
     if (newRound) {
       S.sel.clear();
       S.custom = [];
+      S.arranged = null;   // a new round: the arrangement is worked out again
       S.hints = null;
       S.held = null;
       if (S.modal) { S.modal.close(); S.modal = null; }
       if (S.reviewModal) { S.reviewModal.close(); S.reviewModal = null; }
       S.resultShown = null;
+      S.passQueue = [];           // a new round: the bubbles of the old one are gone
+      S.passDone = {};
+      S.passMark = {};
+      S.passLast = -1;
+      clearTimeout(S.passTimer);
+      S.passTimer = null;
+      S.passAt = 0;
     }
     if (isNew && prev && ev.type === 'play') S.sel.clear();
     if (S.hints && (s.current !== you() || s.seq !== S.hintsSeq)) S.hints = null;
+    // The passes of a trick are shown one after another (see releasePass): the AIs often
+    // pass at the same time — they answer a big play at once — and the bubbles popping up
+    // together reads badly.
+    // The *event* says what happened. The trick on the server cannot be used for this:
+    // it is emptied when the trick is over (the last pass is not even in it any more) and
+    // a seat's entry is overwritten when he plays again — so two states cannot be compared.
+    if (isNew) {
+      const before = (prev && prev.trick) || {};
+      if (ev.type === 'pass' && ev.player != null) queuePass(ev.player);
+      if (ev.type === 'play') {
+        // a play: the passes that follow wait for the cards to land
+        S.passAt = Math.max(S.passAt, Date.now() + PASS_AFTER_PLAY);
+        if (!Object.keys(before).length) {
+          // a new trick (the table was empty): the bubbles of the old one are gone
+          S.passDone = {};
+          S.passQueue = [];
+          S.passLast = -1;
+        }
+      }
+    }
+    // a pass that is on the table but has no bubble yet (several moves in one state)
+    for (const k of Object.keys(s.trick || {})) {
+      const t = s.trick[k];
+      if (t && t.pass_) queuePass(+k);
+    }
+    if (S.passQueue.length && !S.passTimer) S.passTimer = setTimeout(releasePass, 0);
     // keep the finished trick visible for a moment
     if (isNew && ev.trick_end && prev) {
       const keep = { ...(prev.trick || {}) };
-      keep[String(ev.player)] = { pass_: true };
+      // the trick ends with the last pass (everybody else passed) or with a play (the
+      // player went out) — the server empties the trick, so the last move is put back
+      if (ev.type === 'pass') keep[String(ev.player)] = { pass_: true };
+      else if (ev.cards) keep[String(ev.player)] = { cards: ev.cards, kind: ev.kind, key: ev.key, desc: ev.desc };
       S.held = keep;
       clearTimeout(S.heldTimer);
-      S.heldTimer = setTimeout(() => { S.held = null; renderZones(); }, 1100);
+      // the bubbles that are still queued need the trick to stay on the table
+      const wait = Math.max(0, S.passAt - Date.now()) + S.passQueue.length * PASS_GAP + 500;
+      S.heldTimer = setTimeout(() => { S.held = null; renderSeats(); renderZones(); }, Math.max(1100, wait));
       if (ev.jiefeng) toast(T('接风：{name} 获得出牌权', { name: nameOf(ev.leader) }));
     } else if (isNew && ev.type === 'play') {
       S.held = null;
@@ -336,6 +395,7 @@ export function mountTable(app, roomId, watch) {
     // only the host may deal again or play the round once more
     // 受限的游客（没微信登录）：重新发牌和重玩这局不给用 —— 按钮直接不出现
     // 录像回放时也不给：这一局不是自己打的，发牌/重玩对它没有意义
+    tapeTag.style.display = s.tape ? '' : 'none';
     const may = s.status === 'playing' && S.canManage && !s.limited && !s.tape;
     redealBtn.style.display = may ? '' : 'none';
     replayBtn.style.display = may ? '' : 'none';
@@ -355,6 +415,7 @@ export function mountTable(app, roomId, watch) {
     pauseBtn.style.display = 'none';
     seatEls.forEach((e) => e.replaceChildren());
     zoneEls.forEach((e) => e.replaceChildren());
+    S.passMark = {};             // the bubbles of the old round are gone with the seats
     actionbar.replaceChildren();
     toolsEl.replaceChildren();
     hand.replaceChildren();
@@ -412,6 +473,9 @@ export function mountTable(app, roomId, watch) {
       const avText = st.kind === 'ai' ? T((st.name || 'AI').slice(-1)) : (tr(st.name) || '?').slice(0, 1);
       const av = h('div', { class: 'avatar' + (st.kind === 'ai' ? ' ai' : '') }, avText);
       if (isTurn && s.deadline) av.appendChild(ringSvg());
+      // the picture stands in a wrapper of its own: the 「过」 hangs next to it
+      const avWrap = avWraps[r];
+      avWrap.replaceChildren(av);
       // the finishing badge stamps in once; later renders keep it still
       const bkey = `${s.match_no}-${s.round_no}-${p}`;
       S.badges = S.badges || new Set();
@@ -425,9 +489,10 @@ export function mountTable(app, roomId, watch) {
       const cnt = s.counts[p];
       const info = h('div', { class: 'info' },
         h('div', { class: 'nm', title: tr(st.name) }, tr(st.name) + (r === 0 && you() >= 0 && st.name !== '我' ? T('（你）') : '')),
-        r === 0 ? null : inlineBadge ? badge : h('div', { class: 'count' + (cnt > 0 && cnt <= 6 ? ' low' : '') }, h('i', { class: 'cb' }), String(cnt)),
+        // 每个人（包括自己）都显示还剩几张：图标在左、数字在右
+        inlineBadge ? badge : h('div', { class: 'count' + (cnt > 0 && cnt <= 6 ? ' low' : '') }, h('i', { class: 'cb' }), String(cnt)),
         st.kind === 'human' && !st.connected ? h('div', { class: 'off' }, s.paused || s.status !== 'playing' ? T('离线') : T('离线 · 等待中')) : null);
-      const kids = [av];
+      const kids = [avWrap];
       // what the AI decided and why: a button next to its avatar
       // 回放时也给：按钮下面看的是录像里 AI 当时的决策（不是这一局的）
       const taped = s.tape && (s.tape_ai || []).includes(p);
@@ -446,6 +511,18 @@ export function mountTable(app, roomId, watch) {
         const row = miniRow(arrangedCards(vis, s.level), s.level, 'm');
         if (band) openSlots[3 - r].appendChild(row); else kids.push(row);
       }
+      // The 「过」 of this player: it hangs next to his picture, not in the middle of the
+      // table. The pill is put in and taken out again (the seat is drawn again on every
+      // state) — so the animation must not start over every time: it plays when the
+      // bubble appears.
+      const passed = passShown(p);
+      const mark = passMarks[r];
+      mark.bubble.classList.remove('pop');
+      if (passed) {
+        if (!S.passMark[p]) mark.bubble.classList.add('pop');
+        kids.push(mark.mark);
+      }
+      S.passMark[p] = passed;
       // The player's own chip stands in front of the action buttons while it is their turn:
       // it is then clear whose turn it is, and the gap between them is the gap between the
       // buttons. Otherwise it stays in its place at the bottom of the table.
@@ -490,6 +567,47 @@ export function mountTable(app, roomId, watch) {
     document.body.style.setProperty('--toast-bottom', `${Math.max(0, Math.round(window.innerHeight - br.bottom + 2))}px`);
   }
 
+  // The passes of a trick come out one after another: the AIs answer a big play at the same
+  // time, and the bubbles popping up together reads badly. Each bubble waits until the one
+  // before it has had its turn.
+  const PASS_GAP = 900;          // between two bubbles (the pop takes 350ms of it)
+  const PASS_AFTER_PLAY = 700;   // after a play (the cards fly in for that long)
+
+  // Does the player have a 「过」 bubble on the table right now? Only the player who passed
+  // last has one: the bubble of the one before him gives way to the new one, or the two of
+  // them would stand next to each other on the table (user 2026-12-19).
+  function passShown(p) {
+    const s = S.s;
+    if (!s) return false;
+    if (p !== S.passLast) return false;
+    const trick = S.held || s.trick || {};
+    const t = trick[String(p)];
+    if (!t || !t.pass_) return false;
+    return !S.passQueue.includes(p);
+  }
+
+  // A seat that passes waits for its turn: the bubble is only drawn once it is let out.
+  function queuePass(p) {
+    if (S.passDone[p] || S.passQueue.includes(p)) return;
+    S.passQueue.push(p);
+  }
+
+  function releasePass() {
+    S.passTimer = null;
+    const s = S.s;
+    if (!s) { S.passQueue = []; return; }
+    if (!S.passQueue.length) return;
+    const wait = Math.max(0, S.passAt - Date.now());
+    if (wait > 0) { S.passTimer = setTimeout(releasePass, wait); return; }
+    const p = S.passQueue.shift();   // this bubble may show now
+    S.passDone[p] = true;
+    S.passLast = p;      // his bubble is the one on the table: the one before it gives way
+    S.passAt = Date.now() + PASS_GAP;
+    renderSeats();    // the bubble hangs next to the picture of the player
+    renderZones();
+    if (S.passQueue.length) S.passTimer = setTimeout(releasePass, PASS_GAP);
+  }
+
   function renderZones() {
     const s = S.s;
     const trick = S.held || s.trick || {};
@@ -503,10 +621,35 @@ export function mountTable(app, roomId, watch) {
         // keep my zone visible but small when it's my turn
       }
       if (!t) { z.replaceChildren(); continue; }
-      if (t.pass_) { z.replaceChildren(h('div', { class: 'pass-bubble' }, T('过'))); continue; }
+      if (t.pass_) {
+        // the 「过」 hangs next to the picture of the player (see renderSeats) — the place
+        // where the cards are played stays empty
+        z.replaceChildren();
+        continue;
+      }
       const row = h('div', { class: 'cards' });
       for (const c of playCards(t.cards, s.level, t.kind, t.key)) row.appendChild(cardEl(c, { level: s.level, size: 'p' }));
       z.replaceChildren(row, h('div', { class: 'desc' }, tr(t.desc)));
+    }
+    // The plays are drawn in the order they came in, and the newest one last: in landscape
+    // the zones can overlap, and the play that came last must not be covered by the one
+    // before it. (The trick is a map on the server and a map has no order — the order comes
+    // from the seat numbers: the player to act is the one after the last play, so the play
+    // that is further back from him is the older one.)
+    const cur = s.current;
+    // how many steps back from the player to act a play was made: the bigger the number,
+    // the older the play. (A play of the player to act himself can only be the oldest one —
+    // he led the trick and the table is still showing it.)
+    const back = (p) => { const d = (cur - p + 4) % 4; return d === 0 ? 4 : d; };
+    const order = Object.keys(trick).map(Number)
+      .sort((a, b) => back(b) - back(a));   // the oldest first
+    const key = order.join(',');
+    if (key !== S.zoneOrder) {
+      S.zoneOrder = key;
+      for (const p of order) {
+        const z = zoneEls[relOf(p)];
+        if (z) board.appendChild(z);   // moving it puts it on top of the ones before it
+      }
     }
   }
 
@@ -514,7 +657,6 @@ export function mountTable(app, roomId, watch) {
     const s = S.s;
     centerMsg.style.pointerEvents = 'none';
     const parts = [];
-    if (s.tape) parts.push(T('录像回放中'));
     if (s.phase === 0) {
       const pr = s.pending_returns[0];
       if (pr) {
@@ -650,7 +792,7 @@ export function mountTable(app, roomId, watch) {
       // looking at the partner's hand: it can be arranged and sorted like your own, nothing else
       const arranged = S.arrange;
       L.push(h('button', { class: 'btn small' + (arranged ? ' primary' : ''),
-        onclick: () => { S.arrange = !arranged; pref.set('arrange', S.arrange); renderHand(); renderActions(); } }, arranged ? T('恢复') : T('一键理牌')));
+        onclick: () => { S.arrange = !arranged; S.arranged = null; pref.set('arrange', S.arrange); renderHand(); renderActions(); } }, arranged ? T('恢复') : T('一键理牌')));
       if (arranged) L.push(...planButtons(cards, s.level));
       else L.push(h('button', { class: 'btn small', onclick: () => { S.desc = !S.desc; renderHand(); renderActions(); } }, S.desc ? T('大→小') : T('小→大')));
       M.push(h('span', { class: 'mate-tag', role: 'status' }, h('i', { class: 'eye' }), T('正在查看队友 {name} 的手牌', { name: nameOf(mate) })));
@@ -659,9 +801,23 @@ export function mountTable(app, roomId, watch) {
       L.push(h('button', { class: 'btn small' + (arranged ? ' primary' : ''), title: arranged ? T('恢复按点数排列') : T('把炸弹、同花顺、顺子、三带二等组合各放一列（双击一列可整列选中），再可换一种理法'),
         onclick: () => {
           if (arranged) { S.arrange = false; S.custom = []; } else S.arrange = true;
+          S.arranged = null;   // the arrangement is worked out again
           pref.set('arrange', S.arrange); S.sel.clear(); renderHand(); renderActions();
         } }, arranged ? T('恢复') : T('一键理牌')));
-      if (arranged) L.push(...planButtons(cards, s.level));
+      if (arranged) {
+        L.push(...planButtons(cards, s.level));
+        // how strong the hand is as it is laid out (docs/card_score.md)
+        const pw = handPowerNow(cards);
+        if (pw) {
+          const sum = powerSummary(pw);
+          L.push(h('span', {
+            class: 'power' + (pw.role === '强牌' ? ' strong' : pw.role === '弱牌' ? ' weak' : ''),
+            title: T('这手牌：牌力 {n}（正分 {pos}、负分 {neg}）', { n: pw.score, pos: sum.pos, neg: sum.neg })
+              + (sum.text ? '：' + sum.text : '')
+              + T('（docs/card_score.md 的记分）'),
+          }, h('b', {}, String(pw.score)), T(pw.role)));
+        }
+      }
       else L.push(h('button', { class: 'btn small', onclick: () => { S.desc = !S.desc; renderHand(); renderActions(); } }, S.desc ? T('大→小') : T('小→大')));
       const sf = h('span', { class: 'sfpick', title: T('选出这个花色的同花顺（再点换下一个）') }, h('span', { class: 'lab' }, isEn ? 'Str. flush' : '同花顺'));
       for (let su = 0; su < 4; su++) {
@@ -706,22 +862,36 @@ export function mountTable(app, roomId, watch) {
     toolsEl.classList.toggle('blank', !(L.length || M.length || R.length));
   }
 
-  // The layouts on offer for this hand: the three that fit it best. Switching only reorders the
-  // display; the cards the player has picked stay picked.
+  // The layouts on offer for this hand. Switching only reorders the display; the cards the
+  // player has picked stay picked.
   function planButtons(cards, level) {
     const cands = arrangeCandidates(cards, level);
     if (!cands.find((c) => c.id === S.planId) && cands.length) {
       S.planId = cands[0].id;
       pref.set('arrangePlan', S.planId);
     }
-    // the buttons keep the fixed order of the ways of arranging, so that the player learns
-    // where each one is instead of hunting for it
-    const shown = [...cands].sort((a, b) => a.order - b.order);
-    return [h('span', { class: 'plans' }, ...shown.map((c) => h('button', {
+    // the buttons are ranked by the strength of the hand the way of arranging leaves
+    // (docs/card_score.md): the strongest one comes first and is the one that is picked by
+    // default. The number on the button is that strength.
+    const shown = [...cands].sort((a, b) => (b.power - a.power) || (b.score - a.score) || (a.order - b.order));
+    return [h('span', { class: 'plans' }, ...shown.map((c) => {
+      // the hint says how strong the hand is and where the points are: the positive ones and
+      // the negative ones, and what they are for
+      const sum = powerSummary(c.pw);
+      const tip = T('{name}：牌力 {n}（正分 {pos}、负分 {neg}）', { name: T(c.label) + T(c.wild), n: c.power, pos: sum.pos, neg: sum.neg })
+        + (sum.text ? '：' + sum.text : '');
+      return h('button', {
       class: 'btn small' + (c.id === S.planId ? ' primary' : ''),
-      title: T('换一种理牌方式'),
-      onclick: () => { S.planId = c.id; pref.set('arrangePlan', c.id); renderHand(); renderActions(); },
-    }, T(c.label) + T(c.wild))))];
+      title: tip,
+      onclick: () => {
+        S.planId = c.id;
+        pref.set('arrangePlan', S.planId);
+        S.arranged = null;   // a new way of arranging: the columns are worked out again
+        renderHand();
+        renderActions();
+      },
+    }, T(c.label) + T(c.wild), h('span', { class: 'sc' }, String(c.power)));
+    }))];
   }
 
   function groupSelected() {
@@ -731,6 +901,7 @@ export function mountTable(app, roomId, watch) {
     for (const t of types) take[t] = (take[t] || 0) + 1;
     S.custom = S.custom.map((g) => g.filter((t) => { if (take[t] > 0) { take[t]--; return false; } return true; })).filter((g) => g.length);
     S.custom.push(types);
+    S.arranged = null;   // the player took the hand apart: the columns are worked out again
     S.sel.clear();
     renderHand();
     renderActions();
@@ -796,37 +967,69 @@ export function mountTable(app, roomId, watch) {
     return { cw, ch, sx, sy, per, stacks, rowTop, height, width };
   }
 
-  // Columns to show: manual groups (理牌 on selected cards) first, then the rest either as
-  // combinations (一键理牌) or by rank.
-  function handColumns(cards) {
+  // ------------------------------------------------------------ the frozen arrangement
+  //
+  // The arrangement is worked out once — when the player arranges, changes the way of
+  // arranging, or groups cards by hand — and then it stays as it is: while the cards are
+  // played, the columns only lose the cards that were played, in the order they were
+  // arranged in. A new arrangement is only made when the player asks for one (that is what
+  // the player expects: what is arranged stays arranged), or when a card shows up that the
+  // arrangement does not cover (the tribute changes the hand at the root).
+  const arrangeKey = () => `${mateSeat()}|${S.planId}|${JSON.stringify(S.custom)}`;
+
+  // The columns as they are now: the manual groups (理牌 on the selected cards) first, then
+  // the arranged ones. Also the strength of the hand as it is laid out (docs/card_score.md).
+  function arrangedGroups(cards) {
     const s = S.s;
     const left = {};
     for (const t of cards) left[t] = (left[t] || 0) + 1;
-    const cols = [];
-    const kinds = [];
+    const groups = [];
     const custom = [];
     for (const g of S.custom) {
       const got = [];
       for (const t of g) if (left[t] > 0) { left[t]--; got.push(t); }
-      if (got.length) { custom.push(got); cols.push(sortCards(got, s.level, true)); kinds.push(got.length > 1 ? T('自选') : null); }
+      if (got.length) { custom.push(got); groups.push({ kind: '自选', cards: got }); }
     }
     S.custom = custom;
     const rest = [];
     for (const [t, k] of Object.entries(left)) for (let i = 0; i < k; i++) rest.push(+t);
-    if (S.arrange) {
-      for (const g of arrangeWith(S.planId, rest, s.level)) { cols.push(g.cards); kinds.push(g.cards.length > 1 ? T(g.kind) : null); }
-      // the cards that no column took are shown anyway: the hand must show every card
-      const taken = new Map();
-      for (const c of cols) for (const t of c) taken.set(t, (taken.get(t) || 0) + 1);
-      const miss = [];
-      for (const t of rest) {
-        const n = taken.get(t) || 0;
-        if (n > 0) { taken.set(t, n - 1); continue; }
-        miss.push(t);
-      }
-      if (miss.length) { cols.push(sortCards(miss, s.level, true)); kinds.push(null); }
-    } else {
+    if (!S.arrange) return { groups, rest, power: null };
+    // the arrangement in force: it only changes when the player asks for it (a new way of
+    // arranging, or cards grouped by hand) or when a card shows up that it does not cover
+    S.arranged = frozenArrange(S.arranged, arrangeKey(), S.planId, rest, s.level);
+    // the columns, with the cards that were played taken out
+    const sh = shrinkGroups(S.arranged.groups, rest, s.level);
+    for (const g of sh.groups) groups.push(g);
+    return { groups, rest: sh.miss, power: handPower(groups, s.level) };
+  }
+
+  // The strength of the hand as it is laid out (docs/card_score.md); null when the hand is
+  // not arranged — there is no layout to count then.
+  function handPowerNow(cards) {
+    return arrangedGroups(cards).power;
+  }
+
+  // Columns to show: manual groups (理牌 on selected cards) first, then the rest either as
+  // combinations (一键理牌) or by rank.
+  function handColumns(cards) {
+    const s = S.s;
+    const { groups, rest } = arrangedGroups(cards);
+    const cols = [];
+    const kinds = [];
+    for (const g of groups) {
+      // the arranged columns keep their order (a straight has to stay 4-5-6-7-8), only the
+      // manual ones are sorted
+      const cs = g.kind === '自选' ? sortCards(g.cards, s.level, true) : g.cards;
+      cols.push(cs);
+      kinds.push(cs.length > 1 ? T(g.kind) : null);
+    }
+    if (!S.arrange) {
+      // not arranged: the rest of the hand is shown by rank
       for (const c of columns(rest, s.level, S.desc)) { cols.push(c); kinds.push(null); }
+    } else if (rest.length) {
+      // the cards that no column took are shown anyway: the hand must show every card
+      cols.push(sortCards(rest, s.level, true));
+      kinds.push(null);
     }
     return { cols, kinds };
   }
