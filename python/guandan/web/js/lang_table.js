@@ -351,7 +351,7 @@ export default {
   '手上没有牌桌，先开一桌吧': 'No table at hand — open one first',
   '最终排名：{r}': 'Final ranking: {r}',
   '{p} {d}': '{p} {d}',
-  '对战回放中': 'Playing back a battle',
+  '对战回放': 'Playing back a battle',
   '回放': 'Playback',
   '回放中…': 'Playing back…',
   '每一局牌结束时，自动在服务器的 playHistory 目录里存一个文件，之后可以导入复盘。': 'Every round is saved as a file in the playHistory folder on the server, so you can review it later.',

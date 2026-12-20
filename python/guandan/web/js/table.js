@@ -129,7 +129,7 @@ export function mountTable(app, roomId, watch) {
   // the top bar): on the left it was covered by the card counter's panel, and in the middle
   // of the table it covered the plays.
   const tapeTag = h('span', { class: 'tape-tag', role: 'status', style: { display: 'none' } },
-    h('span', { class: 'full' }, T('对战回放中')), h('span', { class: 'short' }, T('回放')));
+    h('span', { class: 'full' }, T('对战回放')), h('span', { class: 'short' }, T('回放')));
   const topbar = h('div', { class: 'topbar' }, backBtn, h('div', { class: 'grow' }, lvBox, tapeTag), meta, redealBtn, replayBtn, pauseBtn, tapeBtn, closeBtn, fullBtn, helpBtn, soundBtn, counterEl);
   const board = h('div', { class: 'board' });
   const seatEls = DIR.map((d) => h('div', { class: `seat ${d}` }));
@@ -1617,18 +1617,20 @@ export function mountTable(app, roomId, watch) {
     // history arrives — the columns of the hand the round started with)
     const { groups, miss } = handColumnsOf(handSeat(), cards, s.level);
     const width = Math.max(200, handWrap.clientWidth - 16);
-    const { rows, adv } = splitRows(groups, width, cardWidth(handWrap));
+    // 底部这手牌**放大到出牌区那么大**（用户 2026-12-20）：牌距和行宽都按那个
+    // 大小算 —— CSS 里 .replay-hand 把 --mcw / --mch 换成了出牌区的大小。
+    const { rows, adv } = splitRows(groups, width, cardWidth(handReplay));
     const lines = [];
     for (const cols of rows) {
       const line = h('div', { class: 'mini-row' });
       line.style.setProperty('--adv', `${adv}px`);
-      for (const el of columnCards(cols, s.level, { end: true })) line.appendChild(el);
+      for (const el of columnCards(cols, s.level, { end: true, size: 'p' })) line.appendChild(el);
       lines.push(line);
     }
     // the cards that no column took (the tribute moved one): they go on the last line
     if (miss.length) {
       const line = lines[lines.length - 1] || h('div', { class: 'mini-row' });
-      for (const t of miss) line.appendChild(cardEl(t, { level: s.level, size: 'm' }));
+      for (const t of miss) line.appendChild(cardEl(t, { level: s.level, size: 'p' }));
       if (!lines.length) lines.push(line);
     }
     handReplay.replaceChildren(...lines);

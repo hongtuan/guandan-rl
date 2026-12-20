@@ -522,7 +522,11 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 /* 录像回放：底部这手牌**另起一个盒子**，和其它三家一样摊成两行。
    玩牌界面那套（竖着叠的牌列、拖拽选牌、换理法）在回放里一个都用不上 ——
    回放的理法是定的：从出牌历史逆推出来的那一套。 */
-.hand-wrap > .replay-hand { display: none; }
+/* 底部那家（南家）手里剩下的牌：**放大到出牌区那么大**（--pcw / --pch）。
+   其它三家的手牌不变（还是座位上那种小牌：--mcw / --mch）。
+   这里把 --mcw / --mch 换成出牌区的大小 ⇒ 牌距（--adv）和行宽都按那个大小算
+   （前端按 --mcw 算行数，replay.js::splitRows）。 */
+.hand-wrap > .replay-hand { display: none; --mcw: var(--pcw); --mch: var(--pch); }
 .hand-wrap.replay > .hand { display: none; }
 .hand-wrap.replay > .replay-hand { display: flex; max-width: 100%; width: 100%; }
 /* after going out: the partner's hand is shown where your own was, marked as theirs */

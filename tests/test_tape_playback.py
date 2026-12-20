@@ -1015,10 +1015,27 @@ const northTags = [];
 // as the others: rows of cards, not the columns of the playing table
 const bottomEl = byClass('replay-hand');
 const bottomCards = cardsIn(bottomEl);
+// the size of the cards: 'p' = as big as the played cards (the play areas),
+// 'm' = the small cards of the seats
+function sizesIn(root) {
+  const out = [];
+  const walk = (n) => {
+    const cls = String(n.className || '').split(' ');
+    if (cls.includes('card')) {
+      const s = cls.includes('p') ? 'p' : (cls.includes('m') ? 'm' : 'plain');
+      if (!out.includes(s)) out.push(s);
+    }
+    for (const c of n.children || []) walk(c);
+  };
+  walk(root);
+  return out;
+}
 console.log(JSON.stringify({ phase: 'columns', cards: northCards, tags: northTags,
                              bottom: bottomCards.length,
                              bottomRows: bottomEl ? bottomEl.querySelectorAll('mini-row').length : 0,
-                             northRows: seat(2).querySelectorAll('mini-row').length }));
+                             northRows: seat(2).querySelectorAll('mini-row').length,
+                             bottomSizes: sizesIn(bottomEl),
+                             northSizes: sizesIn(seat(2)) }));
 
 // ---- 17. the columns come from the hand the round started with: a group that lost a card
 // keeps its place (the cards that are left of a broken straight stay together)
@@ -1301,15 +1318,15 @@ def test_the_plays_are_drawn_in_the_order_they_came_in(tmp_path):
 
 
 def test_the_playback_notice_stands_in_the_top_bar(tmp_path):
-    """回放的时候「对战回放中」在顶栏**中间**（级牌信息的后面），不在桌子中间。
+    """回放的时候「对战回放」在顶栏**中间**（级牌信息的后面），不在桌子中间。
 
     顶栏左边是记牌器的面板 ⇒ 提示摆在那儿会被盖住（用户 2026-12-20）。"""
     got = run_table(tmp_path)
     by_phase = {g["phase"]: g for g in got}
     tag = by_phase["tag"]
     assert tag["tagShown"] is True, tag
-    assert "对战回放中" in tag["tagText"], tag
-    assert "对战回放中" not in tag["centerText"], tag
+    assert "对战回放" in tag["tagText"], tag
+    assert "对战回放" not in tag["centerText"], tag
     # the middle of the top bar (the .grow box), right after the level plaque
     assert tag["tagParent"] == "grow", tag
     assert tag["afterLevel"], tag
@@ -1465,6 +1482,36 @@ def test_the_cards_a_player_has_left_stand_in_the_columns_of_their_arrangement(t
     assert col["bottomRows"] == col["northRows"], col
     # 桌上别人手里的牌**不写牌型标签**（标签占地方，牌才是要紧的）
     assert col["tags"] == [], col
+
+
+def test_the_hand_at_the_bottom_is_as_big_as_the_played_cards(tmp_path):
+    """桌面回放：底部那家（南家）手里剩下的牌**放大到出牌区那么大**，
+    其它三家的手牌还是座位上那种小牌（用户 2026-12-20）。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    col = by_phase["columns"]
+    # 底部那手牌：和出牌区（.card.p）一样大
+    assert col["bottomSizes"] == ["p"], col
+    # 其它三家：**不变**，还是座位上那种小牌（.card.m）
+    assert col["northSizes"] == ["m"], col
+
+
+def test_the_hand_at_the_bottom_uses_the_size_of_the_played_cards():
+    """底部那手牌的尺寸**跟着出牌区走**（--pcw / --pch）——
+    牌距（--adv）和行数都按那个大小算（前端读 --mcw）。"""
+    css = open(os.path.join(JS_DIR, "../css/app.css"), encoding="utf-8").read()
+    plain = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    rules = re.findall(r"([^{}]+)\{([^{}]*)\}", plain)
+
+    def bodies(selector):
+        return [body.strip() for sel, body in rules if sel.strip() == selector]
+
+    # 出牌区（.zone 里的牌）用 --pcw / --pch
+    assert "--cw: var(--pcw)" in " ".join(bodies(".card.p")[0].split()), bodies(".card.p")
+    # 底部那手牌：把 --mcw / --mch 换成出牌区的大小
+    box = " ".join(" ".join(b.split()) for b in bodies(".hand-wrap > .replay-hand"))
+    assert "--mcw: var(--pcw)" in box, box
+    assert "--mch: var(--pch)" in box, box
 
 
 def test_the_cards_of_the_others_fit_in_two_rows():

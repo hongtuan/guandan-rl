@@ -107,7 +107,7 @@
 2. **东西北**：还是 `.mini-hand`，但行数**由 `splitRows()` 算出来**（不是碰运气）。
 3. **南家**：桌面回放时**不再用玩牌界面的理法展示** ——
    另起一个盒子 `.replay-hand`（`renderReplayHand()`），画成和东西北**一模一样**的
-   摊法（最多两行）。
+   摊法（最多两行），但**牌更大**（见下面 2.6 那一行）。
 4. **回放时把理法的开关藏掉**：`renderActions()` 里 `s.tape` 时不给
    「一键理牌 / 换理法 / 理牌 / 重选」⇒ 回放里的理法是**确定的**，不给换。
 5. **出牌历史是异步的**（`tape_info`）：在它到之前先按**开局那手**摆
@@ -129,6 +129,7 @@
 | 复盘弹窗 | 东西家 | 单列 | `.rv-seat.left/.right .rv-hand { flex-direction: column }` —— **本来就满足** |
 | 桌面回放 | 四家 | **≤2 行** | `splitRows()`：把列切成两行，并按行宽算牌的间距（`--adv`） |
 | 桌面回放 | 南家 | 和东西北**同一种**画法 | `renderReplayHand()` + `.hand-wrap.replay` |
+| 桌面回放 | **南家（放大）** | **和出牌区一样大**（2026-12-20） | `.hand-wrap > .replay-hand { --mcw: var(--pcw); --mch: var(--pch) }`（牌距和行数都按新的大小算）；牌用 `.card.p`（`columnCards(..., { size: 'p' })`）⇒ 长得跟出牌区一模一样。⚠️ **其它三家不变**（还是座位上那种小牌） |
 
 ### 2.7 回放的桌面布局：**中央一个矩形，四家的出牌区围着它**
 
@@ -225,7 +226,7 @@
 |---|---|
 | `python/guandan/web/js/history.js` | 打开窗口时算一次理法；`drawSeat()` 用逆推的列；删掉 `arrangedCards()` |
 | `python/guandan/web/js/table.js` | `tapeLayout()` 逆推的列；`handRow()` 两行；`renderReplayHand()` 南家改成摊开的两行；`renderActions()` 回放时藏掉理法开关、提示搬到中央；`S.tapeSig` 换录像时作废缓存；回放完了的「完成」那一屏（`goHome()`）；记牌器/出牌统计回放时一直开着 |
-| `python/guandan/web/css/app.css` | `--mh-w`（座位宽度）；`.mini-hand.rows` / `.mini-row` / `--adv`；`.hand-wrap.replay`；`.center-box` 与四家出牌区的定位（⚠️ 2026-12-20：这套定位**玩牌界面也用**了，不再只挂在 `.board.playback` 上） |
+| `python/guandan/web/css/app.css` | `--mh-w`（座位宽度）；`.mini-hand.rows` / `.mini-row` / `--adv`；`.hand-wrap.replay`；`.hand-wrap > .replay-hand` 把 `--mcw` / `--mch` 换成出牌区的大小（南家那手牌**放大**，2026-12-20）；`.center-box` 与四家出牌区的定位（⚠️ 2026-12-20：这套定位**玩牌界面也用**了，不再只挂在 `.board.playback` 上） |
 | `python/guandan/server/room.py` | 回放时四家的手牌都发下去（含受限的游客）；`tape_steps()` 多发 `key`；磁带放完**不丢弃**、`tape_done` + `wait_tape_done()`（不自动发下一局）；回放时「复盘」看录像自己的记录 |
 | `python/guandan/CLAUDE.md` | 「剩下的牌：**理法从出牌历史逆推**」「回放的桌面布局」「回放**放完了**」 |
 
@@ -242,4 +243,4 @@
 | 单张连成一片 | 同上 | 相邻的两列单张并成一列 |
 | 真记录 | 同上 | `playHistory/` 的记录跑一遍：每一手之后列只空掉，不挪位 |
 | 复盘弹窗 | `tests/test_web_review.py` | 原来的用例照过；理法的标准答案从 `arrangeHand` 改成逆推的列 |
-| 桌面回放 | `tests/test_tape_playback.py` | 回放时四家的手牌都发下去（含受限的游客）；南家和东西北**同一种画法**；理法来自出牌历史 |
+| 桌面回放 | `tests/test_tape_playback.py` | 回放时四家的手牌都发下去（含受限的游客）；南家和东西北**同一种画法**；理法来自出牌历史；**南家那手牌放大到出牌区那么大**（其它三家不变） |

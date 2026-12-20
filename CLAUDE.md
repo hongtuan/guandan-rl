@@ -665,6 +665,8 @@ python -m maturin build --release --out dist
 - ⚠️ 2026-12-19 改了两个词：「录像回放中」⇒「**对战回放中**」，
   中间那行提示「观战中，轮到 X」在**回放**时⇒「**回放中**，轮到 X」
   （`you() < 0` 的那一支；`lang_table.js` 里的英文也跟着改了）。
+- ⚠️ 2026-12-20：顶栏那个标签的「对战回放中」又短了一点 ⇒「**对战回放**」
+  （用户 2026-12-20；`lang_table.js` 里的英文也跟着改了）。
 
 ### 防回归
 
@@ -882,6 +884,25 @@ python -m maturin build --release --out dist
 - ⚠️ 手牌高度**不是**只看牌的大小：算法会拿 `sy`（叠牌的间距）把列撑满
   `maxH` ⇒ 只改牌的大小不一定省出空间，**两个都要缩**；
 - ⚠️ 复放时底部那手牌**不走这条路**（那是另一套画法：`.replay-hand`）。
+
+### 桌面回放：底部那手牌**放大到出牌区那么大**（2026-12-20 改）
+
+- **回放**时底部那家（南家）手里剩下的牌**放大**：牌的大小 = **出牌区**（`.zone`）
+  里那张牌（`--pcw` / `--pch`：电脑 54×76px、窄屏 40×56px、矮屏 36×50px）；
+- 做法：CSS 里把那个盒子的 `--mcw` / `--mch` 换成出牌区的大小 ——
+  `.hand-wrap > .replay-hand { --mcw: var(--pcw); --mch: var(--pch); }`
+  ⇒ 牌距（`--adv`）和**行数**都按新的大小算
+  （`replay.js::splitRows` 读的就是 `--mcw`，`cardWidth(handReplay)`）；
+- 牌用 `.card.p`（`columnCards(..., { size: 'p' })`）⇒ 长得跟出牌区**一模一样**
+  （牌点、花色、逢人配的「配」标签都在）；
+- ⚠️ **其它三家的手牌不变**（还是座位上那种小牌 `--mcw` / `--mch`）；
+- ⚠️ 玩牌界面（不是回放）底部那手牌**不受影响**：那是另一套画法
+  （竖着叠的牌列，`HAND_SHRINK = 0.7`）；
+- 防回归：`tests/test_tape_playback.py`（+2 例）：
+  `test_the_hand_at_the_bottom_is_as_big_as_the_played_cards`
+  （底部那手牌是 `p`、其它三家还是 `m`）、
+  `test_the_hand_at_the_bottom_uses_the_size_of_the_played_cards`
+  （CSS 里 `.replay-hand` 用的是 `--pcw` / `--pch`）。
 
 ### 防回归（2026-12-20 这次）
 
