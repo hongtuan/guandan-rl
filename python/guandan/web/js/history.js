@@ -180,22 +180,26 @@ function historyRow(f, opts) {
 }
 
 // The saved rounds, five on a page, the newest first.
-function pagedList(files, opts) {
+// state.page is remembered by the caller: when the list is read again (a new sort, a
+// like, a delete) the page stays where it was instead of falling back to the first one.
+function pagedList(files, opts, state = { page: 0 }) {
   const box = h('div');
   const list = h('div', { class: 'result-list' });
   const nav = h('div', { class: 'rv-pages' });
   box.append(list, nav);
-  let page = 0;
   const pages = Math.max(1, Math.ceil(files.length / PER_PAGE));
   const draw = () => {
-    list.replaceChildren(...files.slice(page * PER_PAGE, page * PER_PAGE + PER_PAGE)
+    // the list can get shorter (a record was deleted) ⇒ the page has to step back
+    if (!Number.isInteger(state.page) || state.page < 0) state.page = 0;
+    if (state.page > pages - 1) state.page = pages - 1;
+    list.replaceChildren(...files.slice(state.page * PER_PAGE, state.page * PER_PAGE + PER_PAGE)
       .map((f) => historyRow(f, opts)));
     nav.replaceChildren();
     if (pages > 1) {
       nav.append(
-        h('button', { class: 'btn small', disabled: page === 0, onclick: () => { page--; draw(); } }, T('上一页')),
-        h('span', { class: 'dim' }, T('第 {a} / {b} 页', { a: page + 1, b: pages })),
-        h('button', { class: 'btn small', disabled: page >= pages - 1, onclick: () => { page++; draw(); } }, T('下一页')));
+        h('button', { class: 'btn small', disabled: state.page === 0, onclick: () => { state.page--; draw(); } }, T('上一页')),
+        h('span', { class: 'dim' }, T('第 {a} / {b} 页', { a: state.page + 1, b: pages })),
+        h('button', { class: 'btn small', disabled: state.page >= pages - 1, onclick: () => { state.page++; draw(); } }, T('下一页')));
     }
   };
   draw();
@@ -671,6 +675,10 @@ export async function historyPanel(opts = {}) {
   box.append(bar, list);
   // 「最热」= 赞多的在前，一样多新的在前（综合排序）；「最新」= 纯按时间
   let sort = 'hot';
+  // the page the list is on: it survives a reload (a like, a delete) — otherwise the list
+  // would fall back to the first page every time it is read again.
+  // `sort` says which order the page belongs to: a new order starts at the first page
+  const pageState = { page: 0, sort: 'hot' };
   const drawBar = () => {
     const btn = (key, text) => h('button', {
       class: 'btn small' + (sort === key ? ' primary' : ''),
@@ -696,6 +704,8 @@ export async function historyPanel(opts = {}) {
       list.replaceChildren(h('div', { class: 'muted' }, T('还没有保存过牌局。开桌时打开「记录牌局历史」，每一局结束后就会存到这里。')));
       return;
     }
+    // a new order ⇒ the first page again (the same order ⇒ the page stays where it was)
+    if (pageState.sort !== sort) { pageState.sort = sort; pageState.page = 0; }
     list.replaceChildren(pagedList(files, {
       ...opts,
       isAdmin: !!opts.isAdmin,
@@ -708,7 +718,7 @@ export async function historyPanel(opts = {}) {
           reload();
         } catch (e) { toast(tr(e.message), 'err'); }
       },
-    }));
+    }, pageState));
   };
   drawBar();
   await reload();

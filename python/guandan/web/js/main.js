@@ -54,6 +54,8 @@ async function viewHome() {
   )));
   let timer = 0;
   let stopped = false;
+  // the number of the list that is being read: only the newest answer goes on the page
+  let historyGen = 0;
   window.addEventListener('hashchange', () => { stopped = true; clearTimeout(timer); }, { once: true });
   async function refresh() {
     if (stopped) return;
@@ -62,12 +64,18 @@ async function viewHome() {
       seatStore.keep(rooms.map((r) => r.id));
       joinSlot.replaceChildren(...(rooms.length ? [tableList(rooms, max, refresh)] : []));
     } catch {}
-    if (!historySlot.childNodes.length || historyRoom !== (seatStore.get() || {}).room) {
+    const mine = seatStore.get();
+    // the table the list belongs to ('' when this device sits nowhere)
+    // ⚠️ both sides have to be built the same way: '' against undefined says "different"
+    //    every time ⇒ the list would be built again on every poll and the page it is on
+    //    would fall back to the first one
+    const mineRoom = (mine || {}).room || '';
+    if (!historySlot.childNodes.length || historyRoom !== mineRoom) {
       // the saved rounds are read once (they only change when a round is saved); the list is
       // read again when the device sits at another table, because a round can be played
       // back on that table
-      const mine = seatStore.get();
-      historyRoom = (mine || {}).room || '';
+      historyRoom = mineRoom;
+      const gen = ++historyGen;
       historyPanel({
         ...(mine ? { roomId: mine.room, token: mine.token } : {}),
         onReplay: replayRecord,
@@ -75,7 +83,8 @@ async function viewHome() {
         onPlay: mine ? () => { location.hash = `#/table/${mine.room}`; } : null,
         isAdmin: !!(me.admin || me.wx_admin),   // 系统管理员可以删牌局记录
       })
-        .then((p) => { if (!stopped) historySlot.replaceChildren(p); }).catch(() => {});
+        .then((p) => { if (!stopped && gen === historyGen) historySlot.replaceChildren(p); })
+        .catch(() => {});
     }
     if (!stopped) timer = setTimeout(refresh, 3000);
   }
