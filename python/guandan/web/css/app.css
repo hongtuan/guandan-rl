@@ -675,6 +675,17 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 /* the sort bar above the list of saved rounds */
 .hist-bar { display: flex; gap: 6px; align-items: center; margin: 0 0 8px; }
 .hist-bar .btn.primary { font-weight: 700; }
+/* 竖屏（手机、平板竖着）：记录的每一条**一行一行地摆**（三行：标题 / 时间备注 /
+   按钮）。两列（标题 | 按钮）在窄屏上挤成一团 —— 读不了，按钮也点不着
+   （用户 2026-12-20）。横屏和宽屏还是两列（信息一屏看全）。 */
+@media (orientation: portrait) and (max-width: 900px) {
+  .hist-row { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+  .hist-row .t { order: 1; }
+  .hist-row .n { order: 2; }
+  .hist-row .acts { order: 3; }
+  /* 按钮排一行：窄一点，才挤得下六个（赞/复盘/回放/重玩/下载/删除） */
+  .hist-row .acts .btn.small { padding: 0.3em 0.65em; font-size: 12.5px; }
+}
 .review-note { font-size: 13px; color: var(--text-2); text-align: center; margin: 4px 0; line-height: 1.5; white-space: pre-wrap; }
 /* 复盘窗口：纵向尽量紧凑，别出现滚动条（标题、说明、牌桌、AI 面板、点评框都算高度） */
 .review h2 { font-size: 20px; margin-bottom: 2px; }

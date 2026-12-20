@@ -388,6 +388,22 @@ python -m maturin build --release --out dist
 `/api/history/delete`、`/api/accounts`）、`web/js/history.js`（赞的按钮 + 排序条）。
 防回归：`tests/test_admin_likes.py`（12 例）。
 
+### 牌局记录列表：**竖屏改成一行一行地摆**（2026-12-20 改）
+
+- 首页的「牌局记录」里，每一条（`.hist-row`）原来是**两列**：
+  「标题 | 按钮」并排，时间备注在下面横着一行（`grid-template-columns: 1fr auto`）；
+- 竖屏（手机、平板竖着）上两个挤在一起 —— 标题被按钮挤没了，按钮也点不着
+  （用户 2026-12-20）⇒ **竖屏改成单列、三行**：
+  ① 标题（+ 玩家名）② 时间 + 备注 ③ 按钮（赞/复盘/回放/重玩/下载/删除）；
+- 实现：`web/css/app.css` 里一条 `@media (orientation: portrait) and (max-width: 900px)`
+  —— 把 `.hist-row` 变成 `flex-direction: column`，三块用 `order` 排（1/2/3）；
+  按钮在窄屏上小一点（`padding: 0.3em 0.65em; font-size: 12.5px`）⇒ 六个挤一行；
+- ⚠️ **横屏和宽屏还是两列**（一屏看全）：横屏的宽度够，两列不挤；
+- ⚠️ 同一个 `.hist-row` 也用在「导入牌局」那个窗口里 ⇒ 那儿在竖屏上**一起**变单列；
+- 防回归：`tests/test_admin_likes.py`（+1 例
+  `test_the_record_list_stacks_its_info_on_a_portrait_screen`：竖屏那块里
+  `.hist-row` 是 `flex-direction: column`，三块 `order` 是 1/2/3，宽屏那套还是两列）。
+
 ## 理牌（客户端把牌分列）——**「少单张」不许拆同花顺**（2026-12-18）
 
 牌桌上的「一键理牌」在 `web/js/cards.js`（纯前端，Rust 不参与），

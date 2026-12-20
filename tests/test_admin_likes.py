@@ -9,6 +9,7 @@
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 
@@ -360,9 +361,12 @@ process.exit(0);
 
 def _modules(tmp_path):
     """The javascript modules the panel needs, as .mjs."""
-    for name in ("util", "cards", "why", "comment", "i18n", "lang_main", "lang_table", "lang_train", "history"):
+    # history.js imports replay.js (the columns of a hand come from the play history)
+    names = ("util", "cards", "why", "comment", "i18n", "lang_main", "lang_table", "lang_train",
+             "replay", "history")
+    for name in names:
         src = open(os.path.join(JS_DIR, name + ".js"), encoding="utf-8").read()
-        for other in ("util", "cards", "why", "comment", "i18n", "lang_main", "lang_table", "lang_train", "history"):
+        for other in names:
             src = src.replace("from './%s.js'" % other, "from './%s.mjs'" % other)
         (tmp_path / (name + ".mjs")).write_text(src)
     return tmp_path / "history.mjs"
@@ -406,3 +410,41 @@ def test_the_record_row_has_a_like_button_and_the_admin_a_delete_button():
     # and the settings dialog can pick the administrators
     assert "'/api/accounts'" in main, "the list of people cannot be read"
     assert "st.admins" in main
+
+
+def _media_bodies(css: str, needle: str) -> list:
+    """The bodies of the @media blocks whose condition contains `needle`."""
+    out = []
+    for m in re.finditer(r"@media([^{]*)\{", css):
+        if needle not in m.group(1):
+            continue
+        depth, i = 1, m.end()          # find the matching closing brace
+        while i < len(css) and depth:
+            if css[i] == "{":
+                depth += 1
+            elif css[i] == "}":
+                depth -= 1
+            i += 1
+        out.append(css[m.end():i - 1])
+    return out
+
+
+def test_the_record_list_stacks_its_info_on_a_portrait_screen():
+    """竖屏（窄屏）：记录的每一条**一行一行地摆**（三行：标题 / 时间备注 / 按钮）。
+
+    两列（标题 | 按钮）在窄屏上挤成一团 —— 读不了，按钮也点不着（用户 2026-12-20）。
+    宽屏还是两列（一屏看全）。"""
+    css = open(os.path.join(JS_DIR, "../css/app.css"), encoding="utf-8").read()
+    plain = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    bodies = _media_bodies(plain, "orientation: portrait")
+    assert bodies, "the portrait screens have no rules of their own"
+    body = "\n".join(bodies)
+    # 一列：这条记录竖着摆（不是「标题 | 按钮」两列并排）
+    assert re.search(r"\.hist-row\s*\{[^}]*flex-direction:\s*column", body), body
+    # 三行：标题第一行、时间备注第二行、按钮第三行
+    for sel, order in ((".t", 1), (".n", 2), (".acts", 3)):
+        m = re.search(re.escape(sel) + r"\s*\{[^}]*order:\s*" + str(order) + r"\b", body)
+        assert m, f"{sel} is not on row {order}: {body}"
+    # 宽屏那套还是两列（别把桌面也改了）
+    row = re.search(r"\.hist-row\s*\{([^}]*)\}", plain)
+    assert "grid-template-columns: 1fr auto" in row.group(1), row.group(1)
