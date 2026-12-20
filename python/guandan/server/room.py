@@ -185,6 +185,9 @@ class Room:
         self.tape_gen = 0          # 每跳一次进度 +1（正在放的那一手作废）
         self.tape_done = False     # 录像放完了：桌子停在这儿（不自动发下一局）
         self.tape_names: dict[int, str] = {}   # 录像里的座位名字
+        # 录像里每个座位是真人还是 AI（回放时决定「手牌」默认给不给看：
+        # 默认真人开着、AI 关着 —— 桌上现在坐的是谁不算数，录像里才是当时的人）
+        self.tape_kinds: list[str] = []
         self.replay_rec: dict | None = None
         # 换牌重玩：一位玩家分配这一局的手牌，其他真人玩家要点头同意
         self.swap_owner = -1     # 谁在分配（-1 = 没人）
@@ -640,11 +643,19 @@ class Room:
         self.load_ai_log([] if replay else rec.get("ai_log"))
         # 录像里的座位名字：回放时桌上是现在这张桌的人名，决策记录里要写录像里的那个
         self.tape_names = {}
+        # 录像里每个座位是真人还是 AI（回放时「手牌」默认给不给看：真人开着、AI 关着）。
+        # 老记录没有座位信息 ⇒ 不知道 ⇒ 客户端按「开着」处理（别把牌藏起来）。
+        self.tape_kinds = []
         for st in (rec.get("seats") or []):
             try:
-                self.tape_names[int(st.get("seat"))] = str(st.get("name") or "")
+                i = int(st.get("seat"))
             except (TypeError, ValueError):
                 continue
+            self.tape_names[i] = str(st.get("name") or "")
+            if 0 <= i < 4:
+                while len(self.tape_kinds) <= i:
+                    self.tape_kinds.append("")
+                self.tape_kinds[i] = str(st.get("kind") or "human")
         self.replay_rec = rec
         if rec.get("match_no"):
             self.match_no = int(rec["match_no"])
@@ -1002,6 +1013,8 @@ class Room:
             "tape": self.tape is not None,   # a recording is played back
             "tape_paused": self.tape_paused,   # the playback is paused
             "tape_ai": self.tape_ai_seats(),   # the seats whose decisions the recording has
+            "tape_kinds": list(self.tape_kinds),   # 录像里每个座位是真人还是 AI
+            "tape_names": {str(k): v for k, v in self.tape_names.items()},   # 录像里的座位名字
             "tape_shown": self.tape_shown,   # how many moves the playback has played
             "tape_total": len(self.tape) if self.tape is not None else 0,   # how many it has
             "tape_pos": self.tape_shown,   # where the playback is (the progress bar)

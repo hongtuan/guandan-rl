@@ -865,6 +865,45 @@ AI 决策记录的窗口开着的时候回放不动）、
 （CSS：东、西两家的出牌区在南北两家的纵向中间 —— 算一遍，桌子多高都准）。
 ⚠️ 那个 DOM 桩的 `window` 记下了事件监听器（按空格键要靠它）。
 
+### 桌面回放：**手牌的开关** + **出过的牌**（2026-12-20 改）
+
+两个小东西，都摆在**每个玩家图标旁边**（`.av-tools` 里排成一行，**只在回放时出现**）。
+
+#### 1. 复选框：这家的手牌摆不摆出来
+
+- 勾上 ⇒ 摆出这家的手牌；不勾 ⇒ 收起来（`handVisible(p)`）；
+- **默认只有真人是勾上的**（AI 的牌想看的时候自己点开）——
+  ⚠️ 勾没勾看的是**录像里**那个座位是真人还是 AI（服务端给的 `tape_kinds`），
+  **不是桌上现在坐的是谁**（从首页回放时，桌上那四个座位全是 AI，只是摆着录像里的名字）；
+- ⚠️ **老记录没有座位信息** ⇒ 不知道 ⇒ **默认开着**（别把牌藏起来）；
+- 南家的手牌画在桌子下面那个盒子里（`.replay-hand`），**也归这个复选框管**；
+- 平时打牌**不受影响**：那时候手牌给不给看是「明牌」说了算。
+
+#### 2. 眼睛按钮：他出过的牌
+
+- 点一下弹一个小窗口（`.play-pop`），里面是**他打出去过的牌，按出牌顺序排**
+  （每一手一行：第几手 + 牌型 + 那一手的牌）；
+- 数据 = 录像的出牌历史（`tape_info` 的 `steps`）；⚠️ **还贡不算出牌**（kind 11）；
+- 口径和「AI 决策记录」窗口一样：已经放过的正常、**没放到的淡下去**、
+  正在放的那一手标出来（`pp-row.now` / `pp-row.future`）；
+- 小窗口**挨着那个图标**摆（`position: fixed` + JS 算位置），
+  **可以盖住别的东西**（那是故意的）；**点它外面就关掉**，再点一次眼睛按钮也收起来；
+- 窗口上写的是**录像里的名字**（`tape_names`），不是桌上现在坐的谁；
+- ⚠️ 座位每来一个状态就重画 ⇒ 小窗口的位置**跟着重算**（`placePop()` 在 `render()` 里）。
+
+- 代码：`web/js/table.js`（`handToggle()` / `togglePlays()` / `placePop()` / `closePlays()`）、
+  `web/css/app.css`（`.av-tools` / `.hand-toggle` / `.plays-btn` / `.play-pop`）、
+  `server/room.py`（`tape_kinds` / `tape_names`，都在 `view()` 里发下去）。
+- 防回归：`tests/test_tape_playback.py`（+6 例）：
+  `test_the_playback_says_which_seats_were_humans`、
+  `test_a_recording_without_the_seats_does_not_hide_the_hands`、
+  `test_every_player_has_a_switch_for_their_hand_during_the_playback`、
+  `test_the_switch_shows_and_hides_the_hand_of_that_player`、
+  `test_the_eye_button_shows_the_cards_that_player_has_played`、
+  `test_the_window_of_the_played_cards_closes_when_you_click_outside_of_it`。
+  ⚠️ 那个 DOM 桩补了 `contains` / `parentNode`（点外面关窗口靠它）、
+  `document.addEventListener` 现在**记下监听器**（点外面那一下要靠它）。
+
 ## 换牌重玩：**重玩之前先分配手牌**（2026-12-19）
 
 「重玩这局」的加强版：**重玩之前**先把这一局的手牌重新分给四个位置，

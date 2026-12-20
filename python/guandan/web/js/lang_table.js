@@ -43,6 +43,12 @@ export default {
   '🔄 重玩这局': '🔄 Replay the round',
   '重打这一局：**先分配手牌**（北/南/西/东 四个入口，选一个位置用谁的手牌），分好了才重打。手牌没动过就是原样重打；换了手牌则别的玩家要点头，进贡/还贡按新手牌重做一遍': 'Play the round again: **give the hands around first** (four entries: north, south, west, east — pick which hand each position gets), then it starts. The same hands are a plain replay; new hands need the other players to agree, and the tribute is done again with them',
   'AI 决策记录': 'AI decisions',
+  // 回放：图标旁边的复选框（手牌开关）和眼睛按钮（出过的牌）
+  '显示这家手里的牌': 'Show the cards this player still holds',
+  '看他出过的牌': 'See the cards this player has played',
+  '{name} 出过的牌': 'The cards {name} has played',
+  '出牌历史还没到': 'The play history has not arrived yet',
+  '他还没有出过牌': 'They have not played anything yet',
   '暂停回放': 'Pause the playback',
   '继续回放': 'Continue the playback',
   '录像回放：这是当时 AI 这么出的原因（回放已放到第 {n} 手）。': 'Playback: why the AI played it that way back then (the playback is at move {n}).',

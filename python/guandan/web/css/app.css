@@ -348,6 +348,36 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 /* 回放着的时候不能看决策记录（要先暂停）：这个按钮看起来是锁着的 */
 .ailog.locked { opacity: 0.5; cursor: not-allowed; }
 .ailog.locked:hover { background: rgba(10, 38, 30, 0.92); color: var(--brass-hi); }
+/* 挨着图标的那几个小东西（回放时：手牌的开关 + 出过的牌；平时：AI 决策记录）。
+   它们**排成一行** —— 座位竖着摆的时候也是一行，不然座位会长得过高。 */
+.av-tools { display: flex; align-items: center; gap: 5px; flex: none; }
+/* 复选框：这家的手牌摆不摆出来（回放时才有） */
+.hand-toggle { width: 15px; height: 15px; margin: 0; flex: none; cursor: pointer; accent-color: var(--brass); }
+/* 眼睛按钮：看他出过的牌（和「AI 决策记录」一样的一个小圆按钮） */
+.plays-btn { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 1px solid var(--line-2);
+  background: rgba(10, 38, 30, 0.92); color: var(--brass-hi); font-size: 12px; font-family: var(--serif);
+  display: grid; place-items: center; cursor: pointer; padding: 0; }
+.plays-btn svg { width: 14px; height: 14px; display: block; }
+.plays-btn:hover { background: var(--brass); color: #2a1f08; }
+/* 「出过的牌」的小窗口：挨着那个玩家的图标摆（可以盖住别的东西 —— 那是故意的）。
+   点它外面就关掉。 */
+.play-pop { position: fixed; z-index: 30; width: min(268px, 76vw);
+  background: rgba(8, 30, 24, 0.97); border: 1px solid var(--line-2); border-radius: 12px;
+  box-shadow: var(--shadow); padding: 8px 10px 10px; }
+.play-pop .pp-head { font-family: var(--serif); font-size: 13px; color: var(--brass-hi);
+  border-bottom: 1px solid var(--line); padding-bottom: 5px; margin-bottom: 6px; }
+.play-pop .pp-list { display: grid; gap: 5px; max-height: 44vh; overflow-y: auto; }
+.play-pop .pp-row { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
+.play-pop .pp-row.now { color: var(--brass-hi); }
+.play-pop .pp-row.future { opacity: 0.42; }
+.play-pop .pp-no { font-family: var(--num); color: var(--text-3); flex: none; min-width: 3.2em; }
+.play-pop .pp-desc { flex: none; white-space: nowrap; }
+.play-pop .pp-now-tag { flex: none; font-size: 10px; color: var(--brass-hi); border: 1px solid var(--line-2);
+  border-radius: 4px; padding: 0 4px; line-height: 1.5; }
+.play-pop .pp-cards { display: flex; align-items: center; }
+.play-pop .pp-cards .card { margin-right: calc(var(--mcw) * -0.45); }
+.play-pop .pp-cards .card:last-child { margin-right: 0; }
+.play-pop .pp-empty { font-size: 12px; color: var(--text-3); padding: 4px 0; }
 .count { display: inline-flex; align-items: center; gap: 4px; justify-content: center; font-family: var(--num); font-size: 15px; color: var(--ivory); }
 .count .cb { width: 14px; height: 19px; border-radius: 3px; background: repeating-linear-gradient(45deg, #7a1f17 0 3px, #8d271d 3px 6px); border: 1px solid var(--ivory); }
 .count.low { color: var(--cinnabar-hi); font-weight: 700; }

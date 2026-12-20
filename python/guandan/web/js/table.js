@@ -20,6 +20,15 @@ const AI_LOG_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" str
   'stroke-width="2.1" stroke-linecap="round"><rect x="4.5" y="3.5" width="15" height="17" rx="2.5"/>' +
   '<path d="M8.5 9h7M8.5 13h7M8.5 17h4"/></svg>';
 
+// The eye next to a player's picture: 「他出过的牌」—— an eye, not a magnifier.
+const EYE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" ' +
+  'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path d="M2.4 12S6 6.2 12 6.2 21.6 12 21.6 12 18 17.8 12 17.8 2.4 12 2.4 12z"/>' +
+  '<circle cx="12" cy="12" r="2.7"/></svg>';
+
+// 还贡（进贡/还贡）不是出牌：它只是把一张牌换到别人手里（引擎的 kind 11）。
+const KIND_RETURN = 11;
+
 const pref = {
   get(k, d) { try { const v = localStorage.getItem('gd_' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('gd_' + k, JSON.stringify(v)); } catch {} },
@@ -38,6 +47,10 @@ export function mountTable(app, roomId, watch) {
   const mine = seatStore.get(roomId);
   const seat = (!watch && mine && mine.token) ? mine : { room: roomId, seat: -1, token: null };
   if (seat.token) seatStore.set(seat); // remember it as this device's current table
+  // 上一次留下的「出过的牌」小窗口（换桌了）别留在屏幕上
+  if (document.querySelectorAll) {
+    for (const old of document.querySelectorAll('.play-pop')) old.remove();
+  }
   const S = {
     s: null, prev: null, ws: null, closed: false, retry: 0,
     sel: new Set(), desc: true, reveal: false, hints: null, hintsSeq: -1,
@@ -59,6 +72,8 @@ export function mountTable(app, roomId, watch) {
     tapeLayout: {},   // the layout of every seat, read off the play history (see replay.js)
     tapeWin: null,    // the progress window (while it is open the playback stays put)
     aiLogWin: null,   // the window with the AI's decisions (same: the playback stays put)
+    handVis: {},      // 座位 → 这家的手牌摆不摆出来（回放时复选框管的：没选过就是默认值）
+    playPop: null,    // 「他出过的牌」的小窗口 {seat, el, r}（r = 这个座位在桌上的第几个）
     held: null, heldTimer: null, offset: 0, lastTick: -1, raf: 0, busy: false,
     reviewKey: null, resultShown: null, modal: null, layout: null, lastTurnKey: null,
     reviewModal: null,   // the 复盘 window of the round that just ended
@@ -118,6 +133,9 @@ export function mountTable(app, roomId, watch) {
   // (the picture inside it is new every time — the seat is drawn again on every state),
   // the pill is put in and taken out again: it belongs to the player who passed.
   const avWraps = DIR.map(() => h('div', { class: 'av-wrap' }));
+  // 每个座位的头像（每次重画座位都会换一个新的 ⇒ 「出过的牌」的小窗口
+  // 摆位置的时候现取）
+  const avatars = DIR.map(() => null);
   const passMarks = DIR.map(() => {
     const bubble = h('div', { class: 'pass-bubble' }, T('过'));
     return { mark: h('div', { class: 'pass-mark' }, bubble), bubble };
@@ -171,6 +189,18 @@ export function mountTable(app, roomId, watch) {
     if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(obj));
     else toast(T('未连接到主机'), 'err');
   }
+
+  // 点「出过的牌」小窗口的外面 ⇒ 关掉它。
+  // 点眼睛按钮不算（那个按钮自己管开关：再点一下就收起来）。
+  document.addEventListener('click', (e) => {
+    const pop = S.playPop;
+    if (!pop) return;
+    const t = e.target;
+    if (!t) return;
+    if (typeof pop.el.contains === 'function' && pop.el.contains(t)) return;
+    if (typeof t.closest === 'function' && t.closest('.plays-btn')) return;
+    closePlays();
+  }, true);
 
   function onMessage(m) {
     if (m.type === 'state') return onState(m);
@@ -323,6 +353,7 @@ export function mountTable(app, roomId, watch) {
       S.tapeLayout = {};
       // 回放放完了 ⇒ 进度条没有用了，关掉
       if (S.tapeWin) { S.tapeWin.close(); S.tapeWin = null; }
+      closePlays();   // 「出过的牌」的小窗口也是回放的东西
     }
     if (newRound) {
       S.sel.clear();
@@ -423,6 +454,7 @@ export function mountTable(app, roomId, watch) {
     centerMsg.classList.toggle('waiting', s.status === 'waiting');
     if (s.status === 'waiting') return renderWaiting();
     renderSeats();
+    if (S.playPop) placePop();   // 座位重画了 ⇒ 小窗口跟着挪（图标动过了）
     renderZones();
     placeZones();
     renderCenter();
@@ -642,6 +674,121 @@ export function mountTable(app, roomId, watch) {
     return box;
   }
 
+  // ------------------------------------------------------------ 回放：手牌开关 + 出过的牌
+
+  // 录像里这个座位是真人还是 AI（桌上现在坐的是谁不算数 —— 录像里才是当时的人）。
+  // 不知道（老记录没有座位信息）⇒ 空字符串。
+  function seatKind(p) {
+    const s = S.s;
+    const kinds = (s && s.tape_kinds) || [];
+    return kinds[p] || '';
+  }
+
+  // 回放时：这家的手牌摆不摆出来（复选框管这件事）。
+  // 默认：**真人开着，AI 关着** —— AI 的牌想看的时候自己点开。
+  // 「不知道是真人还是 AI」的时候开着（老记录：别把牌藏起来）。
+  function handVisible(p) {
+    if (S.handVis[p] !== undefined) return !!S.handVis[p];
+    return seatKind(p) !== 'ai';
+  }
+
+  // 录像里的座位名字（回放时桌上坐的是现在这张桌的人，名字要写录像里的那个）
+  function tapeName(p) {
+    const s = S.s;
+    const names = (s && s.tape_names) || {};
+    return names[String(p)] || names[p] || nameOf(p);
+  }
+
+  // 复选框：勾上就摆出这家的手牌，不勾就收起来。
+  function handToggle(p) {
+    const cb = h('input', {
+      type: 'checkbox', class: 'hand-toggle',
+      title: T('显示这家手里的牌'), 'aria-label': T('显示这家手里的牌'),
+    });
+    cb.checked = handVisible(p);
+    cb.addEventListener('change', (e) => {
+      S.handVis[p] = !!(e.target && e.target.checked);
+      renderSeats();
+      renderHand();
+    });
+    return cb;
+  }
+
+  // 「他出过的牌」：点眼睛按钮弹出来的小窗口（挨着那个图标摆，可以盖住别的）。
+  function togglePlays(p, r) {
+    if (S.playPop && S.playPop.seat === p) { closePlays(); return; }
+    closePlays();
+    const s = S.s;
+    const level = s ? s.level : 0;
+    const shown = (s && s.tape_shown) || 0;   // 回放已经放到第几手
+    const box = h('div', { class: 'play-pop' });
+    box.appendChild(h('div', { class: 'pp-head' }, T('{name} 出过的牌', { name: tapeName(p) })));
+    const list = h('div', { class: 'pp-list' });
+    // 录像里的每一手（tape_info 给的）：这一家打出去的那些，按出牌顺序排
+    const plays = (S.tapeSteps || []).filter((m) => m.seat === p && !m.pass
+      && (m.cards || []).length && m.kind !== KIND_RETURN);
+    if (!S.tapeSteps) {
+      list.appendChild(h('div', { class: 'pp-empty' }, T('出牌历史还没到')));
+    } else if (!plays.length) {
+      list.appendChild(h('div', { class: 'pp-empty' }, T('他还没有出过牌')));
+    }
+    for (const mv of plays) {
+      // 回放到哪儿了：已经放过的正常，没放到的淡下去，正在放的那一手标出来
+      const now = mv.i === shown - 1;
+      const future = mv.i >= shown;
+      const row = h('div', { class: 'pp-row' + (now ? ' now' : '') + (future ? ' future' : '') });
+      row.appendChild(h('span', { class: 'pp-no' }, T('第 {n} 手', { n: mv.i + 1 })));
+      row.appendChild(h('span', { class: 'pp-desc' }, tr(mv.desc || '')));
+      if (now) row.appendChild(h('span', { class: 'pp-now-tag' }, T('回放中')));
+      const cards = h('span', { class: 'pp-cards' });
+      // 牌按出牌时摆的顺序排（和桌上摆出来的那一手一样）
+      const shown_cards = (typeof mv.kind === 'number' && mv.kind > 0 && mv.kind < 11)
+        ? playCards(mv.cards, level, mv.kind, mv.key || 0) : mv.cards;
+      for (const t of shown_cards) cards.appendChild(cardEl(t, { level, size: 'm' }));
+      row.appendChild(cards);
+      list.appendChild(row);
+    }
+    box.appendChild(list);
+    document.body.appendChild(box);
+    S.playPop = { seat: p, el: box, r };
+    placePop();
+  }
+
+  // 关掉「出过的牌」的小窗口
+  function closePlays() {
+    if (!S.playPop) return;
+    const { el } = S.playPop;
+    S.playPop = null;
+    el.remove();
+  }
+
+  // 小窗口摆在哪儿：挨着那个玩家的图标（朝着桌子中间那一侧），
+  // 放不下就往屏幕里挪 —— 它可以盖住别的东西（那是故意的）。
+  function placePop() {
+    const pop = S.playPop;
+    if (!pop) return;
+    const el = pop.el;
+    const anchor = avatars[pop.r];
+    const a = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
+    const w = el.offsetWidth || 240;
+    const hgt = el.offsetHeight || 160;
+    const vw = window.innerWidth || 800;
+    const vh = window.innerHeight || 600;
+    let x = 0, y = 0;
+    if (a) {
+      // 座位在桌子的哪一边（DIR：下、右、上、左）
+      const dir = DIR[pop.r] || 'bottom';
+      if (dir === 'top') { x = a.left + a.width / 2 - w / 2; y = a.bottom + 8; }
+      else if (dir === 'bottom') { x = a.left + a.width / 2 - w / 2; y = a.top - hgt - 8; }
+      else if (dir === 'left') { x = a.right + 8; y = a.top + a.height / 2 - hgt / 2; }
+      else { x = a.left - w - 8; y = a.top + a.height / 2 - hgt / 2; }
+    }
+    x = Math.max(6, Math.min(x, vw - w - 6));
+    y = Math.max(6, Math.min(y, vh - hgt - 6));
+    el.style.left = `${Math.round(x)}px`;
+    el.style.top = `${Math.round(y)}px`;
+  }
+
   function renderSeats() {
     const s = S.s;
     const mate = mateSeat();
@@ -651,6 +798,8 @@ export function mountTable(app, roomId, watch) {
     // 挪到手牌边上（跟北家一样），不再挂在页面左边。
     // 横屏不动：那边三家在顶上一排，出牌区紧挨着自己的头像。
     const playback = !!(s && s.tape) && !band;
+    // 回放（不管横屏竖屏）：图标旁边多两个小东西 —— 手牌的开关、和他出过的牌
+    const replay = !!(s && s.tape);
     board.classList.toggle('playback', playback);
     openSlots.forEach((e) => e.replaceChildren());
     for (let r = 0; r < 4; r++) {
@@ -663,6 +812,7 @@ export function mountTable(app, roomId, watch) {
       el.dataset.p = p;
       const avText = st.kind === 'ai' ? T((st.name || 'AI').slice(-1)) : (tr(st.name) || '?').slice(0, 1);
       const av = h('div', { class: 'avatar' + (st.kind === 'ai' ? ' ai' : '') }, avText);
+      avatars[r] = av;   // 「出过的牌」的小窗口挨着它摆
       if (isTurn && s.deadline) av.appendChild(ringSvg());
       // the picture stands in a wrapper of its own: the 「过」 hangs next to it
       const avWrap = avWraps[r];
@@ -684,6 +834,25 @@ export function mountTable(app, roomId, watch) {
         inlineBadge ? badge : h('div', { class: 'count' + (cnt > 0 && cnt <= 6 ? ' low' : '') }, h('i', { class: 'cb' }), String(cnt)),
         st.kind === 'human' && !st.connected ? h('div', { class: 'off' }, s.paused || s.status !== 'playing' ? T('离线') : T('离线 · 等待中')) : null);
       const kids = [avWrap];
+      // 挨着图标的那几个小东西：回放时是「手牌的开关」和「他出过的牌」，
+      // 平时是「AI 决策记录」。它们**排成一行**（座位竖着摆的时候也是一行，
+      // 不然座位会长得过高）。
+      const tools = [];
+      // 回放：这家的手牌摆不摆出来（复选框管这件事）
+      if (replay) tools.push(handToggle(p));
+      // 回放：他出过的牌（点一下弹一个小窗口，按出牌顺序排）
+      if (replay) {
+        tools.push(h('button', {
+          class: 'plays-btn',
+          title: T('看他出过的牌'),
+          'aria-label': T('看他出过的牌'),
+          onclick: (e) => {
+            e.stopPropagation();
+            togglePlays(p, r);
+          },
+          html: EYE_ICON,
+        }));
+      }
       // what the AI decided and why: a button next to its avatar
       // 回放时也给：按钮下面看的是录像里 AI 当时的决策（不是这一局的）
       const taped = s.tape && (s.tape_ai || []).includes(p);
@@ -691,7 +860,7 @@ export function mountTable(app, roomId, watch) {
         // 回放的时候：决策记录要跟播放进度对得上 ⇒ 只在**暂停**的时候能看
         // （播放着看，窗口里的「当前第几手」转眼就过时了）
         const needPause = !!s.tape && !s.tape_paused;
-        kids.push(h('button', {
+        tools.push(h('button', {
           class: 'ailog' + (needPause ? ' locked' : ''),
           title: needPause ? T('先暂停回放，才能看 AI 决策记录') : T('AI 决策记录'),
           'aria-label': T('AI 决策记录'),
@@ -703,9 +872,12 @@ export function mountTable(app, roomId, watch) {
           html: AI_LOG_ICON,
         }));
       }
+      if (tools.length) kids.push(h('div', { class: 'av-tools' }, ...tools));
       kids.push(info);
       const vis = s.hands[String(p)];
-      const showHand = vis && r !== 0 && p !== mate && (s.mode !== 'teach' || S.reveal || you() < 0);
+      // 回放时：这家的手牌摆不摆出来由复选框说了算（平时是「明牌」说了算）
+      const showHand = vis && r !== 0 && p !== mate && (s.mode !== 'teach' || S.reveal || you() < 0)
+        && (!replay || handVisible(p));
       if (showHand && vis.length) {
         // the open hands are shown in the columns their owner would arrange them in
         const row = handRow(p, vis, s.level, el, band ? openSlots[3 - r] : null);
@@ -1409,7 +1581,8 @@ export function mountTable(app, roomId, watch) {
     handWrap.classList.remove('mate');
     S.sel.clear();
     S.custom = [];
-    if (!cards.length) { handReplay.replaceChildren(); return; }
+    // 回放：南家（就是屏幕下面那家）的手牌也是复选框管着的
+    if (!cards.length || !handVisible(handSeat())) { handReplay.replaceChildren(); return; }
     // the same columns as the other three (the inverse of the play history, or — until the
     // history arrives — the columns of the hand the round started with)
     const { groups, miss } = handColumnsOf(handSeat(), cards, s.level);
@@ -2004,6 +2177,7 @@ export function mountTable(app, roomId, watch) {
 
   function leave() {
     const s = S.s;
+    closePlays();   // 「出过的牌」的小窗口别留在屏幕上
     let sub = T('之后可以从首页回到这张牌桌。');
     if (s && you() >= 0 && s.status === 'playing') {
       const others = s.seats.some((st, i) => i !== you() && st.kind === 'human' && st.connected);

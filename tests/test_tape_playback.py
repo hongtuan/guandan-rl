@@ -426,6 +426,40 @@ def test_the_playback_gives_the_hands_the_round_started_with():
     assert sorted(limited["hands"]) == ["0", "1", "2", "3"], limited["hands"]
 
 
+def test_the_playback_says_which_seats_were_humans():
+    """回放时告诉前端：录像里每个座位是真人还是 AI（手牌默认给不给看就按这个）。
+
+    看的是**录像里**的人，不是桌上现在坐的谁 —— 从首页回放的时候，桌上那四个
+    座位全是 AI（只是摆着录像里的名字）。"""
+    r = make_room()
+    assert play_the_round(r)
+    rec = history.build_record(r)
+    # the recording was played with two humans and two AIs
+    rec["seats"][0]["kind"] = "human"
+    rec["seats"][0]["name"] = "张三"
+    rec["seats"][3]["kind"] = "human"
+    rec["seats"][3]["name"] = "李四"
+    table = make_room()          # the table the recording is played back on: all AI
+    table.load_record(rec)
+    view = table.view(-1)
+    assert view["tape_kinds"] == ["human", "ai", "ai", "human"], view["tape_kinds"]
+    # the names of the recording as well (the table shows today's names)
+    assert view["tape_names"]["0"] == "张三", view["tape_names"]
+    assert view["tape_names"]["3"] == "李四", view["tape_names"]
+
+
+def test_a_recording_without_the_seats_does_not_hide_the_hands():
+    """老记录没有座位信息 ⇒ 不知道谁是真人 ⇒ 别把牌藏起来（默认开着）。"""
+    r = make_room()
+    assert play_the_round(r)
+    rec = history.build_record(r)
+    rec.pop("seats", None)
+    table = make_room()
+    table.load_record(rec)
+    view = table.view(-1)
+    assert not any(view["tape_kinds"]), view["tape_kinds"]
+
+
 # ------------------------------------------------------------------ the frontend
 JS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                       "python", "guandan", "web", "js")
@@ -488,17 +522,19 @@ class N {
                         contains: (c) => this.className.split(' ').includes(c),
                         toggle: (c, on) => { if (on) this.classList.add(c); else this.classList.remove(c); },
                       };
-                      this.listeners = {}; this.value = 0; }
+                      this.listeners = {}; this.value = 0; this.parentNode = null; this.checked = false; }
   get childNodes() { return this.children; }
   get title() { return this.attrs.title || ''; }
   set title(v) { this.attrs.title = v; }
   setAttribute(k, v) { this.attrs[k] = v; }
   getAttribute(k) { return this.attrs[k]; }
   // like the DOM: a node that is already a child is moved, not copied
-  appendChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); this.children.push(c); return c; }
+  appendChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); this.children.push(c); if (c) c.parentNode = this; return c; }
   append(...nodes) { for (const n of nodes) if (n) this.appendChild(n); }
-  replaceChildren(...nodes) { this.children = nodes.filter(Boolean); }
-  remove() {}
+  replaceChildren(...nodes) { this.children = nodes.filter(Boolean); for (const c of this.children) if (c) c.parentNode = this; }
+  remove() { const p = this.parentNode; if (!p) return; const i = p.children.indexOf(this); if (i >= 0) p.children.splice(i, 1); this.parentNode = null; }
+  // is this node inside that one? (the little window closes when you click outside of it)
+  contains(n) { let c = n; while (c) { if (c === this) return true; c = c.parentNode; } return false; }
   focus() {}
   setSelectionRange() {}
   getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
@@ -527,8 +563,10 @@ globalThis.document = {
   createElement: (t) => new N(t),
   createTextNode: (t) => { const n = new N('#text'); n.text = String(t); return n; },
   getElementById: () => ({ children: [], appendChild() {}, firstChild: { remove() {} } }),
-  addEventListener: () => {},
+  addEventListener: (k, fn) => { (globalThis.document.listeners[k] = globalThis.document.listeners[k] || []).push(fn); },
   removeEventListener: () => {},
+  listeners: {},
+  querySelectorAll(sel) { return this.body.querySelectorAll(sel); },
   body: new N('body'),
   documentElement: new N('html'),
   elementFromPoint: () => null,
@@ -1035,6 +1073,70 @@ await new Promise((r) => setTimeout(r, 200));
 const doneFound = findAll(document.body, 'modal').some((m) => textOfAll(m).includes('回放完成'));
 console.log(JSON.stringify({ phase: 'tapedone', found: doneFound }));
 
+// ---- 22. 回放：图标旁边有复选框（手牌的开关）和眼睛按钮（出过的牌）
+const HAND4 = [3, 12, 16, 20, 24, 28, 32, 33];
+feed(state({ seq: 100, you: -1, tape: true, tape_paused: false, current: 2, trick: {},
+             hands: { '0': HAND4, '1': HAND4, '2': HAND4, '3': HAND4 },
+             tape_hands: [HAND4, HAND4, HAND4, HAND4],
+             tape_kinds: ['human', 'ai', 'ai', 'human'],
+             tape_names: { '1': '录像里的东家' } }));
+function togglesOf(p) {
+  const out = [];
+  const walk = (n) => {
+    if (n.tagName === 'INPUT' && String(n.className || '').includes('hand-toggle')) out.push(n);
+    for (const c of n.children || []) walk(c);
+  };
+  walk(seat(p));
+  return out;
+}
+function eyeOf(p) {
+  return buttonsIn(seat(p)).find((b) => String(b.className || '').includes('plays-btn'));
+}
+// 复选框：每家一个（南家的手牌画在桌子下面那个盒子里，不在座位上）
+const boxes = [0, 1, 2, 3].map((p) => { const t = togglesOf(p); return t.length ? !!t[0].checked : null; });
+const eyes = [0, 1, 2, 3].map((p) => !!eyeOf(p));
+// 手牌：真人开着、AI 关着（录像里谁是真人说了算，不是桌上现在坐的谁）
+const handsOn = {
+  south: cardsIn(byClass('replay-hand')).length,
+  east: cardsIn(seat(1)).length,
+  north: cardsIn(seat(2)).length,
+  west: cardsIn(seat(3)).length,
+};
+// 勾上 AI 的那家 ⇒ 它的手牌摆出来；取消真人那家 ⇒ 收起来
+const cbEast = togglesOf(1)[0];
+cbEast.listeners.change[0]({ target: { checked: true } });
+const eastAfter = cardsIn(seat(1)).length;
+const cbNorth = togglesOf(2)[0];
+cbNorth.listeners.change[0]({ target: { checked: false } });
+const northAfter = cardsIn(seat(2)).length;
+console.log(JSON.stringify({ phase: 'toggle', boxes, eyes, handsOn,
+                             eastAfter, northAfter }));
+
+// ---- 23. 眼睛按钮：弹出来的是「他出过的牌」，按出牌顺序排；点外面就关掉
+globalThis.__ws.onmessage({ data: JSON.stringify({ type: 'tape_info', total: 3, pos: 2,
+  steps: [{ i: 0, seat: 1, kind: 1, key: 0, cards: [3], desc: '单张 2', pass: false },
+          { i: 1, seat: 2, kind: 2, key: 1, cards: [4, 8], desc: '对子 3', pass: false },
+          { i: 2, seat: 1, kind: 1, key: 0, cards: [5], desc: '单张 3', pass: false }] }) });
+const eye = eyeOf(1);
+eye.listeners.click[0]({ stopPropagation() {} });
+const pops = findAll(document.body, 'play-pop');
+const popRows = pops.length ? pops[0].querySelectorAll('pp-row') : [];
+const popText = pops.length ? textOfAll(pops[0]) : '';
+const popCards = pops.length ? cardsIn(pops[0]).map((c) => c.t) : [];
+const popPos = pops.length ? { left: pops[0].style.left, top: pops[0].style.top } : null;
+// 点小窗口外面 ⇒ 关掉它
+const outside = document.createElement('div');
+(globalThis.document.listeners.click || []).forEach((fn) => fn({ target: outside }));
+const afterOutside = findAll(document.body, 'play-pop').length;
+// 再点一次眼睛按钮 ⇒ 也关掉
+eye.listeners.click[0]({ stopPropagation() {} });
+const openedAgain = findAll(document.body, 'play-pop').length;
+eye.listeners.click[0]({ stopPropagation() {} });
+const closedAgain = findAll(document.body, 'play-pop').length;
+console.log(JSON.stringify({ phase: 'plays', rows: popRows.length, text: popText,
+                             cards: popCards, pos: popPos, afterOutside,
+                             openedAgain, closedAgain }));
+
 process.exit(0);
 """
 
@@ -1461,3 +1563,55 @@ def test_the_east_and_west_plays_stand_in_the_middle_between_north_and_south():
         s = height - south - h / 2
         ew = height / 2 + (north - south) / 2
         assert abs((n + s) / 2 - ew) < 0.01, (height, n, s, ew)
+
+
+# ------------------------------------------------------------------ 回放：手牌开关 + 出过的牌
+def test_every_player_has_a_switch_for_their_hand_during_the_playback(tmp_path):
+    """回放时每家的图标旁边有一个复选框：勾上就摆出这家的手牌。
+
+    默认只有**真人**是勾上的（AI 的牌想看的时候自己点开）—— 勾没勾看的是
+    **录像里**那个座位是真人还是 AI，不是桌上现在坐的是谁。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    p = by_phase["toggle"]
+    # every seat has a checkbox and an eye
+    assert p["boxes"] == [True, False, False, True], p      # 录像里：真人、AI、AI、真人
+    assert p["eyes"] == [True, True, True, True], p
+    # and the hands follow the checkboxes: the humans' cards are on the table, the AIs' are not
+    assert p["handsOn"]["south"] > 0, p      # 南家的手牌画在桌子下面那个盒子里
+    assert p["handsOn"]["west"] > 0, p
+    assert p["handsOn"]["east"] == 0, p
+    assert p["handsOn"]["north"] == 0, p
+
+
+def test_the_switch_shows_and_hides_the_hand_of_that_player(tmp_path):
+    """勾上 AI 的那家 ⇒ 它的手牌摆出来；取消真人那家 ⇒ 收起来。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    p = by_phase["toggle"]
+    assert p["eastAfter"] > 0, p        # AI 那家勾上了 ⇒ 牌出来了
+    assert p["northAfter"] == 0, p      # 真人那家取消了 ⇒ 牌收起来了
+
+
+def test_the_eye_button_shows_the_cards_that_player_has_played(tmp_path):
+    """眼睛按钮弹出来的是「他出过的牌」，按出牌顺序排。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    p = by_phase["plays"]
+    assert p["rows"] == 2, p            # 东家出了两手（南家/北家的不算他的）
+    assert "录像里的东家" in p["text"], p     # 写的是录像里的名字
+    assert "单张 2" in p["text"] and "单张 3" in p["text"], p
+    # the cards of the two plays, in the order they were played
+    assert p["cards"] == [3, 5], p
+    # the little window stands somewhere (near the picture)
+    assert p["pos"] and p["pos"]["left"] is not None, p
+
+
+def test_the_window_of_the_played_cards_closes_when_you_click_outside_of_it(tmp_path):
+    """点小窗口外面 ⇒ 关掉它；再点眼睛按钮 ⇒ 也收起来。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    p = by_phase["plays"]
+    assert p["afterOutside"] == 0, p    # 点外面 ⇒ 关了
+    assert p["openedAgain"] == 1, p     # 再点眼睛 ⇒ 又出来
+    assert p["closedAgain"] == 0, p     # 再点一下 ⇒ 收起来
