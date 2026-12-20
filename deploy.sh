@@ -94,6 +94,15 @@ ssh_read() {  # 只读的查询 —— 演练时也照常跑，好让演练反�
   ssh -o BatchMode=yes "$HOST" "$@"
 }
 
+ssh_do() {   # 跑一条远端命令**并把它的输出收回来**；演练模式只打印
+             # （提示写到 stderr —— 免得被 $(...) 收走）
+  if [ "$DRY" = 1 ]; then
+    printf '%s dry-run%s ssh %s %s\n' "$C_Y" "$C_0" "$HOST" "$1" >&2
+    return 0
+  fi
+  ssh -o BatchMode=yes "$HOST" "$1"
+}
+
 # 服务器上的发布目录。**必须解析成绝对路径** —— `cd '~/play'` 里的 ~ 被单引号
 # 挡住，远端 shell 不会展开它（会报 "cd: ~/play: No such file or directory"）。
 remote_play() {
@@ -146,7 +155,8 @@ pkg_path() { echo "$PKG_DIR/$(pkg_name "$1")"; }
 
 # ---------------------------------------------------------------- 服务器上的现状
 remote_running_version() {
-  ssh_read 'for d in ~/play/guandan-linux-*-v*; do
+  # 多个版本同时在跑时 ⇒ 取**最新的**那个（版本号比大小，不看目录名的字母顺序）
+  ssh_read 'for d in $(ls -1d ~/play/guandan-linux-*-v*/ 2>/dev/null | grep -v tar | sort -Vr); do
              [ -f "$d/run/guandan.pid" ] || continue
              p=$(cat "$d/run/guandan.pid" 2>/dev/null)
              if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then
@@ -155,15 +165,37 @@ remote_running_version() {
            done'
 }
 
-# 数据搬给哪一版：**正在跑的那一版**；没有在跑的 ⇒ 找**最新的、带着
-# guandan_data 的**那一版（版本号比大小，不看目录名的字母顺序）。
+# 数据搬给哪一版：**正在跑的那一版**；没有在跑的 ⇒ 找**最新的、带着真数据的**
+# 那一版（版本号比大小，不看目录名的字母顺序）。
 # 少了这一步，服务器刚好停着的时候发版 ⇒ 数据不搬 ⇒ 微信配置/玩家账号全丢。
+#
+# ⚠️ **要排除正在部署的那一版**（$1，2026-12-20 修）：
+#   **包里自带一个 `guandan_data/`**（打包冒烟留下的 tables.json）和一个**空的**
+#   `playHistory/` ⇒ 刚解压完的那一版就是「最新的、带着 guandan_data 的」那一版
+#   ⇒ 数据源 = 它自己 ⇒ `cp -a x/playHistory/. x/playHistory/` 报
+#   「are the same file」⇒ 脚本（set -e）**死在那儿** ⇒ 新版本起不来、
+#   旧的也已经停了 ⇒ 整个服务器停摆。
+#
+# ⚠️ 还要看**有没有真数据**（2026-12-20 修）：光有 `guandan_data/` 这个目录
+#   不算数（那是包里带的）—— 之前解压上去、部署失败的那些目录就是这样：
+#   它们「最新」，但里面是空的 ⇒ 拿它当数据源 ⇒ **牌局记录全丢**。
+#   真数据 = 牌局记录不空，或者微信配置/密钥/账号/权限设置在。
 remote_data_source() {
-  ssh_read 'for d in $(ls -1d ~/play/guandan-linux-*-v*/ 2>/dev/null | grep -v tar | sort -Vr); do
-             [ -d "$d/guandan_data" ] || continue
-             basename "$d" | sed "s/.*-v//"; exit 0
-           done
-           exit 0'
+  local exclude="${1:-}"
+  ssh_read "exclude='$exclude'
+             for d in \$(ls -1d ~/play/guandan-linux-*-v*/ 2>/dev/null | grep -v tar | sort -Vr); do
+               v=\$(basename \"\$d\" | sed 's/.*-v//')
+               [ \"\$v\" = \"\$exclude\" ] && continue
+               [ -d \"\$d/guandan_data\" ] || continue
+               real=0
+               ls -A \"\$d/playHistory\" 2>/dev/null | grep -q . && real=1
+               for f in wechat.json users.json secret.key settings.json; do
+                 [ -f \"\$d/guandan_data/\$f\" ] && real=1
+               done
+               [ \"\$real\" = 1 ] || continue
+               echo \"\$v\"; exit 0
+             done
+             exit 0"
 }
 
 # 那些**丢不起的文件**（微信配置 / 本机密钥 / 玩家账号 / 权限设置）：
@@ -257,7 +289,7 @@ do_upload() {
 
 do_deploy() {
   VERSION="${VERSION:-$(cur_version)}"
-  local pkg dir old olddir play
+  local pkg dir old olddir play stopped=0
   pkg="$(pkg_name "$VERSION")"
   dir="guandan-linux-$ARCH-v$VERSION"
   play="$(remote_play)"
@@ -273,10 +305,18 @@ do_deploy() {
   if [ -n "$old" ] && [ "$old" = "$VERSION" ]; then
     ssh_run "'$play/$olddir/bin/stop.sh' || true"
     sleep 2
+    stopped=1
   fi
 
-  # 解压
-  ssh_run "cd '$play' && rm -rf '$dir' && tar -xzf '$pkg'"
+  # 解压（失败就把刚才停掉的旧实例拉起来 —— 别把服务器留在「停着的」状态）
+  if ! ssh_run "cd '$play' && rm -rf '$dir' && tar -xzf '$pkg'"; then
+    if [ "$stopped" = 1 ]; then
+      warn "解压失败，把 v$old 拉起来"
+      ssh_run "'$play/$olddir/bin/start.sh' || true"
+      sleep 3
+    fi
+    die "解压失败 / unpack failed: $pkg"
+  fi
   ok "解压 / unpacked"
 
   # 搬上一版的数据：牌局记录 + 数据目录（玩家账号、微信配置、密钥都在里面）
@@ -285,21 +325,37 @@ do_deploy() {
   # 以前是「旧实例没被认出来（服务器刚好停着 / 旧 pid 文件没了）⇒ 整段不搬」，
   # 于是微信配置、玩家账号、本机密钥、权限设置全丢了 —— 公网上的微信登录入口
   # 直接消失，游客限制还开着（游客没法登录来解锁）。
-  # ⇒ 数据源改成：**跑着的版本，没有就找最新的、带着 guandan_data 的版本**；
+  # ⇒ 数据源改成：**跑着的版本，没有就找最新的、带着真数据的版本**；
   # 而且那几个**丢不起的文件**再单独兜一次底（从任何一个还带着它们的版本里捞回来）。
+  #
+  # ⚠️ **数据源不能是正在部署的这一版**（2026-12-20 修）：
+  # 包里自带一个 `guandan_data/` 和一个空的 `playHistory/` ⇒ 刚解压完的那一版
+  # 就是「最新的、带着 guandan_data 的」⇒ 数据源 = 它自己 ⇒
+  # `cp -a x/playHistory/. x/playHistory/` 报「are the same file」
+  # ⇒ 脚本（set -e）**死在这儿**，新版本起不来、旧的也已经停了。
   datasrc=""
   if [ -n "$old" ] && [ "$old" != "$VERSION" ]; then
     datasrc="$olddir"
   else
-    datasrc="$(remote_data_source || true)"
+    datasrc="$(remote_data_source "$VERSION" || true)"
     [ -n "$datasrc" ] && datasrc="guandan-linux-$ARCH-v$datasrc"
   fi
-  if [ -n "$datasrc" ]; then
+  if [ -n "$datasrc" ] && [ "$datasrc" != "$dir" ]; then
     for d in playHistory guandan_data; do
-      ssh_run "cd '$play' && if [ -d '$datasrc/$d' ]; then \
-                 mkdir -p '$dir/$d' && cp -a '$datasrc/$d/.' '$dir/$d/'; fi"
+      # 只搬**真的有内容**的目录；搬失败**不打断部署** ——
+      # 数据搬坏了顶多丢牌局记录，不能把服务器留在「停着的」状态。
+      out="$(ssh_do "cd '$play' && if [ -d '$datasrc/$d' ] && \
+                        [ -n \"\$(ls -A '$datasrc/$d' 2>/dev/null)\" ]; then \
+                 mkdir -p '$dir/$d' && cp -a '$datasrc/$d/.' '$dir/$d/' && echo copied \
+                   || echo failed; \
+               else echo empty; fi; true" || true)"
+      [ "$DRY" = 1 ] && continue
+      case "$out" in
+        copied) ok "搬了 $datasrc 的 $d/" ;;
+        failed) warn "$d 搬失败了（$datasrc -> $dir）" ;;
+        *)      warn "$datasrc 里没有 $d，跳过" ;;
+      esac
     done
-    ok "搬了 $datasrc 的 playHistory/ 和 guandan_data/（含玩家账号和微信配置）"
   else
     warn "没找到带着数据的旧版本，数据不搬（第一次部署？）"
   fi
@@ -310,11 +366,11 @@ do_deploy() {
     [ -n "$f" ] && [ -n "$src" ] || continue
     ssh_run "cd '$play' && if [ ! -f '$dir/guandan_data/$f' ] && [ -f '$src/guandan_data/$f' ]; then \
                mkdir -p '$dir/guandan_data' && cp -a '$src/guandan_data/$f' '$dir/guandan_data/$f' && \
-               echo '捞回了 $f（来自 $src）'; fi"
+               echo '捞回了 $f（来自 $src）'; fi" || true
   done
 
   # 包里那个 tables.json 是打包冒烟留下的（里面是打包机的绝对路径）⇒ 删掉
-  ssh_run "rm -f '$play/$dir/guandan_data/tables.json'"
+  ssh_run "rm -f '$play/$dir/guandan_data/tables.json'" || true
   ssh_run "chmod 600 '$play/$dir/guandan_data/wechat.json' 2>/dev/null || true"
   ssh_run "chmod 600 '$play/$dir/guandan_data/secret.key' 2>/dev/null || true"
   ssh_run "chmod 600 '$play/$dir/guandan_data/users.json' 2>/dev/null || true"
@@ -324,7 +380,15 @@ do_deploy() {
     ssh_run "'$play/$olddir/bin/stop.sh' || true"
     sleep 2
   fi
-  ssh_run "cd '$play/$dir' && ./bin/start.sh"
+  # 起不来 ⇒ 把旧的那版拉回去（别让服务器就这么停着）
+  if ! ssh_run "cd '$play/$dir' && ./bin/start.sh"; then
+    if [ -n "$old" ] && [ "$old" != "$VERSION" ]; then
+      warn "新版本起不来，把 v$old 拉回去"
+      ssh_run "'$play/$olddir/bin/start.sh' || true"
+      sleep 3
+    fi
+    die "新版本起不来 / start failed: $dir"
+  fi
   sleep 5
   ok "起来了 / started"
 }

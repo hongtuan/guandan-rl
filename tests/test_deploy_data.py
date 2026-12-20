@@ -103,12 +103,77 @@ def test_the_deploy_carries_the_data_even_when_the_old_instance_is_not_running()
     src = DEPLOY.read_text(encoding="utf-8")
     assert "remote_data_source" in src, "the data source does not fall back to the newest version"
     # the fallback is used when the running version is not known
-    assert 'datasrc="$(remote_data_source || true)"' in src, \
+    assert 'remote_data_source "$VERSION" || true' in src, \
         "the newest version is never used as the data source"
     # and the files that cannot be lost are fetched one by one
     assert "remote_critical_files" in src
     for f in ("wechat.json", "secret.key", "users.json", "settings.json"):
         assert f in src, f"{f} is not carried over"
+
+
+def test_the_version_being_deployed_is_not_the_data_source(tmp_path):
+    """⚠️ **正在部署的这一版不能当数据源**（2026-12-20 修）。
+
+    包里**自带**一个 `guandan_data/`（打包冒烟留下的 tables.json）和一个**空的**
+    `playHistory/` ⇒ 刚解压完的那一版就是「最新的、带着 guandan_data 的」那一版
+    ⇒ 数据源 = 它自己 ⇒ `cp -a x/playHistory/. x/playHistory/` 报
+    「are the same file」⇒ 脚本（set -e）死在那儿 ⇒ **服务器停摆**。
+    """
+    home = tmp_path / "home"
+    home.mkdir()
+    a_fake_play(home)
+    # v1.22.0 is the one being deployed: just unpacked, only what the package carries
+    new = home / "play" / "guandan-linux-x86_64-v1.22.0"
+    (new / "guandan_data").mkdir(parents=True)
+    (new / "guandan_data" / "tables.json").write_text("{}")
+    (new / "playHistory").mkdir()
+
+    out = run_in_a_fake_home(function_src("remote_data_source"),
+                             "remote_data_source 1.22.0", home)
+    assert out == "1.21.1", out
+
+
+def test_a_version_with_only_the_packaged_data_is_not_the_data_source(tmp_path):
+    """⚠️ **光有 `guandan_data/` 这个目录不算数**（2026-12-20 修）。
+
+    之前部署失败、只解压上去的那些目录是「最新的」⇒ 会被当成数据源 ⇒
+    里面是空的 ⇒ **牌局记录全丢**。真数据 = 牌局记录不空，或者那几个丢不起的文件在。
+    """
+    home = tmp_path / "home"
+    home.mkdir()
+    a_fake_play(home)
+    # v1.22.0: unpacked, but empty —— only what the package carries
+    empty = home / "play" / "guandan-linux-x86_64-v1.22.0"
+    (empty / "guandan_data").mkdir(parents=True)
+    (empty / "guandan_data" / "tables.json").write_text("{}")
+    (empty / "playHistory").mkdir()
+
+    out = run_in_a_fake_home(function_src("remote_data_source"), "remote_data_source", home)
+    assert out == "1.21.1", out
+
+
+def test_the_records_are_the_data_source_when_there_are_no_other_files(tmp_path):
+    """只有牌局记录（没有微信配置）的那一版，也算数 —— 记录丢不起。"""
+    home = tmp_path / "home"
+    home.mkdir()
+    a_fake_play(home)
+    old = home / "play" / "guandan-linux-x86_64-v1.21.1"
+    (old / "guandan_data" / "wechat.json").unlink()
+    (old / "guandan_data" / "secret.key").unlink()
+    (old / "playHistory").mkdir(parents=True)
+    (old / "playHistory" / "gdh_2026_12_20_16_32_10.json").write_text("{}")
+
+    out = run_in_a_fake_home(function_src("remote_data_source"), "remote_data_source", home)
+    assert out == "1.21.1", out
+
+
+def test_the_deploy_never_copies_a_directory_onto_itself():
+    """搬数据的源和目标不能是同一个目录（那会让 cp 报错、脚本死掉）。"""
+    src = DEPLOY.read_text(encoding="utf-8")
+    assert 'remote_data_source "$VERSION"' in src, \
+        "the version being deployed is not excluded from the data source"
+    assert '[ "$datasrc" != "$dir" ]' in src, \
+        "the data source may be the directory being deployed"
 
 
 def test_the_carried_files_are_only_readable_by_the_owner():
