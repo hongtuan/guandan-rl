@@ -399,8 +399,11 @@ def test_the_playback_gives_the_hands_the_round_started_with():
     assert len(view["tape_hands"]) == 4
     for p in range(4):
         assert sorted(view["tape_hands"][p]) == sorted(table.game.dealt(p))
-    # 受限的游客：别人的手牌根本不下发
-    assert "tape_hands" not in table.view(-1, limited=True)
+    # 回放时：四家的手牌都发下去 —— **连受限的游客也给**（回放是拿来复盘的，
+    # 而且回放不是「打牌」，桌上的人不参与思考，不涉及公平性）
+    limited = table.view(-1, limited=True)
+    assert len(limited["tape_hands"]) == 4, limited
+    assert sorted(limited["hands"]) == ["0", "1", "2", "3"], limited["hands"]
 
 
 # ------------------------------------------------------------------ the frontend
@@ -938,11 +941,14 @@ const northTags = [];
   };
   walk(seat(2));
 }
-// the hand at the bottom (the south player's, for a spectator) is arranged the same way
-const bottomCards = cardsIn(byClass('hand'));
+// the hand at the bottom (the south player's, for a spectator) is drawn **the same way**
+// as the others: rows of cards, not the columns of the playing table
+const bottomEl = byClass('replay-hand');
+const bottomCards = cardsIn(bottomEl);
 console.log(JSON.stringify({ phase: 'columns', cards: northCards, tags: northTags,
                              bottom: bottomCards.length,
-                             arranged: !!(byClass('hand') && String(byClass('hand').className || '').split(' ').includes('arranged')) }));
+                             bottomRows: bottomEl ? bottomEl.querySelectorAll('mini-row').length : 0,
+                             northRows: seat(2).querySelectorAll('mini-row').length }));
 
 // ---- 17. the columns come from the hand the round started with: a group that lost a card
 // keeps its place (the cards that are left of a broken straight stay together)
@@ -953,11 +959,23 @@ feed(state({ seq: 93, you: -1, tape: true, tape_paused: false, current: 2, trick
              tape_hands: [START2, START2, START2, START2] }));
 console.log(JSON.stringify({ phase: 'frozen', cards: cardsIn(seat(2)).map((c) => c.t) }));
 
+// ---- 18. the layout comes from the play history: the straight that was played is one
+// column (in the order it was played), the pair that was kept is the next one
+const START3 = [12, 16, 20, 24, 28, 32, 33];   // a straight and a pair
+feed(state({ seq: 94, you: -1, tape: true, tape_paused: false, current: 2, trick: {},
+             hands: { '2': START3 }, tape_hands: [START3, START3, START3, START3],
+             tape_pos: 0 }));
+globalThis.__ws.onmessage({ data: JSON.stringify({ type: 'tape_info', total: 1, pos: 0,
+  steps: [{ i: 0, seat: 2, kind: 5, key: 3, cards: [12, 16, 20, 24, 28], desc: '顺子', pass: false }] }) });
+const inferred = cardsIn(seat(2)).map((c) => c.t);
+// the straight first (the play), the pair after it (the cards that were kept)
+console.log(JSON.stringify({ phase: 'inferred', cards: inferred }));
+
 process.exit(0);
 """
 
 MODULES = ["cards", "tribute", "history", "sound", "util", "reveal", "comment", "why", "swap",
-           "i18n", "lang_main", "lang_table", "lang_train"]
+           "i18n", "lang_main", "lang_table", "lang_train", "replay"]
 
 
 def _modules(tmp_path):
@@ -1168,7 +1186,8 @@ def test_the_line_in_the_middle_opens_the_progress_bar(tmp_path):
 
 def test_the_cards_a_player_has_left_stand_in_the_columns_of_their_arrangement(tmp_path):
     """桌上每个人剩下的牌按**牌型**分列摆（炸弹一列、顺子一列…），
-    不是按点数排成一条 —— 每一列的第一张离前一张远一点，看得出是怎么分的。"""
+    不是按点数排成一条 —— 每一列的第一张离前一张远一点，看得出是怎么分的。
+    回放里**四家是同一种画法**：摊开的几行牌，不是玩牌界面那套竖着叠的牌列。"""
     got = run_table(tmp_path)
     by_phase = {g["phase"]: g for g in got}
     cards = by_phase["columns"]["cards"]
@@ -1182,17 +1201,20 @@ def test_the_cards_a_player_has_left_stand_in_the_columns_of_their_arrangement(t
     assert cards[i]["gap"] is True, cards[i]
     assert not any(c["gap"] for c in cards[i + 1:i + 4]), cards[i:i + 4]
     assert any(c["gap"] for c in cards), cards
-    # the hand at the bottom (the south player's) is arranged the same way
+    # the hand at the bottom (the south player's) is drawn **the same way** as the others
     col = by_phase["columns"]
     assert col["bottom"] == len(cards), col
-    assert col["arranged"] is True, col   # the columns are marked with their kind
+    assert col["bottomRows"] >= 1, col
+    assert col["bottomRows"] == col["northRows"], col
     # 桌上别人手里的牌**不写牌型标签**（标签占地方，牌才是要紧的）
     assert col["tags"] == [], col
 
 
 def test_the_cards_of_the_others_fit_in_two_rows():
-    """别人手里剩下的牌两行摆得下：牌叠着放（一张只露一半），列与列之间留一点空当。
-    （以前加上牌型标签要占地方，还摆了三行 —— 标签去掉了，牌也叠得更紧。）"""
+    """别人手里剩下的牌**两行之内**摆得下。
+
+    （行数是**算出来**的：replay.js::splitRows 按座位给的宽度把列切成两行，牌叠得
+    够紧才放得下 —— 不是碰运气。算得对不对见 tests/test_web_replay_layout.py。）"""
     css = open(os.path.join(JS_DIR, "../css/app.css"), encoding="utf-8").read()
     plain = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     rules = re.findall(r"([^{}]+)\{([^{}]*)\}", plain)
@@ -1210,23 +1232,24 @@ def test_the_cards_of_the_others_fit_in_two_rows():
     m = re.search(r"margin-right:\s*calc\(var\(--mcw\)\s*\*\s*(-?[\d.]+)\)", bodies(".mini-hand .card.end")[0])
     assert m, "the columns of the mini hand are not told apart"
     end = float(m.group(1))
-    # the room for the east and west players
-    w = bodies(".seat.left .mini-hand, .seat.right .mini-hand")[0]
-    m = re.search(r"max-width:\s*([0-9]+)px", w)
-    assert m, "the mini hand of the east and west players has no width"
-    width = int(m.group(1))
-    # the width of the whole mini hand: 27 cards and the space between the columns
-    mcw = 24                                  # the mini card of the wide layout
-    seen = mcw * (1 + overlap)                # the part of a card that shows
-    gap = mcw * (1 + end) - seen + 2          # the space between two columns
-    content = 27 * seen + 8 * gap             # 27 cards, eight columns at most
-    rows = -(-content // width)               # the rows it takes
-    assert rows <= 2, (content, width, rows)  # two rows, please
+    # the room for the east and west players: the seat gives the width (--mh-w) — the
+    # frontend reads it to work out how many rows the cards take
+    seat = " ".join(bodies(".seat.left, .seat.right")[0].split())
+    assert "--mh-w: 190px" in seat, seat
+    # the rows themselves: a line of cards per row, at most two rows
+    assert ".mini-hand.rows" in plain, "the rows of the mini hand are not there"
+    assert ".mini-row" in plain, "a line of cards is not there"
+    # the width the mini hand gets is the one of its seat
+    hand = " ".join(bodies(".mini-hand")[0].split())
+    assert "max-width: var(--mh-w, 300px)" in hand, hand
 
 
 def test_the_columns_come_from_the_hand_the_round_started_with(tmp_path):
     """回放里剩下的牌按**开局时**那一手摆：打出去的牌从原来那一列里去掉，
-    那一列的位置不动 —— 重新理一遍的话，位置会乱（拆散的牌会跑到后面去）。"""
+    那一列的位置不动 —— 重新理一遍的话，位置会乱（拆散的牌会跑到后面去）。
+
+    （这是出牌历史还没送到时的**过渡**摆法；历史到了以后摆的是逆推出来的理法，
+     见下面的 test_the_layout_comes_from_the_play_history。）"""
     got = run_table(tmp_path)
     by_phase = {g["phase"]: g for g in got}
     cards = by_phase["frozen"]["cards"]
@@ -1234,6 +1257,17 @@ def test_the_columns_come_from_the_hand_the_round_started_with(tmp_path):
     assert cards[:4] == [12, 20, 24, 28], cards
     # 对子还是对子，排在后面
     assert cards[4:] == [32, 33], cards
+
+
+def test_the_layout_comes_from_the_play_history(tmp_path):
+    """出牌历史到了以后，手牌按**逆推出来的理法**摆：打过的那一手就是一列，
+    剩下的牌（他一直留着的）排在后面 —— 摆的是他当时摆的样子，不是引擎觉得
+    最好的摆法。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    cards = by_phase["inferred"]["cards"]
+    # 顺子（打过的那一手）在前面，对子（没打出去的）在后面
+    assert cards == [12, 16, 20, 24, 28, 32, 33], cards
 
 
 def test_the_east_and_west_plays_stand_closer_to_the_middle():

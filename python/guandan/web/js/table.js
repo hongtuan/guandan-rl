@@ -1,4 +1,5 @@
 import { cardEl, columns, withIds, sortCards, playCards, cardName, RANKS, SUITS, rankOf, arrangeCandidates, arrangeHand, cardCounter, straightFlushes, suitSvg, PLAY_COLUMNS, playedKinds, handPower, powerSummary, shrinkGroups, frozenArrange } from './cards.js';
+import { inferLayout, playsOfSeat, columnCards, splitRows, rowWidth, cardWidth, handAt } from './replay.js';
 import { tributeBox } from './tribute.js';
 import { openSwap, askSwap } from './swap.js';
 import { openReview } from './history.js';
@@ -52,6 +53,9 @@ export function mountTable(app, roomId, watch) {
     zoneOrder: '',    // the order the plays were drawn in (the zones are stacked in it)
     tapeSteps: null,  // the moves of the recording (the progress bar needs them)
     tapeAsked: false, // ... asked for them yet?
+    tapeSig: '',      // the signature of the recording (the hands it was dealt) — a new
+                      // recording means new steps and a new layout
+    tapeLayout: {},   // the layout of every seat, read off the play history (see replay.js)
     tapeWin: null,    // the progress window (while it is open the playback stays put)
     aiLogWin: null,   // the window with the AI's decisions (same: the playback stays put)
     held: null, heldTimer: null, offset: 0, lastTick: -1, raf: 0, busy: false,
@@ -129,7 +133,10 @@ export function mountTable(app, roomId, watch) {
   const openEl = h('div', { class: 'open-hands' }, ...openSlots);
   board.append(...zoneEls, ...seatEls, openEl, centerMsg, actionbar);
   const hand = h('div', { class: 'hand' });
-  const handWrap = h('div', { class: 'hand-wrap' }, hand);
+  // 录像回放时底部这手牌**另起一个盒子**：和其它三家一样摊成两行，
+  // 不是玩牌界面那套（竖着叠的牌列、拖拽选牌、换理法）
+  const handReplay = h('div', { class: 'mini-hand rows replay-hand' });
+  const handWrap = h('div', { class: 'hand-wrap' }, hand, handReplay);
   const side = h('div', { class: 'side-panel' });
   const root = h('div', { class: 'gt' }, topbar, board, handWrap, toolsEl, side);
   app.replaceChildren(root);
@@ -186,6 +193,9 @@ export function mountTable(app, roomId, watch) {
     if (m.type === 'tape_info') {
       // 录像的每一手（进度条上标出来：谁出的、出了什么）
       S.tapeSteps = m.steps || [];
+      // 出牌历史到了 ⇒ 逆推出来的理法才算得出来 ⇒ 把各家的手牌重画一遍
+      renderSeats();
+      renderHand();
       return;
     }
     // somebody at the table is slow: the other players get a nudge
@@ -290,9 +300,17 @@ export function mountTable(app, roomId, watch) {
     S.prev = prev;
     S.s = s;
     // 回放：向服务端要一份录像的每一手（进度条上标出来：谁出的、出了什么）
+    // 换了一段录像（开局那四手变了）⇒ 缓存作废，重新要一份
+    const tapeSig = s.tape && s.tape_hands
+      ? s.tape_hands.map((x) => (x || []).join(',')).join('|') : '';
+    if (tapeSig !== S.tapeSig) {
+      S.tapeSig = tapeSig;
+      S.tapeSteps = null;
+      S.tapeLayout = {};
+      S.tapeAsked = false;
+    }
     if (s.tape && !S.tapeAsked) {
       S.tapeAsked = true;
-      S.tapeLayout = {};      // 换了一段录像 ⇒ 开局那几手重新理
       send({ action: 'tape_info' });
     }
     if (!s.tape) {
@@ -525,34 +543,37 @@ export function mountTable(app, roomId, watch) {
     return wrap.firstChild;
   }
 
-  // The cards a player has left, in the columns their owner would arrange them in.
+  // The cards a player has left, in the columns of their layout.
   //
-  // 摆法跟**玩牌界面的一键理牌**是同一套：八种理法（多炸弹 / 多同花 / 多顺子 /
-  // 多牌型 / 少单张 / 用配 / 排大小 / 排花色）里挑**牌力最强**的那一种
-  // （cards.js::arrangeCandidates）—— 逢人配（红桃级牌）就是这么被用在最划算的
-  // 牌型上的。
+  // 录像回放里，这些列是**从出牌历史逆推**出来的（replay.js::inferLayout）：
+  // 每一手出牌就是「这几张捏在一起、当一个整体打出去」⇒ 那就是当时的一列。
+  // 逆推出来的理法**只算一次**，回放往前走的时候列只减牌、不挪位 ⇒
+  // 剩下的牌和出牌历史对得上，也看得出这个人当时是怎么打算的。
   //
-  // 录像回放里摆的是**这一局开局时**的那手牌：打出去的牌从原来那一列里去掉
-  // ⇒ 剩下的牌和出牌历史对得上，也看得出这个人当时是怎么打算的。
-  // （不是拿剩下的牌重新理一遍 —— 理出来的样子和刚才出的那一手对不上，
-  //   看着像随手摆的。）
+  // 没有录像（正常打的一局）：按玩牌界面那一套 —— 八种理法里牌力最强的那种。
   function handColumnsOf(seat, cards, level) {
+    const layout = tapeLayout(seat, level);
+    if (layout) {
+      // 磁带放到第几手了：打出去的那几手对应的列就空了（列不挪位）
+      return handAt(layout, cards, (S.s && S.s.tape_pos) || 0);
+    }
+    // 出牌历史还没到（tape_info 是异步的）⇒ 先按**开局那手**摆（打出去的牌从
+    // 原来那一列里去掉），等历史到了再换成逆推出来的理法。
     const init = (S.s && S.s.tape_hands && S.s.tape_hands[seat]) || null;
     if (init && init.length) {
       const sh = shrinkGroups(startLayout(seat, init, level), cards, level);
       return { groups: sh.groups, miss: sh.miss };
     }
-    // 没有录像（正常打的一局）：就按现在手里的牌理
     const cands = arrangeCandidates(cards, level);
     return { groups: cands.length ? cands[0].groups : arrangeHand(cards, level), miss: [] };
   }
 
-  // The arrangement of the hand a player had at the start of the round. It does not change
-  // while the recording plays back — only the cards that were played leave the columns —
-  // so it is worked out once and kept (the arrangement is the expensive part).
+  // The arrangement of the hand a player had at the start of the round — the fallback for
+  // the moment before the play history arrives: it does not change while the recording plays
+  // back, only the cards that were played leave the columns.
   function startLayout(seat, base, level) {
     S.tapeLayout = S.tapeLayout || {};
-    const key = `${seat}|${level}`;
+    const key = `fallback|${seat}|${level}`;
     const hand = base.join(',');
     const hit = S.tapeLayout[key];
     if (hit && hit.hand === hand) return hit.groups;
@@ -562,37 +583,54 @@ export function mountTable(app, roomId, watch) {
     return groups;
   }
 
-  // The name of a column (炸弹 / 同花顺 / 三连对 …). The single cards stand on their own and
-  // the columns of the 「排花色」 way have no name worth showing.
-  const kindLabel = (kind) => (kind && kind !== '单张' && kind !== '花色' ? T(kind) : null);
+  // 录像回放里这一家的理法（从出牌历史逆推出来的列）：只算一次，缓存起来。
+  // 出牌历史还没到（tape_info 是异步的）⇒ 先摆不出来，等到了再摆。
+  function tapeLayout(seat, level) {
+    const s = S.s;
+    if (!s || !s.tape) return null;
+    const init = (s.tape_hands && s.tape_hands[seat]) || null;
+    if (!init || !init.length) return null;
+    const steps = S.tapeSteps || [];
+    if (!steps.length) return null;
+    S.tapeLayout = S.tapeLayout || {};
+    const key = `${seat}|${level}`;
+    const hand = init.join(',');
+    const hit = S.tapeLayout[key];
+    if (hit && hit.hand === hand) return hit.groups;
+    const groups = inferLayout(init, playsOfSeat(steps, seat), level);
+    S.tapeLayout[key] = { hand, groups };
+    return groups;
+  }
 
-  // The remaining cards of a player, drawn as the columns of their arrangement. The
-  // columns are told apart by the space between them (the last card of a column does not
-  // lie over the next one) — no labels: they take room and the cards are the point.
-  function handRow(seat, cards, level) {
-    const row = h('div', { class: 'mini-hand' });
+  // The remaining cards of a player, drawn as the columns of their layout — **at most two
+  // lines** (the seat is not wide). The columns are told apart by the space between them
+  // (the last card of a column does not lie over the next one) — no labels: they take room
+  // and the cards are the point.
+  //
+  // `seatEl` / `slotEl`: where the cards are drawn — the width of a line comes from there.
+  function handRow(seat, cards, level, seatEl, slotEl) {
+    const box = h('div', { class: 'mini-hand rows' });
     const { groups, miss } = handColumnsOf(seat, cards, level);
-    // the single cards flow together (one on its own says nothing)
-    const blocks = [];
-    for (const g of groups) {
-      const last = blocks[blocks.length - 1];
-      if (g.kind === '单张' && last && last.kind === '单张') last.cards.push(...g.cards);
-      else blocks.push({ kind: g.kind, cards: g.cards.slice() });
+    const width = rowWidth(seatEl, slotEl);
+    const { rows, adv } = splitRows(groups, width, cardWidth(seatEl || slotEl));
+    const lines = [];
+    for (const cols of rows) {
+      const line = h('div', { class: 'mini-row' });
+      // how far every card goes: the cards overlap as much as they have to, so that the
+      // line fits into the seat
+      line.style.setProperty('--adv', `${adv}px`);
+      for (const el of columnCards(cols, level, { end: true })) line.appendChild(el);
+      lines.push(line);
     }
-    blocks.forEach((b, bi) => {
-      const before = blocks[bi - 1];
-      b.cards.forEach((t, i) => {
-        const el = cardEl(t, { level, size: 'm' });
-        // the first card of a new kind stands a little further away from the cards before it
-        if (i === 0 && before && before.kind !== b.kind) el.classList.add('gap');
-        // the last card of a column: the column ends here (the next one starts further away)
-        if (i === b.cards.length - 1) el.classList.add('end');
-        row.appendChild(el);
-      });
-    });
-    // the cards that no column took (there are none — unless the tribute moved one)
-    for (const t of miss) row.appendChild(cardEl(t, { level, size: 'm' }));
-    return row;
+    // the cards that no column took (there are none — unless the tribute moved one):
+    // they go on the last line, not on a line of their own
+    if (miss.length) {
+      const line = lines[lines.length - 1] || h('div', { class: 'mini-row' });
+      for (const t of miss) line.appendChild(cardEl(t, { level, size: 'm' }));
+      if (!lines.length) lines.push(line);
+    }
+    box.replaceChildren(...lines);
+    return box;
   }
 
   function renderSeats() {
@@ -656,7 +694,7 @@ export function mountTable(app, roomId, watch) {
       const showHand = vis && r !== 0 && p !== mate && (s.mode !== 'teach' || S.reveal || you() < 0);
       if (showHand && vis.length) {
         // the open hands are shown in the columns their owner would arrange them in
-        const row = handRow(p, vis, s.level);
+        const row = handRow(p, vis, s.level, el, band ? openSlots[3 - r] : null);
         if (band) openSlots[3 - r].appendChild(row); else kids.push(row);
       }
       // The 「过」 of this player: it hangs next to his picture, not in the middle of the
@@ -1020,7 +1058,10 @@ export function mountTable(app, roomId, watch) {
     const L = [], M = [], R = [];
     const mate = mateSeat();
     const cards = shownHand();
-    if (mate >= 0) {
+    // 录像回放：理法是**定的**（从出牌历史逆推出来的那一套）⇒ 不给「一键理牌 /
+    // 换理法 / 理牌 / 重选」—— 回放里这些东西一个都用不上。
+    const tape = !!(s && s.tape);
+    if (!tape && mate >= 0) {
       // looking at the partner's hand: it can be arranged and sorted like your own, nothing else
       const arranged = S.arrange;
       L.push(h('button', { class: 'btn small' + (arranged ? ' primary' : ''),
@@ -1028,7 +1069,7 @@ export function mountTable(app, roomId, watch) {
       if (arranged) L.push(...planButtons(cards, s.level));
       else L.push(h('button', { class: 'btn small', onclick: () => { S.desc = !S.desc; renderHand(); renderActions(); } }, S.desc ? T('大→小') : T('小→大')));
       M.push(h('span', { class: 'mate-tag', role: 'status' }, h('i', { class: 'eye' }), T('正在查看队友 {name} 的手牌', { name: nameOf(mate) })));
-    } else if (you() >= 0 && cards.length) {
+    } else if (!tape && you() >= 0 && cards.length) {
       const arranged = S.arrange || S.custom.length;
       L.push(h('button', { class: 'btn small' + (arranged ? ' primary' : ''), title: arranged ? T('恢复按点数排列') : T('把炸弹、同花顺、顺子、三带二等组合各放一列（双击一列可整列选中），再可换一种理法'),
         onclick: () => {
@@ -1213,18 +1254,6 @@ export function mountTable(app, roomId, watch) {
   // spectator — the south player's.
   const handSeat = () => (you() >= 0 ? you() : 0);
 
-  // The layout of the hand at the bottom during a playback (录像回放): the columns of the
-  // hand the player had at the start of the round, with the cards they played taken out.
-  // null when there is no recording ⇒ the normal hand (the player's own arrangement).
-  function playbackLayout(cards) {
-    const s = S.s;
-    if (!s || !s.tape) return null;
-    const init = (s.tape_hands || [])[handSeat()];
-    if (!init || !init.length) return null;
-    const sh = shrinkGroups(startLayout(handSeat(), init, s.level), cards, s.level);
-    return { groups: sh.groups, miss: sh.miss };
-  }
-
   // The columns as they are now: the manual groups (理牌 on the selected cards) first, then
   // the arranged ones. Also the strength of the hand as it is laid out (docs/card_score.md).
   function arrangedGroups(cards) {
@@ -1259,16 +1288,8 @@ export function mountTable(app, roomId, watch) {
 
   // Columns to show: manual groups (理牌 on selected cards) first, then the rest either as
   // combinations (一键理牌) or by rank.
-  function handColumns(cards, pb) {
+  function handColumns(cards) {
     const s = S.s;
-    // 录像回放：按录像里这一局**开局时**的理法摆（打出去的牌从原来那一列里去掉）——
-    // 剩下的牌和出牌历史对得上，也看得出这个人当时是怎么打算的
-    if (pb) {
-      const cols = pb.groups.map((g) => g.cards);
-      const kinds = pb.groups.map((g) => (g.cards.length > 1 ? kindLabel(g.kind) : null));
-      if (pb.miss.length) { cols.push(sortCards(pb.miss, s.level, true)); kinds.push(null); }
-      return { cols, kinds };
-    }
     const { groups, rest } = arrangedGroups(cards);
     const cols = [];
     const kinds = [];
@@ -1295,10 +1316,13 @@ export function mountTable(app, roomId, watch) {
     const mate = mateSeat();
     const cards = shownHand();
     const interactive = mate < 0 && you() >= 0 && myTurn();
-    // 回放：手牌按录像里的理法摆 ⇒ 那一列上标着牌型（「炸弹」「顺子」…）
-    const pb = playbackLayout(cards);
+    // 回放：底部这手牌和其它三家**同一种画法**（摊开的两行）——
+    // 玩牌界面那套（竖着叠的牌列、牌型标签、拖拽选牌、换理法）在回放里用不上，
+    // 回放的理法是**定的**：从出牌历史逆推出来的那一套。
+    if (s && s.tape) return renderReplayHand(cards);
+    handWrap.classList.remove('replay');
     hand.classList.toggle('disabled', !interactive);
-    hand.classList.toggle('arranged', !!(S.arrange || S.custom.length || pb));
+    hand.classList.toggle('arranged', !!(S.arrange || S.custom.length));
     handWrap.classList.toggle('mate', mate >= 0);
     if (mate >= 0) { S.sel.clear(); S.custom = []; }
     if (!cards.length) { hand.replaceChildren(); hand.style.height = '8px'; return; }
@@ -1306,7 +1330,7 @@ export function mountTable(app, roomId, watch) {
     const byType = {};
     for (const c of ids) (byType[c.t] = byType[c.t] || []).push(c.id);
     for (const id of [...S.sel]) if (!ids.some((c) => c.id === id)) S.sel.delete(id);
-    const { cols, kinds } = handColumns(cards, pb);
+    const { cols, kinds } = handColumns(cards);
     const { cw, ch, sx, sy, per, stacks, rowTop, height, width } = handLayout(cols);
     hand.style.width = `${width}px`;
     hand.style.height = `${height}px`;
@@ -1335,6 +1359,38 @@ export function mountTable(app, roomId, watch) {
     });
     hand.replaceChildren(...els);
     S.layout = { cw, ch };
+    placeToasts();  // the hand's height decides where the table ends
+  }
+
+  // 录像回放时底部这手牌：和其它三家**一模一样**的摊法（最多两行）。
+  // 回放里没有拖拽、没有选牌、没有换理法 —— 理法是从出牌历史逆推出来的那一套，
+  // 全程不变。
+  function renderReplayHand(cards) {
+    const s = S.s;
+    handWrap.classList.add('replay');
+    handWrap.classList.remove('mate');
+    S.sel.clear();
+    S.custom = [];
+    if (!cards.length) { handReplay.replaceChildren(); return; }
+    // the same columns as the other three (the inverse of the play history, or — until the
+    // history arrives — the columns of the hand the round started with)
+    const { groups, miss } = handColumnsOf(handSeat(), cards, s.level);
+    const width = Math.max(200, handWrap.clientWidth - 16);
+    const { rows, adv } = splitRows(groups, width, cardWidth(handWrap));
+    const lines = [];
+    for (const cols of rows) {
+      const line = h('div', { class: 'mini-row' });
+      line.style.setProperty('--adv', `${adv}px`);
+      for (const el of columnCards(cols, s.level, { end: true })) line.appendChild(el);
+      lines.push(line);
+    }
+    // the cards that no column took (the tribute moved one): they go on the last line
+    if (miss.length) {
+      const line = lines[lines.length - 1] || h('div', { class: 'mini-row' });
+      for (const t of miss) line.appendChild(cardEl(t, { level: s.level, size: 'm' }));
+      if (!lines.length) lines.push(line);
+    }
+    handReplay.replaceChildren(...lines);
     placeToasts();  // the hand's height decides where the table ends
   }
 

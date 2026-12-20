@@ -770,15 +770,15 @@ process.exit(0);
 def test_the_table_opens_the_panel_and_asks_the_others(tmp_path):
     """牌桌真的画一遍：顶栏有换牌重玩的键，面板有四个入口，别人被问到。"""
     for name in ("cards", "tribute", "history", "sound", "util", "reveal", "comment", "why",
-                 "swap", "i18n", "lang_main", "lang_table", "lang_train"):
+                 "swap", "i18n", "lang_main", "lang_table", "lang_train", "replay"):
         src = js(name + ".js")
         for other in ("cards", "tribute", "history", "sound", "util", "reveal", "comment", "why",
-                      "swap", "i18n", "lang_main", "lang_table", "lang_train"):
+                      "swap", "i18n", "lang_main", "lang_table", "lang_train", "replay"):
             src = src.replace("from './%s.js'" % other, "from './%s.mjs'" % other)
         (tmp_path / (name + ".mjs")).write_text(src)
     src = js("table.js")
     for other in ("cards", "tribute", "history", "sound", "util", "reveal", "comment", "why",
-                  "swap", "i18n", "lang_main", "lang_table", "lang_train"):
+                  "swap", "i18n", "lang_main", "lang_table", "lang_train", "replay"):
         src = src.replace("from './%s.js'" % other, "from './%s.mjs'" % other)
     (tmp_path / "table.mjs").write_text(src)
     (tmp_path / "stub.mjs").write_text(STUB)

@@ -359,13 +359,23 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 /* 桌上每个人剩下的牌：按理好的牌型分列摆（炸弹一列、同花顺一列…），
    牌叠着放（只露一半，牌点看得见），列与列之间留一点空当
    ⇒ 几行就摆得下（牌多的时候两行）。 */
-.mini-hand { display: flex; flex-wrap: wrap; max-width: 300px; gap: 0; justify-content: center; align-items: center; }
+/* 座位上那手牌有多宽（--mh-w）：这是**唯一的出处** —— 前端按它算一行放不放得下
+   （web/js/replay.js::splitRows），所以改宽度的时候只改这里。 */
+.seat { --mh-w: 300px; }
+.seat.left, .seat.right { --mh-w: 190px; }
+.mini-hand { display: flex; flex-wrap: wrap; max-width: var(--mh-w, 300px); gap: 0; justify-content: center; align-items: center; }
 .mini-hand .card { margin-right: calc(var(--mcw) * -0.5); margin-bottom: 2px; }
 /* 新的一列的第一张：离前一张远一点，看得出这里换了一列 */
 .mini-hand .card.gap { margin-left: 2px; }
 /* 每一列的最后一张：这一列到这儿为止（下一列离它远一点） */
 .mini-hand .card.end { margin-right: calc(var(--mcw) * -0.3); }
-.seat.left .mini-hand, .seat.right .mini-hand { max-width: 190px; }
+/* 最多两行：一行一行地摆（.mini-row）。列还是那些列（理法不变），
+   这里只管怎么摆得下 —— 牌叠得够紧，每行才放得进座位那么宽的地方。 */
+.mini-hand.rows { flex-direction: column; flex-wrap: nowrap; align-items: center; gap: 1px; }
+.mini-row { display: flex; flex-wrap: nowrap; justify-content: center; align-items: flex-start; max-width: 100%; }
+/* 牌距（--adv）：每张牌走多远。JS 按行宽算出来（叠得够紧才放得下） */
+.mini-hand.rows .card { margin-right: calc(var(--adv, calc(var(--mcw) * 0.5)) - var(--mcw)); }
+.mini-hand.rows .card.end { margin-right: calc(var(--adv, calc(var(--mcw) * 0.5)) - var(--mcw) * 0.8); }
 .open-hands { display: none; }
 
 .zone { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 4px; z-index: 2; pointer-events: none; }
@@ -467,6 +477,12 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 
 .hand-wrap { position: relative; padding: 4px max(8px, env(safe-area-inset-left)) 2px; z-index: 4; }
 .hand { position: relative; margin: 0 auto; touch-action: none; }
+/* 录像回放：底部这手牌**另起一个盒子**，和其它三家一样摊成两行。
+   玩牌界面那套（竖着叠的牌列、拖拽选牌、换理法）在回放里一个都用不上 ——
+   回放的理法是定的：从出牌历史逆推出来的那一套。 */
+.hand-wrap > .replay-hand { display: none; }
+.hand-wrap.replay > .hand { display: none; }
+.hand-wrap.replay > .replay-hand { display: flex; max-width: 100%; width: 100%; }
 /* after going out: the partner's hand is shown where your own was, marked as theirs */
 .hand-wrap.mate .hand::before { content: ""; position: absolute; inset: -5px -8px -4px; border: 1.5px dashed rgba(200, 162, 90, 0.75); border-radius: 12px; background: rgba(200, 162, 90, 0.07); pointer-events: none; }
 .mate-tag { display: inline-flex; align-items: center; gap: 6px; padding: 2px 12px; border-radius: 999px; border: 1px solid var(--brass); background: rgba(5, 28, 22, 0.9); color: var(--brass-hi); font-size: 13px; letter-spacing: 0.04em; white-space: nowrap; }
@@ -840,8 +856,8 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .tape-tag .short { display: inline; }
   .lvbox { gap: 6px; }
   .seat-chip { width: 120px; padding: 6px; }
-  .mini-hand { max-width: 160px; }
-  .seat.left .mini-hand, .seat.right .mini-hand { max-width: 150px; }
+  .seat { --mh-w: 160px; }
+  .seat.left, .seat.right { --mh-w: 150px; }
   .board.revealed .zone.left { left: 174px; }
   .board.revealed .zone.right { right: 174px; }
   .board.revealed { --zone-north: 96px; }
@@ -889,8 +905,8 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .board.revealed .zone.right { right: 88px; }
   .board.revealed .zone.top { top: calc(var(--band) - 2px); }
   .seat .mini-hand { flex-basis: 100%; }
-  .seat.left .mini-hand, .seat.right .mini-hand { max-width: 140px; }
-  .seat.top .mini-hand { max-width: 200px; }
+  .seat.left, .seat.right { --mh-w: 140px; }
+  .seat.top { --mh-w: 200px; }
   .actionbar { bottom: 4px; }
   .actionbar .wait { display: none; }
   /* your turn: the play buttons sit in the middle of the tool bar under the hand, so your own

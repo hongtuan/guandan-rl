@@ -2,7 +2,8 @@
 // 也可以把录像放回牌桌重放一遍。
 import { api, toast, h, modal } from './util.js';
 import { T, tr } from './i18n.js';
-import { cardEl, sortCards, playCards, arrangeHand } from './cards.js';
+import { cardEl, sortCards, playCards } from './cards.js';
+import { inferLayout, playsOfSeat, columnCards, handAt } from './replay.js';
 import { whyLines } from './why.js';
 import { createNoteBox } from './comment.js';
 
@@ -283,31 +284,24 @@ function reviewSteps(rec, moves) {
   return steps;
 }
 
-// The cards a player holds, arranged the way the owner would arrange them: the classic
-// layout of cards.js (a bomb, a straight flush, a tube, a plate, a straight, a full house,
-// a triple, a pair and the single cards, in that order).
+// The layout of the four hands, read off the play history (see replay.js): what a player
+// held as one group is in the plays themselves — every play is a group that was held
+// together and played as one.
 //
-// The cards lie in one row (or one column), the way they always did — the spacing between
-// them is the same everywhere. Only the first card of a new kind stands a little further
-// away from the cards before it, so that the kinds can be told apart.
-function arrangedCards(cards, level) {
-  if (!cards || !cards.length) return [];
-  const groups = arrangeHand(cards, level).filter((g) => g.cards && g.cards.length);
-  const out = [];
-  groups.forEach((g, gi) => {
-    const before = groups[gi - 1];
-    g.cards.forEach((t, i) => {
-      const el = cardEl(t, { level, size: 'm' });
-      // the first card of a new kind stands a little further away from the cards before it
-      if (i === 0 && before && before.kind !== g.kind) el.classList.add('gap');
-      out.push(el);
-    });
-  });
+// It is worked out **once**, when the window opens: while the replay plays, the columns
+// only lose the cards that were played (they do not move).
+function seatLayouts(rec, moves) {
+  const level = rec.level || 0;
+  const out = {};
+  for (let p = 0; p < 4; p++) {
+    const pool = (rec.hands || {})[String(p)] || [];
+    out[p] = inferLayout(pool, playsOfSeat(moves, p), level);
+  }
   return out;
 }
 
 // The four seats and the four places where the cards are played, seen from the south.
-function reviewBoard(rec, steps, moves) {
+function reviewBoard(rec, steps, moves, layouts) {
   const level = rec.level || 0;
   const board = h('div', { class: 'rv-board' });
   const seats = {};
@@ -332,7 +326,7 @@ function reviewBoard(rec, steps, moves) {
     const badge = h('span', { class: 'badge' });
     badge.style.display = 'none';
     // the cards the player holds: they lie next to the picture (up and down, or on the side),
-    // the cards that are left, arranged by the kind of combination (see arrangedCards)
+    // the cards that are left, in the columns of the layout read off the play history
     const hand = h('div', { class: 'rv-hand' });
     parts[p] = { av, avWrap, mark, bubble, count, badge, hand, ai: isAiSeat(rec, p), key: '', passed: false };
     // the picture says who it is (the name or AI, and the seat), so only the number of cards
@@ -343,7 +337,7 @@ function reviewBoard(rec, steps, moves) {
   }
   board.appendChild(center);
 
-  function drawSeat(p, st) {
+  function drawSeat(p, st, k) {
     // only the numbers change: the seat itself stays where it is (no flicker)
     const s = parts[p];
     const cnt = st.hands[p].length;
@@ -353,14 +347,19 @@ function reviewBoard(rec, steps, moves) {
     s.badge.textContent = place !== undefined ? T(PLACES[place]) : '';
     s.badge.style.display = place !== undefined ? '' : 'none';
     s.av.className = 'avatar' + (s.ai ? ' ai' : '') + (p === st.current ? ' turn' : '');
-    // the cards that are left, arranged the way their owner would arrange them: a bomb in
-    // one group, a straight in the next, and so on. Only the player who just played has a
-    // different hand, so the other three keep the layout they have.
+    // The cards that are left, in the columns of the layout that was read off the play
+    // history: a column is empty once the play it stands for has been played — the
+    // columns themselves do not move. Only the player who just played has a different
+    // hand, so the other three keep the layout they have.
     const cards = st.hands[p];
     const key = cards.join(',');
     if (key !== s.key) {
       s.key = key;
-      s.hand.replaceChildren(...arrangedCards(cards, level));
+      const sh = handAt(layouts[p] || [], cards, k);
+      const els = columnCards(sh.groups, level);
+      // the cards that no column took (the tribute moved one): they stand on their own
+      for (const t of sh.miss) els.push(cardEl(t, { level, size: 'm' }));
+      s.hand.replaceChildren(...els);
     }
   }
 
@@ -432,7 +431,7 @@ function reviewBoard(rec, steps, moves) {
   function draw(k, animate) {
     const st = steps[k];
     for (let p = 0; p < 4; p++) {
-      drawSeat(p, st);
+      drawSeat(p, st, k);
       drawZone(p, st, animate);
     }
     drawPasses(st);   // the 「过」 of the player who passed last
@@ -450,6 +449,8 @@ function reviewBoard(rec, steps, moves) {
 export function openReview(rec, opts = {}) {
   const moves = rec.moves || [];
   const steps = reviewSteps(rec, moves);
+  // the layout of the four hands, read off the play history (worked out once)
+  const layouts = seatLayouts(rec, moves);
   const box = h('div', { class: 'review' });
 
   // the close button in the corner: the window is a modal, so this is the way out
@@ -467,7 +468,7 @@ export function openReview(rec, opts = {}) {
     box.appendChild(h('div', { class: 'review-note' }, T('最终排名：{r}', { r: line })));
   }
 
-  const board = reviewBoard(rec, steps, moves);
+  const board = reviewBoard(rec, steps, moves, layouts);
   box.appendChild(board.el);
   if (!moves.length) box.appendChild(h('div', { class: 'review-note' }, T('这个文件里没有出牌历史。')));
 

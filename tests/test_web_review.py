@@ -352,11 +352,15 @@ def _modules(tmp_path):
     comment.write_text(msrc.replace("import { T, tr } from './i18n.js';",
                                     "const T = (s, v) => String(s).replace(/\\{(\\w+)\\}/g, (m, k) => (v && k in v ? String(v[k]) : m)); const tr = (s) => s;")
                                .replace("from './util.js';", "from './util.mjs';"))
+    replay = tmp_path / "replay.mjs"
+    rsrc = open(os.path.join(JS_DIR, "replay.js"), encoding="utf-8").read()
+    replay.write_text(rsrc.replace("from './cards.js';", "from './cards.mjs';"))
     history = tmp_path / "history.mjs"
     hsrc = open(os.path.join(JS_DIR, "history.js"), encoding="utf-8").read()
     history.write_text(hsrc.replace("import { T, tr } from './i18n.js';",
                                     "const T = (s, v) => String(s).replace(/\\{(\\w+)\\}/g, (m, k) => (v && k in v ? String(v[k]) : m)); const tr = (s) => s;")
                             .replace("from './cards.js';", "from './cards.mjs';")
+                            .replace("from './replay.js';", "from './replay.mjs';")
                             .replace("from './why.js';", "from './why.mjs';")
                             .replace("from './comment.js';", "from './comment.mjs';")
                             .replace("import { api, toast, h, modal } from './util.js';",

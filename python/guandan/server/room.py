@@ -764,6 +764,7 @@ class Room:
                 "i": i,
                 "seat": int(m.get("seat", -1)),
                 "kind": kind,
+                "key": int(m.get("key", 0)),
                 "cards": cards,
                 "desc": str(m.get("desc") or ("过" if kind == KIND_PASS else "")),
                 "pass": bool(m.get("pass")) or kind == KIND_PASS,
@@ -975,8 +976,13 @@ class Room:
         if v >= 0:
             st["hand"] = list(g.hand(v))
         st["limited"] = bool(limited)
+        # 录像回放：磁带在放的时候，四家的手牌都发下去（**连受限的游客也给**）——
+        # 回放就是拿来复盘的，把牌藏起来没道理；也不涉及公平性：回放时桌上的人
+        # 不参与思考，磁带照放。
+        playback = self.tape is not None
         if limited:
             # 受限的游客：记牌器和出牌统计的数据根本不下发，手牌也不给
+            # （回放时除外：手牌照给，见下面 visible 那一段）
             pass
         else:
             # cards played this round by each player (public; used by the card counter)
@@ -985,13 +991,13 @@ class Room:
             # they played (the card counter shows both)
             st["leads"] = list(self.leads)
             st["kind_counts"] = [list(self.kind_counts[p]) for p in range(4)]
-            if self.tape is not None:
-                # 录像回放：这一局**摆回牌桌时**的那四手（前端按它理牌，
-                # 再把打出去的牌从原来那一列里去掉 ⇒ 剩下的牌和出牌历史对得上，
-                # 也看得出这个人当时是怎么打算的）
-                st["tape_hands"] = [list(g.dealt(p)) for p in range(4)]
+        if playback:
+            # 录像回放：这一局**摆回牌桌时**的那四手（前端按它理牌，
+            # 再把打出去的牌从原来那一列里去掉 ⇒ 剩下的牌和出牌历史对得上，
+            # 也看得出这个人当时是怎么打算的）
+            st["tape_hands"] = [list(g.dealt(p)) for p in range(4)]
         visible = set()
-        if not limited and (all_hands or (v < 0 and not self.human_seats()) or self.mode == "teach"):
+        if playback or (not limited and (all_hands or (v < 0 and not self.human_seats()) or self.mode == "teach")):
             visible = {0, 1, 2, 3}
         elif v in finished:
             visible = {(v + 2) % 4}
