@@ -204,6 +204,11 @@ export default {
   '显示其他三家还剩哪些牌': 'Show which cards the other three players still hold',
   '显示每家领出几次、出过哪些牌型': 'Show how often each player opened a trick this round and which kinds of combination they played',
   '记牌器': 'Counter',
+  // 折叠 / 展开那两个面板（记牌器、出牌统计）
+  '折叠记牌器': 'Fold the counter',
+  '展开记牌器': 'Open the counter',
+  '折叠出牌统计': 'Fold the play statistics',
+  '展开出牌统计': 'Open the play statistics',
   // the counter's table
   '出牌统计': 'Play stats',
   '领出': 'Leads',

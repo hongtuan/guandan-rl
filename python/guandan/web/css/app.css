@@ -550,8 +550,16 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .hand.arranged .card[data-group]::after { content: attr(data-group); position: absolute; left: 3px; top: 32%; writing-mode: vertical-rl; font-size: max(10px, calc(var(--cw) * 0.17)); line-height: 1.15; padding: 3px 1px; border-radius: 4px; background: rgba(15, 59, 47, 0.85); color: #f4e7c4; white-space: nowrap; pointer-events: none; }
 /* card counter (记牌器) */
 .topbar { position: relative; }
-.counter { position: absolute; left: calc(max(12px, env(safe-area-inset-left)) + 62px); top: 50%; transform: translateY(-50%); z-index: 6; display: none; padding: 3px; border-radius: 8px; background: rgba(5, 28, 22, 0.85); border: 1px solid var(--line); pointer-events: none; }
+/* The panel hangs from the **top** of the top bar (not from its middle): the row with the
+   little arrow is at the top of the panel, so it stays where it is when the panel is folded. */
+.counter { position: absolute; left: calc(max(12px, env(safe-area-inset-left)) + 62px); top: 8px; z-index: 6; display: none; padding: 3px; border-radius: 8px; background: rgba(5, 28, 22, 0.85); border: 1px solid var(--line); pointer-events: none; }
 .counter.on { display: block; }
+/* the panel's top row: the little arrow that folds it away and its name */
+.counter-head { display: flex; align-items: center; gap: 5px; margin-bottom: 3px; }
+.counter-title { font-size: 10px; color: var(--text-3); font-family: var(--serif); white-space: nowrap; }
+/* folded: only the arrow is left (the table is not drawn at all) */
+.counter.folded .counter-body, .counter.folded .counter-title { display: none; }
+.counter.folded .counter-head { margin-bottom: 0; }
 /* a table: the ranks in the header, the cards of that rank that are left below them */
 .counter table { border-collapse: collapse; }
 .counter th, .counter td { min-width: 19px; padding: 1px 3px; border: 1px solid var(--line); text-align: center; font-size: 11px; line-height: 1.35; }
@@ -562,13 +570,26 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .counter .jk { color: #cfd8d4; }
 .counter .big, .counter .wild { color: var(--cinnabar-hi); }
 .counter .zero { color: var(--text-3); opacity: 0.6; }
+/* ---------------------------------------------------------------- 折叠 / 展开的小按钮
+   记牌器和出牌统计各有一个：点一下把面板收起来（只剩这个小按钮），
+   再点一下展开。小屏幕上那两个面板占的地方不小。 */
+.panel-toggle { display: grid; place-items: center; flex: none; width: 19px; height: 16px; padding: 0;
+  border: 1px solid var(--line-2); border-radius: 5px; background: rgba(8, 30, 24, 0.9);
+  color: var(--text-2); cursor: pointer; pointer-events: auto; }
+.panel-toggle:hover { color: var(--text); background: rgba(255, 255, 255, 0.14); }
+.panel-toggle svg { width: 12px; height: 12px; display: block; }
+/* folded: the arrow turns to the right (click it to open the panel again) */
+.panel-toggle.folded svg { transform: rotate(-90deg); }
 .hand .card.dealing { animation: deal 0.5s cubic-bezier(.2, .8, .3, 1) both; }
 @keyframes deal { from { transform: translate(var(--dx), var(--dy)) rotate(-12deg) scale(0.6); opacity: 0; } }
 
 .side-panel { position: absolute; right: 10px; bottom: 8px; width: min(340px, 92vw); z-index: 8; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 /* the card counter's table: how many times each player led and what they played */
 .plays { background: rgba(8, 30, 24, 0.95); border: 1px solid var(--line-2); border-radius: 12px; padding: 8px 10px 9px; box-shadow: var(--shadow); }
-.plays h3 { margin: 0 0 5px; font-size: 13px; font-family: var(--serif); }
+.plays h3 { margin: 0 0 5px; font-size: 13px; font-family: var(--serif); display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+/* folded: only the title and the little arrow are left (the table is not drawn at all) */
+.plays.folded h3 { margin: 0; }
+.plays.folded table, .plays.folded .tribute { display: none; }
 /* the tribute of the round: the cards that were paid and returned, and who leads */
 .plays .tribute { margin: 0 0 6px; padding: 4px 7px; border: 1px solid var(--line); border-left: 2px solid var(--brass); border-radius: 7px; background: rgba(233, 207, 146, 0.07); }
 .plays .tribute-line { font-size: 11.5px; line-height: 1.55; color: var(--text); }
@@ -892,6 +913,12 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   :root { --pcw: 40px; --pch: 56px; --mcw: 18px; --mch: 26px; }
   .counter { left: max(8px, env(safe-area-inset-left)); top: calc(100% + 2px); transform: none; }
   .counter th, .counter td { min-width: 16px; padding: 0 2px; font-size: 10px; }
+  /* On a phone the panel hangs over the table ⇒ its top row goes **next to** the table
+     (a row of its own would cover even more of the table). */
+  .counter-head { display: inline-flex; vertical-align: middle; margin: 0 4px 0 0; }
+  .counter-body { display: inline-block; vertical-align: middle; }
+  .counter-title { display: none; }
+  .counter.folded .counter-head { margin: 0; }
   .seat.bottom { bottom: 58px; }
 
   .seat.left, .seat.right { top: 47%; }
@@ -992,6 +1019,12 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .topbar.counter-on .grow { justify-content: flex-start; }
   .counter th, .counter td { min-width: 15px; padding: 0 2px; font-size: 9.5px; }
   .counter th.corner { font-size: 8.5px; }
+  /* the counter sits in the top bar's row here ⇒ its top row goes **next to** the table
+     (a row of its own would make the top bar taller on a short screen) */
+  .counter-head { display: inline-flex; vertical-align: middle; margin: 0 4px 0 0; }
+  .counter-title { display: none; }
+  .counter-body { display: inline-block; vertical-align: middle; }
+  .counter.folded .counter-head { margin: 0; }
   /* dialogs fit the short screen: the result rows in two columns, buttons always in view */
   .modal-back { padding: 8px; }
   .modal { padding: 12px 18px; width: min(580px, 100%); max-height: calc(100vh - 16px); }

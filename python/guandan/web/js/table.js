@@ -26,6 +26,11 @@ const EYE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke
   '<path d="M2.4 12S6 6.2 12 6.2 21.6 12 21.6 12 18 17.8 12 17.8 2.4 12 2.4 12z"/>' +
   '<circle cx="12" cy="12" r="2.7"/></svg>';
 
+// The little arrow that folds a panel away (记牌器 / 出牌统计): it points down while the
+// panel is open (click = fold it away) and to the right once it is folded (click = open it).
+const FOLD_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" ' +
+  'stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>';
+
 // 还贡（进贡/还贡）不是出牌：它只是把一张牌换到别人手里（引擎的 kind 11）。
 const KIND_RETURN = 11;
 
@@ -59,6 +64,8 @@ export function mountTable(app, roomId, watch) {
     s: null, prev: null, ws: null, closed: false, retry: 0,
     sel: new Set(), desc: true, reveal: false, hints: null, hintsSeq: -1,
     arrange: pref.get('arrange', false), counter: pref.get('counter', false), stats: pref.get('stats', false), custom: [], sfPick: {},
+    // 两个面板**收起来**了没有（小屏幕上一个记牌器、一个出牌统计占的地方不小）
+    counterFold: pref.get('counterFold', false), statsFold: pref.get('statsFold', false),
     planId: pref.get('arrangePlan', ''),
     arranged: null,   // the frozen arrangement: {key, groups} — see arrangedGroups()
     passQueue: [],    // the seats whose 过 bubble is waiting for its turn
@@ -124,7 +131,17 @@ export function mountTable(app, roomId, watch) {
       try { screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {}); } catch {}
     }).catch(() => {});
   }
+  // 记牌器（回放时一直开着）：面板顶上有一个小箭头 —— 收起来 / 展开。
+  // 收起来的时候面板只剩下那个小按钮（不占地方了）。
   const counterEl = h('div', { class: 'counter', title: T('记牌器：其他三家手里还剩的牌（不含已出的牌和你的手牌）') });
+  const counterBody = h('div', { class: 'counter-body' });
+  const counterToggle = h('button', {
+    class: 'panel-toggle counter-toggle', title: T('折叠记牌器'), 'aria-label': T('折叠记牌器'),
+    'aria-expanded': 'true', onclick: () => toggleCounterFold(), html: FOLD_ICON,
+  });
+  const counterHead = h('div', { class: 'counter-head' },
+    counterToggle, h('span', { class: 'counter-title' }, T('记牌器')));
+  counterEl.append(counterHead, counterBody);
   // The playback notice stands in the top bar, **after the level plaque** (in the middle of
   // the top bar): on the left it was covered by the card counter's panel, and in the middle
   // of the table it covered the plays.
@@ -479,7 +496,15 @@ export function mountTable(app, roomId, watch) {
     const on = (S.counter || tape) && s && s.status === 'playing' && (you() >= 0 || tape) && s.played;
     counterEl.classList.toggle('on', !!on);
     topbar.classList.toggle('counter-on', !!on);
-    if (!on) { counterEl.replaceChildren(); return; }
+    if (!on) { counterBody.replaceChildren(); return; }
+    // 收起来了 ⇒ 面板上只剩那个小箭头（表不画了，也不占地方了）
+    const folded = !!S.counterFold;
+    counterEl.classList.toggle('folded', folded);
+    counterToggle.classList.toggle('folded', folded);
+    counterToggle.setAttribute('aria-expanded', folded ? 'false' : 'true');
+    counterToggle.setAttribute('title', folded ? T('展开记牌器') : T('折叠记牌器'));
+    counterToggle.setAttribute('aria-label', folded ? T('展开记牌器') : T('折叠记牌器'));
+    if (folded) { counterBody.replaceChildren(); return; }
     // a table: the ranks in the header, the cards that are left below them
     const rows = cardCounter(myHand(), s.played, s.level);
     const cls = (c) => 'cc' + (c.level ? ' lv' : '') + (c.wild ? ' wild' : '')
@@ -493,7 +518,14 @@ export function mountTable(app, roomId, watch) {
     const body = h('tr', {},
       h('th', { class: 'corner' }, T('剩余')),
       ...rows.map((c) => h('td', { class: cls(c) + (c.left === 0 ? ' zero' : ''), title: title(c) }, String(c.left))));
-    counterEl.replaceChildren(h('table', {}, h('thead', {}, head), h('tbody', {}, body)));
+    counterBody.replaceChildren(h('table', {}, h('thead', {}, head), h('tbody', {}, body)));
+  }
+
+  // 记牌器：收起来 / 展开（小屏幕上那两个面板占的地方不小）
+  function toggleCounterFold() {
+    S.counterFold = !S.counterFold;
+    pref.set('counterFold', S.counterFold);
+    renderCounter();
   }
 
   function renderTop() {
@@ -1768,6 +1800,19 @@ export function mountTable(app, roomId, watch) {
   function playTable() {
     const s = S.s;
     if (!s || !s.leads || !s.kind_counts || s.status !== 'playing') return null;
+    // 收起来了 ⇒ 面板上只剩标题和那个小箭头（表格不画了，也不占地方了）
+    const folded = !!S.statsFold;
+    const foldBtn = h('button', {
+      class: 'panel-toggle plays-toggle' + (folded ? ' folded' : ''),
+      title: folded ? T('展开出牌统计') : T('折叠出牌统计'),
+      'aria-label': folded ? T('展开出牌统计') : T('折叠出牌统计'),
+      'aria-expanded': folded ? 'false' : 'true',
+      onclick: () => toggleStatsFold(),
+      html: FOLD_ICON,
+    });
+    const box = h('div', { class: 'plays' + (folded ? ' folded' : '') },
+      h('h3', {}, h('span', {}, T('出牌统计')), foldBtn));
+    if (folded) return box;
     const head = h('tr', {},
       h('th', { class: 'corner', title: T('玩家') }),      // the corner: the player names sit here
       h('th', { title: T('领出次数：这一局里第一个出牌的人') }, T('领出')),
@@ -1782,11 +1827,18 @@ export function mountTable(app, roomId, watch) {
         h('td', { class: 'lead' }, String(s.leads[p] || 0)),
         ...nums.map((n) => h('td', {}, n ? String(n) : ''))));
     }
-    return h('div', { class: 'plays' },
-      h('h3', {}, h('span', {}, T('出牌统计'))),
+    box.append(
       // the tribute of this round: the cards that were paid and returned, and who leads
       tributeBox(s, nameOf),
       h('table', {}, h('thead', {}, head), h('tbody', {}, ...rows)));
+    return box;
+  }
+
+  // 出牌统计：收起来 / 展开（这个面板比记牌器还高，小屏幕上更占地方）
+  function toggleStatsFold() {
+    S.statsFold = !S.statsFold;
+    pref.set('statsFold', S.statsFold);
+    renderSide();
   }
 
   function showReview(rv) {
