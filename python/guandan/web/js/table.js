@@ -55,6 +55,7 @@ export function mountTable(app, roomId, watch) {
     tapeAsked: false, // ... asked for them yet?
     tapeSig: '',      // the signature of the recording (the hands it was dealt) — a new
                       // recording means new steps and a new layout
+    tapeDoneShown: false,   // the 「回放完成」 screen was shown (once per recording)
     tapeLayout: {},   // the layout of every seat, read off the play history (see replay.js)
     tapeWin: null,    // the progress window (while it is open the playback stays put)
     aiLogWin: null,   // the window with the AI's decisions (same: the playback stays put)
@@ -310,6 +311,7 @@ export function mountTable(app, roomId, watch) {
       S.tapeSteps = null;
       S.tapeLayout = {};
       S.tapeAsked = false;
+      S.tapeDoneShown = false;   // a new recording ⇒ the 「回放完成」 screen can show again
     }
     if (s.tape && !S.tapeAsked) {
       S.tapeAsked = true;
@@ -405,6 +407,9 @@ export function mountTable(app, roomId, watch) {
         if (S.commentBox) S.commentBox.text = '';   // every round gets its own comment
         setTimeout(() => { if (S.s && S.s.phase >= 2) showResult(); }, isNew && prev ? 1300 : 100);
       } else if (S.modal && S.modal.update) S.modal.update();
+    } else if (s.tape && s.tape_done) {
+      // 录像放完了，但这一局没有结果（录像是断的）⇒ 也给一屏「回放完成」
+      showTapeDone();
     }
   }
 
@@ -432,7 +437,9 @@ export function mountTable(app, roomId, watch) {
 
   function renderCounter() {
     const s = S.s;
-    const on = S.counter && s && s.status === 'playing' && you() >= 0 && s.played;
+    // 回放：记牌器**一直开着**（回放就是来看牌的），每一手都在更新
+    const tape = !!(s && s.tape);
+    const on = (S.counter || tape) && s && s.status === 'playing' && (you() >= 0 || tape) && s.played;
     counterEl.classList.toggle('on', !!on);
     topbar.classList.toggle('counter-on', !!on);
     if (!on) { counterEl.replaceChildren(); return; }
@@ -971,6 +978,10 @@ export function mountTable(app, roomId, watch) {
     if (!s || !s.tape) return;
     const total = s.tape_total || 0;
     const to = Math.max(0, Math.min(Math.round(n) || 0, total));
+    // 跳回去了 ⇒ 「回放完成」那一屏收起来（放完了还会再出来）
+    S.tapeDoneShown = false;
+    S.resultShown = null;
+    if (S.modal) { S.modal.close(); S.modal = null; }
     send({ action: 'tape_seek', to });
   }
 
@@ -1130,7 +1141,8 @@ export function mountTable(app, roomId, watch) {
       }
     }
     // 受限的游客（没微信登录）：记牌器和出牌统计不给用 —— 服务端也不发数据
-    if (you() >= 0 && s.played && !s.limited) {
+    // 回放：两个面板**一直开着** ⇒ 没有开关（用户要的就是看着它们更新）
+    if (you() >= 0 && s.played && !s.limited && !tape) {
       R.push(h('button', { class: 'btn small' + (S.counter ? ' primary' : ''), title: T('显示其他三家还剩哪些牌'),
         onclick: () => { S.counter = !S.counter; pref.set('counter', S.counter); renderCounter(); renderActions(); } }, T('记牌器')));
       R.push(h('button', { class: 'btn small' + (S.stats ? ' primary' : ''), title: T('显示每家领出几次、出过哪些牌型'),
@@ -1510,7 +1522,9 @@ export function mountTable(app, roomId, watch) {
   // ------------------------------------------------------------ side panel (hints)
   function renderSide() {
     // the play statistics have a button of their own (出牌统计), next to the counter's
-    const tbl = (S.stats && you() >= 0) ? playTable() : null;
+    // 回放：出牌统计**一直开着**（回放就是来看牌的），每一手都在更新
+    const tape = !!(S.s && S.s.tape);
+    const tbl = ((S.stats || tape) && (you() >= 0 || tape)) ? playTable() : null;
     let hints = null;
     if (S.hints && myTurn()) {
       const s = S.s;
@@ -1595,13 +1609,19 @@ export function mountTable(app, roomId, watch) {
   }
 
   // ------------------------------------------------------------ result modal
+  // The ESC key of the 「回放完成」 screen (it closes the screen ⇒ back to the home page)
+  let resultKeyHandler = null;
   function showResult() {
     const s = S.s;
     if (!s || !s.result) return;
     if (S.modal) S.modal.close();
+    if (resultKeyHandler) { document.removeEventListener('keydown', resultKeyHandler); resultKeyHandler = null; }
     const r = s.result;
     const ot = ourTeam();
     const weWin = r.win_team === ot;
+    // 录像回放完了：这一屏就是「完成界面」—— 没有「下一局」（不自动开下一局），
+    // 关掉它就回首页（不去别的对局）。
+    const playback = !!s.tape;
     const box = h('div');
     // the comment on this round. The same box every time the dialog is rebuilt, so that
     // what is typed is not thrown away when a new state comes in.
@@ -1652,23 +1672,61 @@ export function mountTable(app, roomId, watch) {
       box.replaceChildren(...[
         rr.match_over && s2.length === 'full' ? h('div', { class: 'win-banner' }, weWin ? T('胜') : T('负')) : null,
         h('h2', {}, title),
-        h('div', { class: 'sub' }, T('本局打 {r}', { r: RANKS[s2.level] })),
+        h('div', { class: 'sub' }, playback ? T('录像放完了。') : T('本局打 {r}', { r: RANKS[s2.level] })),
         rows, change,
         (you() >= 0 || S.canManage) ? S.commentBox.el : null,
         h('div', { class: 'actions' },
-          you() >= 0 ? h('button', { class: 'btn primary', disabled: meReady, onclick: () => { saveComment(); send({ action: 'ready' }); } }, meReady ? T('已准备') : btnText) : null,
+          !playback && you() >= 0 ? h('button', { class: 'btn primary', disabled: meReady, onclick: () => { saveComment(); send({ action: 'ready' }); } }, meReady ? T('已准备') : btnText) : null,
           canReview() ? h('button', { class: 'btn', onclick: () => reviewEnded() }, T('复盘')) : null,
           canReplay() ? h('button', { class: 'btn', onclick: () => openReplay(true) }, T('重玩这局')) : null,
-          h('button', { class: 'btn', onclick: leave }, T('离开'))),
+          h('button', { class: 'btn' + (playback ? ' primary' : ''), onclick: playback ? goHome : leave }, playback ? T('回首页') : T('离开'))),
         waiting.length && (meReady || you() < 0) ? h('div', { class: 'sub', style: { marginTop: '10px' } }, T('等待：{names}', { names: waiting.join(T('、')) })) : null,
       ].filter(Boolean));
       if (hadFocus) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
     };
     fill();
     // closing the dialog puts what was written into the record file of the round
-    S.modal = modal(box, { onClose: () => saveComment() });
+    // 回放完了：这一屏点外面不关，只能点右上角的 ✕ 或者「回首页」
+    S.modal = modal(box, { onClose: () => saveComment(), dismissible: !playback });
     S.modal.update = fill;
+    if (playback) {
+      const closeBtn = h('button', { class: 'modal-x', title: T('关闭'), 'aria-label': T('关闭') }, '✕');
+      S.modal.el.querySelector('.modal').appendChild(closeBtn);
+      closeBtn.onclick = goHome;
+      resultKeyHandler = (e) => {
+        if (e.key === 'Escape' || e.key === 'Esc') { e.preventDefault(); goHome(); }
+      };
+      document.addEventListener('keydown', resultKeyHandler);
+    }
     if (weWin) sound.win(); else sound.lose();
+  }
+
+  // 回放完了：关掉「完成」那一屏 ⇒ 回首页（不去别的对局，也不自动开下一局）
+  function goHome() {
+    if (resultKeyHandler) { document.removeEventListener('keydown', resultKeyHandler); resultKeyHandler = null; }
+    if (S.modal) { S.modal.close(); S.modal = null; }
+    location.hash = '#/';
+  }
+
+  // 回放放完了（这一局没有结果，比如录像是断的）：给一屏「回放完成」，
+  // 关掉它回首页 —— 和有结果时的那一屏一样。
+  function showTapeDone() {
+    if (S.tapeDoneShown) return;
+    S.tapeDoneShown = true;
+    const box = h('div', {},
+      h('h2', {}, T('回放完成')),
+      h('div', { class: 'sub' }, T('录像放完了。')),
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn primary', onclick: goHome }, T('回首页'))));
+    const m = modal(box, { dismissible: false });
+    S.modal = m;
+    const closeBtn = h('button', { class: 'modal-x', title: T('关闭'), 'aria-label': T('关闭') }, '✕');
+    m.el.querySelector('.modal').appendChild(closeBtn);
+    closeBtn.onclick = goHome;
+    resultKeyHandler = (e) => {
+      if (e.key === 'Escape' || e.key === 'Esc') { e.preventDefault(); goHome(); }
+    };
+    document.addEventListener('keydown', resultKeyHandler);
   }
 
   // The comment on the round that just ended: it goes into the record file of that round.

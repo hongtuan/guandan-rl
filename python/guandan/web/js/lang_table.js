@@ -3,6 +3,9 @@ export default {
   // top bar
   '离开牌桌': 'Leave the table',
   '离开': 'Leave',
+  '回首页': 'Back to the home page',
+  '回放完成': 'The playback is over',
+  '录像放完了。': 'The recording has been played to the end.',
   '音效开关': 'Sound on/off',
   '规则与操作': 'Rules and controls',
   '暂停': 'Pause',

@@ -183,6 +183,7 @@ class Room:
         self.tape_paused = False   # 录像回放暂停（和「暂停牌桌」是两回事）
         self.tape_shown = 0        # 回放已经放到第几手（决策记录只给到这儿）
         self.tape_gen = 0          # 每跳一次进度 +1（正在放的那一手作废）
+        self.tape_done = False     # 录像放完了：桌子停在这儿（不自动发下一局）
         self.tape_names: dict[int, str] = {}   # 录像里的座位名字
         self.replay_rec: dict | None = None
         # 换牌重玩：一位玩家分配这一局的手牌，其他真人玩家要点头同意
@@ -317,6 +318,7 @@ class Room:
         self.turn_started = None
         self.tape = None      # the cards are different now, a recording does not fit them
         self.tape_paused = False
+        self.tape_done = False
         self.playback = False
         self.snapshot_round()   # the re-dealt cards are the ones a replay must give
         self.ended_start = None  # the round that was thrown away is not replayable any more
@@ -397,6 +399,7 @@ class Room:
         self.review = None
         self.deadline = None
         self.turn_started = None
+        self.tape_done = False   # the recording starts over (it was over)
         if self.tape is None:
             # 重玩这局：AI 重新想，录像里的决策不作数
             # （录像回放时磁带还在 ⇒ 决策记录留着，回放时看的就是它）
@@ -578,6 +581,13 @@ class Room:
         the four hands at the start, every move of the round and the result.
 
         The round is not written to a file here: the button only looks at it."""
+        if self.ended_game is None and self.replay_rec is not None:
+            # 录像回放：这一局就是录像里放的那一局 ⇒ 看的是它自己的那份记录
+            # （点评写回它来的那个文件）
+            rec = dict(self.replay_rec)
+            if self.playback_file:
+                rec["file"] = self.playback_file
+            return rec
         if self.ended_game is None:
             raise ValueError("还没有打完的一局牌")
         rec = history.build_record(self, include_history=True, source="review",
@@ -622,6 +632,7 @@ class Room:
         self.tape_paused = False
         self.tape_shown = 0
         self.tape_gen = 0
+        self.tape_done = False
         # 回放不是自己打的一局：打完了**不写新的记录文件**（那一局已经有一份记录了）
         self.playback = not replay
         self.playback_file = str(rec.get("file") or "")
@@ -671,6 +682,29 @@ class Room:
             await asyncio.sleep(step)
             left -= step
 
+    async def wait_tape_done(self):
+        """录像放完了：等在这儿，别自动发下一局。
+
+        客户端这时候给「回放完成」那一屏（关掉它就回首页）。
+        换一段录像（`tape_gen` 变了）、重新发牌、重玩这局 ⇒ 接着走。"""
+        gen = self.tape_gen
+        while not self.closed:
+            if self.pending_redeal or self.pending_replay or self.tape_gen != gen:
+                return
+            await asyncio.sleep(0.3)
+
+    def tape_finished(self) -> bool:
+        """录像放完了吗？放完了 ⇒ 桌子停在这儿（**不自动发下一局**）。"""
+        return self.tape is not None and self.tape_i >= len(self.tape)
+
+    async def finish_tape(self):
+        """录像放完了：告诉客户端一声（它给「回放完成」那一屏），然后停在这儿。
+
+        **不发下一局** —— 用户在那一屏上关掉它就回首页。"""
+        self.tape_done = True
+        await self.broadcast()
+        await self.wait_tape_done()
+
     def next_tape_move(self, p: int):
         """The next move of the recording (录像回放). None when the recording is over."""
         if self.tape is None:
@@ -684,7 +718,8 @@ class Room:
                 return None
             return (int(m.get("kind", 0)), int(m.get("key", 0)),
                     [int(c) for c in (m.get("cards") or [])])
-        self.tape = None
+        # 放完了：磁带**留着**（客户端还要知道这是回放：它给「回放完成」那一屏），
+        # 只是没有下一手了 ⇒ 桌子停在这儿，不自动发下一局。
         return None
 
     def seek_tape(self, to: int) -> bool:
@@ -745,6 +780,7 @@ class Room:
         self.tape_i = to
         self.tape_shown = to
         self.tape_gen += 1     # 正在放的那一手作废（它已经算过 tape_i 了）
+        self.tape_done = False  # 跳回去了 ⇒ 录像还没放完
         self.deadline = None
         self.turn_started = None
         self.review = None
@@ -969,6 +1005,7 @@ class Room:
             "tape_shown": self.tape_shown,   # how many moves the playback has played
             "tape_total": len(self.tape) if self.tape is not None else 0,   # how many it has
             "tape_pos": self.tape_shown,   # where the playback is (the progress bar)
+            "tape_done": self.tape_done,   # the recording is over: the table stays as it is
             "can_swap": self.can_swap(),   # 换牌重玩：重新分配这一局的手牌再打一遍
         }
         lm = g.last_move()
@@ -980,9 +1017,9 @@ class Room:
         # 回放就是拿来复盘的，把牌藏起来没道理；也不涉及公平性：回放时桌上的人
         # 不参与思考，磁带照放。
         playback = self.tape is not None
-        if limited:
+        if limited and not playback:
             # 受限的游客：记牌器和出牌统计的数据根本不下发，手牌也不给
-            # （回放时除外：手牌照给，见下面 visible 那一段）
+            # （回放时除外：手牌、记牌器、出牌统计都给，见下面）
             pass
         else:
             # cards played this round by each player (public; used by the card counter)
@@ -1353,6 +1390,11 @@ class Room:
                     continue
                 if g.phase in (PHASE_ROUND_OVER, PHASE_MATCH_OVER):
                     self.deadline = None
+                    if self.tape is not None:
+                        # 录像放完了：桌子就停在这儿（客户端给「回放完成」那一屏）——
+                        # **不自动发下一局**，也不重开一局。
+                        await self.finish_tape()
+                        continue
                     self.remember_ended_round()   # this round can be played again
                     gen = self.tape_gen
                     await self.wait_continue()
@@ -1397,7 +1439,8 @@ class Room:
                     # 录像回放: the moves come from the recording, not from the players
                     mv = self.next_tape_move(p)
                     if mv is None:
-                        await self.broadcast()   # the recording is over
+                        # 录像放完了：桌子停在这儿（不自动发下一局）
+                        await self.finish_tape()
                         continue
                     gen = self.tape_gen
                     await self.wait_tape()

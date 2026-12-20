@@ -26,7 +26,9 @@ def test_the_play_statistics_have_a_button_of_their_own():
     assert "S.stats = !S.stats" in src
     assert "pref.set('stats', S.stats)" in src
     # the table is shown by that switch, not by the counter's
-    assert "S.stats && you() >= 0" in src
+    # （回放的时候统计**一直开着** ⇒ 那时不用那个开关）
+    assert "S.stats || tape" in src
+    assert "(you() >= 0 || tape)" in src
     assert re.search(r"S\.counter\s*&&\s*you\(\)\s*>=\s*0\s*\)\s*\?\s*playTable", src) is None, \
         "the counter must not switch the play statistics any more"
     # the counter keeps its own switch

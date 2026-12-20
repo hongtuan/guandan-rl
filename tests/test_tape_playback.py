@@ -387,6 +387,26 @@ def test_the_moves_of_the_recording_are_given_to_the_viewer():
     assert out[0]["steps"][0]["seat"] == table.tape[0]["seat"]
 
 
+def test_the_table_stays_where_the_recording_ended():
+    """录像放完了：桌子就停在这一局（**不自动发下一局**，也不重开一局）——
+    客户端这时候给「回放完成」那一屏，关掉它就回首页。"""
+    r = make_room()
+    assert play_the_round(r)
+    rec = history.build_record(r, include_history=True)
+    table = make_room()
+    table.load_record(rec)
+    asyncio.run(table.do_replay())
+    play_the_tape(table)
+    assert table.game.phase >= 2, "the round did not end"
+    assert table.tape_finished(), "the recording is not over"
+    # the room says so, and waits (it does not deal the next round)
+    round_no = table.game.round_no
+    table.pending_replay = True          # something that wakes it up again
+    asyncio.run(table.finish_tape())
+    assert table.tape_done is True, table.tape_done
+    assert table.game.round_no == round_no, "a new round was dealt"
+
+
 def test_the_playback_gives_the_hands_the_round_started_with():
     """回放时把开局的那四手给出去：前端按它理牌，剩下的牌才和出牌历史对得上。"""
     r = make_room()
@@ -987,6 +1007,34 @@ console.log(JSON.stringify({
     ? findAll(document.body, 'me-slot')[0].children.length > 0 : false,
 }));
 
+// ---- 20. the playback is over: the result screen is the 「完成」 screen — no 「下一局」,
+// and closing it goes back to the home page
+feed(state({ seq: 96, you: -1, tape: true, tape_paused: false, current: 2, trick: {},
+             phase: 2, result: { order: [0, 1, 2, 3], win_team: 0, gain: 1, match_over: false,
+                                 before: [2, 2], after: [3, 2], a_reset: false, score: 3 } }));
+await new Promise((r) => setTimeout(r, 1800));
+const modals = findAll(document.body, 'modal');
+const doneBtns = [];
+for (const m of modals) for (const b of buttonsIn(m)) doneBtns.push(textOfAll(b));
+console.log(JSON.stringify({
+  phase: 'done',
+  btnTexts: doneBtns,
+  screen: modals.length > 0,
+  closeBtn: findAll(document.body, 'modal-x').length,
+  // the counter and the play statistics are open during the playback
+  // (they live in the table, not in the document body)
+  counter: findAll(app, 'counter').length > 0,
+  stats: findAll(app, 'plays').length > 0,
+}));
+
+// ---- 21. the recording is over and the round has no result (a broken recording):
+// there is still a 「回放完成」 screen
+feed(state({ seq: 97, you: -1, tape: true, tape_done: true, tape_paused: false,
+             current: 2, trick: {}, phase: 1 }));
+await new Promise((r) => setTimeout(r, 200));
+const doneFound = findAll(document.body, 'modal').some((m) => textOfAll(m).includes('回放完成'));
+console.log(JSON.stringify({ phase: 'tapedone', found: doneFound }));
+
 process.exit(0);
 """
 
@@ -1331,6 +1379,38 @@ def test_the_play_areas_are_drawn_around_the_centre_rectangle():
     # the south player's chip: at the bottom in the middle, next to their own cards
     chip = bodies(".board.playback .seat.bottom")[0]
     assert "left: 50%" in chip and "translateX(-50%)" in chip, chip
+
+
+def test_the_playback_ends_on_a_screen_that_goes_back_to_the_home_page(tmp_path):
+    """回放完了：停在「完成」那一屏（结算那屏）——
+    没有「下一局」（不自动开下一局），关掉它就回首页（不去别的对局）。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    d = by_phase["done"]
+    assert d["screen"], d
+    assert d["btnTexts"], d
+    # no 「下一局」 — the playback does not go on to the next round
+    assert not any("下一局" in t for t in d["btnTexts"]), d["btnTexts"]
+    # 「回首页」 is there, and so is the ✕ in the corner
+    assert any("回首页" in t for t in d["btnTexts"]), d["btnTexts"]
+    assert d["closeBtn"] >= 1, d
+
+
+def test_the_completion_screen_shows_even_without_a_result(tmp_path):
+    """录像放完了，这一局却没有结果（录像是断的）⇒ 也有一屏「回放完成」。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    assert by_phase["tapedone"]["found"], by_phase["tapedone"]
+
+
+def test_the_counter_and_the_play_statistics_are_open_during_the_playback(tmp_path):
+    """回放的时候记牌器和出牌统计**一直开着**（回放就是来看牌的），
+    每一手都在更新。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    d = by_phase["done"]
+    assert d["counter"], d
+    assert d["stats"], d
 
 
 def test_the_east_and_west_plays_stand_closer_to_the_middle():

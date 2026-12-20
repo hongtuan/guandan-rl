@@ -130,6 +130,35 @@
 | 桌面回放 | 四家 | **≤2 行** | `splitRows()`：把列切成两行，并按行宽算牌的间距（`--adv`） |
 | 桌面回放 | 南家 | 和东西北**同一种**画法 | `renderReplayHand()` + `.hand-wrap.replay` |
 
+### 2.7 回放的桌面布局：**中央一个矩形，四家的出牌区围着它**
+
+> 只改**几何位置**，出牌**内部的顺序**一点没动。
+> 只在**回放 + 竖屏**时生效（`.board.playback`）—— 平时打牌的布局一点没动，
+> **横屏也不动**（那边三家在顶上一排，出牌区紧挨着自己的头像，JS 算位置）。
+
+| 要什么 | 怎么做 |
+|---|---|
+| 「回放中…」放在桌面**正中央** | 新盒子 `.center-box`（尺寸在 CSS 上：`--rect-w` / `--rect-h`）—— 平时隐藏 |
+| 那个矩形是**四家出牌区的边界** | 南北紧靠矩形的上下边（横着居中）；东西从矩形的左右边开始（往各自手牌那边伸，竖着和矩形中心对齐） |
+| 南家的图标**靠近自己的牌** | `.board.playback .seat.bottom { left: 50% }`（跟北家一样，在桌面下方正中，牌就在它下面） |
+| 出牌区**不动内部的顺序** | 只改了 `.zone` 的定位，没碰里面的牌 |
+
+⇒ 几何核对（手机 390×844 / 小屏 360×640 / 桌面 1440×900 / 平板）：
+南北的出牌区不会压到北家的手牌和南家的头像；东西的出牌区（最多六张牌）
+不出桌面。
+
+### 2.8 回放**放完了**：停在「完成」那一屏
+
+| 要什么 | 怎么做 |
+|---|---|
+| **不自动跳到自动对局** | 服务端停在放完的那一局（`Room.tape_done` + `wait_tape_done()`），不发下一局 |
+| **关掉完成界面 ⇒ 回首页** | `goHome()`：右上角的 ✕、ESC、「回首页」键都是它；点外面**不关**（`dismissible: false`） |
+| **记牌器 + 出牌统计开着，数据一直更新** | 回放时两个面板一直开着（开关不出现）；服务端在回放时也把 `played`/`leads`/`kind_counts` 发给受限的游客 |
+
+> ⚠️ **磁带放完不丢弃**：以前 `next_tape_move()` 放完就把 `tape` 设成 `None`
+> ⇒ 客户端以为不是回放了（布局、提示全没了）。现在磁带留着，
+> 客户端才知道这是回放（`tape_done` 只是「放完了」这一个信号）。
+
 ### 2.7 `splitRows()` 怎么算
 
 一行有多宽：
@@ -169,10 +198,10 @@
 | 文件 | 改了什么 |
 |---|---|
 | `python/guandan/web/js/history.js` | 打开窗口时算一次理法；`drawSeat()` 用逆推的列；删掉 `arrangedCards()` |
-| `python/guandan/web/js/table.js` | `tapeLayout()` 逆推的列；`handRow()` 两行；`renderReplayHand()` 南家改成摊开的两行；`renderActions()` 回放时藏掉理法开关；`S.tapeSig` 换录像时作废缓存 |
-| `python/guandan/web/css/app.css` | `--mh-w`（座位宽度）；`.mini-hand.rows` / `.mini-row` / `--adv`；`.hand-wrap.replay` |
-| `python/guandan/server/room.py` | 回放时四家的手牌都发下去（含受限的游客）；`tape_steps()` 多发 `key` |
-| `python/guandan/CLAUDE.md` | 「剩下的牌：**理法从出牌历史逆推**」 |
+| `python/guandan/web/js/table.js` | `tapeLayout()` 逆推的列；`handRow()` 两行；`renderReplayHand()` 南家改成摊开的两行；`renderActions()` 回放时藏掉理法开关、提示搬到中央；`S.tapeSig` 换录像时作废缓存；回放完了的「完成」那一屏（`goHome()`）；记牌器/出牌统计回放时一直开着 |
+| `python/guandan/web/css/app.css` | `--mh-w`（座位宽度）；`.mini-hand.rows` / `.mini-row` / `--adv`；`.hand-wrap.replay`；`.center-box` 与 `.board.playback` 的出牌区定位 |
+| `python/guandan/server/room.py` | 回放时四家的手牌都发下去（含受限的游客）；`tape_steps()` 多发 `key`；磁带放完**不丢弃**、`tape_done` + `wait_tape_done()`（不自动发下一局）；回放时「复盘」看录像自己的记录 |
+| `python/guandan/CLAUDE.md` | 「剩下的牌：**理法从出牌历史逆推**」「回放的桌面布局」「回放**放完了**」 |
 
 ---
 
