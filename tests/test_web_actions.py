@@ -95,10 +95,10 @@ def test_the_hint_of_the_table_stands_in_the_centre_rectangle():
     四家的出牌区围着那个矩形摆（跟回放一个机制）。"""
     src = source("table.js")
     actions = body(src, "function renderActions()", "// tools: a bar under the hand")
-    assert "centerBox.replaceChildren(centerSlot, ...(myTurn() ? (timer ? [timer] : []) : playKids))" in actions, \
+    assert "centerBox.replaceChildren(...(myTurn() ? (timer ? [timer] : []) : playKids))" in actions, \
         "the hint does not stand in the centre rectangle"
-    assert "actionbar.replaceChildren(...(myTurn() ? [meSlot, ...playKids] : []))" in actions, \
-        "the action bar still holds the hint"
+    assert "actionbar.replaceChildren(meSlot, ...(myTurn() ? playKids : []))" in actions, \
+        "the action bar does not hold the chip"
     # the countdown is a thing of its own (it stands in the rectangle in portrait,
     # in the tool bar in landscape)
     assert "const timer = (myTurn() && s.deadline && !s.tape)" in actions, \
@@ -109,23 +109,21 @@ def test_the_hint_of_the_table_stands_in_the_centre_rectangle():
         "the centre rectangle is never shown"
 
 
-def test_the_chip_of_the_bottom_player_is_fixed_in_the_centre_rectangle():
-    """竖屏玩牌：南家（屏幕下面那家）的图标**固定在中央那个矩形里** ——
+def test_the_chip_of_the_bottom_player_is_fixed_at_the_bottom_of_the_table():
+    """竖屏玩牌：南家（屏幕下面那家）的图标**固定在牌桌底部居中**（操作栏那一行）——
     不浮到左下角，也不再在两个地方之间跳来跳去（用户 2026-12-20）。"""
     src = source("table.js")
     seats = body(src, "function renderSeats()", "// landscape phones: the left / right plays")
-    # the chip goes into the slot in the middle of the table ...
-    assert "centerSlot.replaceChildren(...kids); el.replaceChildren(); meSlot.replaceChildren();" in seats, \
-        "the chip of the bottom player is not fixed in the middle"
+    # the chip always goes into the action bar (the row at the bottom, in the middle) ...
+    assert "meSlot.replaceChildren(...kids); el.replaceChildren();" in seats, \
+        "the chip of the bottom player is not in the action bar"
     # ... and the seat at the bottom left is left empty
-    assert "el.replaceChildren(...kids); meSlot.replaceChildren(); centerSlot.replaceChildren();" in seats, \
+    assert "el.replaceChildren(...kids); meSlot.replaceChildren();" in seats, \
         "the chip is still drawn in the seat"
+    # the small style of the chip is the one of the 提示/过/出牌 buttons (the .me-slot)
     css = source("../css/app.css")
-    # the slot shows the chip in the small style (the one of the 提示/过/出牌 buttons)
-    assert re.search(r"\.center-slot \.seat \.avatar\s*\{[^}]*width:\s*34px", css), \
-        "the chip in the middle is not the small one"
-    assert re.search(r"\.center-slot \.seat\.bottom\s*\{[^}]*position:\s*static", css), \
-        "the chip in the middle is not laid out in place"
+    assert re.search(r"\.me-slot \.seat \.avatar\s*\{[^}]*width:\s*34px", css), \
+        "the chip in the action bar is not the small one"
 
 
 def test_the_top_bar_has_only_the_buttons_that_are_still_needed():

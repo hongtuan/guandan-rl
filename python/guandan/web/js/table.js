@@ -553,8 +553,7 @@ export function mountTable(app, roomId, watch) {
     S.passMark = {};             // the bubbles of the old round are gone with the seats
     actionbar.replaceChildren();
     toolsEl.replaceChildren();
-    centerBox.replaceChildren(centerSlot);
-    centerSlot.replaceChildren();
+    centerBox.replaceChildren();
     // 等待中：中央那个矩形让位给「等待玩家加入」的面板
     board.classList.add('msg-on');
     hand.replaceChildren();

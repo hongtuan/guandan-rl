@@ -1149,15 +1149,17 @@ console.log(JSON.stringify({ phase: 'plays', rows: popRows.length, text: popText
                              cards: popCards, pos: popPos, afterOutside,
                              openedAgain, closedAgain }));
 
-// ---- 24. 玩牌（不是回放）：**同一个机制** —— 那行提示在桌面中央那个矩形里，
-// 操作栏空着；四家的出牌区围着那个矩形摆（位置在 CSS 上）
+// ---- 24. 玩牌（不是回放）：**同一个机制** —— 那行提示在桌面中央那个矩形里；
+// 四家的出牌区围着那个矩形摆（位置在 CSS 上）
 feed(state({ seq: 110, you: 0, current: 1, trick: {}, tape: false, deadline: null }));
 const playBox = byClass('center-box');
 const playBar = byClass('actionbar');
 console.log(JSON.stringify({
   phase: 'play',
   boxText: playBox ? textOfAll(playBox) : '',
-  barEmpty: playBar ? playBar.children.length === 0 : true,
+  // the action bar holds the player's own chip (the row at the bottom, in the middle),
+  // but no buttons: it is not the player's turn
+  barButtons: playBar ? buttonsIn(playBar).length : 0,
   // the four play areas are still the four areas of the table
   zones: app.querySelectorAll('.zone').length,
 }));
@@ -1172,21 +1174,22 @@ console.log(JSON.stringify({
   barTexts: turnBar ? buttonsIn(turnBar).map((b) => textOfAll(b)) : [],
 }));
 
-// ---- 26. 竖屏玩牌：南家的图标**固定在中央那个矩形里**（不浮到左下角）
+// ---- 26. 竖屏玩牌：南家的图标**固定在牌桌底部居中**（操作栏那一行），
+// 不浮到左下角
 feed(state({ seq: 112, you: 0, current: 1, trick: {}, tape: false }));
-const slot = byClass('center-slot');
 const southSeat = seat(0);
 const meSlotEl = findAll(app, 'me-slot')[0];
+const barEl = byClass('actionbar');
 console.log(JSON.stringify({
   phase: 'chip',
-  // the chip is in the slot ...
-  inSlot: slot ? slot.children.length > 0 : false,
-  // ... which is in the rectangle in the middle of the table ...
-  inBox: !!(slot && slot.parentNode
-    && String(slot.parentNode.className || '').split(' ').includes('center-box')),
-  // ... and not in the seat at the bottom left, not in front of the buttons
+  // the chip is in the action bar (the row at the bottom, in the middle) ...
+  inBar: !!(meSlotEl && meSlotEl.children.length > 0
+    && barEl && barEl.children.indexOf(meSlotEl) >= 0),
+  // ... and not in the seat at the bottom left ...
   seatEmpty: southSeat ? southSeat.children.length === 0 : false,
-  meSlotEmpty: meSlotEl ? meSlotEl.children.length === 0 : true,
+  // ... and not in the middle of the table
+  notInBox: !(byClass('center-box') && byClass('center-box').children
+    .some((c) => String(c.className || '').includes('seat'))),
 }));
 
 process.exit(0);
@@ -1313,13 +1316,13 @@ def test_the_playback_notice_stands_in_the_top_bar(tmp_path):
 
 
 def test_the_table_uses_the_centre_rectangle_too(tmp_path):
-    """玩牌界面（不是回放）：那行提示也摆在桌面中央那个矩形里，操作栏空着 ——
+    """玩牌界面（不是回放）：那行提示也摆在桌面中央那个矩形里 ——
     四家的出牌区围着那个矩形摆（跟回放**一个机制**，用户 2026-12-20）。"""
     got = run_table(tmp_path)
     by_phase = {g["phase"]: g for g in got}
     p = by_phase["play"]
     assert "等待" in p["boxText"], p
-    assert p["barEmpty"], p          # the action bar has nothing to do
+    assert p["barButtons"] == 0, p   # the action bar has no buttons (only the chip)
     assert p["zones"] == 4, p        # the four play areas are still there
 
 
@@ -1332,16 +1335,15 @@ def test_the_countdown_stands_in_the_centre_rectangle_on_your_turn(tmp_path):
     assert "出牌" in "".join(t["barTexts"]), t
 
 
-def test_the_chip_of_the_bottom_player_stands_in_the_centre_rectangle(tmp_path):
-    """竖屏玩牌：南家（屏幕下面那家）的图标**固定在中央那个矩形里** ——
+def test_the_chip_of_the_bottom_player_stands_in_the_middle_of_the_bottom(tmp_path):
+    """竖屏玩牌：南家（屏幕下面那家）的图标**固定在牌桌底部居中**（操作栏那一行）——
     不浮到左下角，也不再在两个地方之间跳来跳去（用户 2026-12-20）。"""
     got = run_table(tmp_path)
     by_phase = {g["phase"]: g for g in got}
     c = by_phase["chip"]
-    assert c["inSlot"], c              # the chip is in the slot
-    assert c["inBox"], c               # ... in the rectangle in the middle of the table
+    assert c["inBar"], c               # the chip is in the action bar (bottom, in the middle)
     assert c["seatEmpty"], c          # and not in the seat at the bottom left
-    assert c["meSlotEmpty"], c         # nor in front of the buttons
+    assert c["notInBox"], c           # nor in the middle of the table
 
 
 def test_the_hint_in_the_middle_says_the_round_is_played_back(tmp_path):

@@ -312,11 +312,9 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 
 /* touch-action:none so the two-finger hold (the hidden reveal gesture) is ours to read;
    user-select:none so that long press does not bring up the text callout menu */
-/* the centre rectangle (its size — the JS puts the four play areas around it):
-   玩牌时里面是南家的图标 + 那行提示（高一点），回放时只有提示（矮一点） */
+/* the centre rectangle (its size — the JS puts the four play areas around it) */
 .board { position: relative; min-height: 0; touch-action: none; user-select: none; -webkit-user-select: none;
-  --rect-w: clamp(112px, 26vw, 190px); --rect-h: 74px; --rect-gap: 4px; }
-.board.playback { --rect-h: 54px; }
+  --rect-w: clamp(112px, 26vw, 190px); --rect-h: 54px; --rect-gap: 4px; }
 .seat { position: absolute; display: flex; align-items: center; gap: 8px; z-index: 3; }
 .seat.top { left: 50%; top: var(--band); transform: translateX(-50%); flex-direction: row; }
 .seat.left { left: max(10px, env(safe-area-inset-left)); top: 38%; transform: translateY(-50%); flex-direction: column; }
@@ -438,19 +436,6 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .center-box .wait { pointer-events: auto; }
 /* 中央那个矩形里的计时（轮到你时） */
 .center-box .timer-text { font-size: 20px; min-width: 0; }
-/* 南家（屏幕下面那家）的图标**固定在中央那个矩形里**（竖屏玩牌）：
-   用的是「轮到你出牌」时那套小图标（头像 + 名字 + 剩牌数）——
-   不再浮到左下角，也不再在两个地方之间跳来跳去。 */
-.center-slot { display: flex; align-items: center; justify-content: center; pointer-events: auto; }
-.center-slot:empty { display: none; }
-.center-slot .seat.bottom { position: static; left: auto; bottom: auto; transform: none; flex-direction: row; gap: 8px; }
-.center-slot .seat .avatar { width: 34px; height: 34px; font-size: 14px; }
-.center-slot .seat .info { text-align: left; min-width: 0; }
-.center-slot .seat .info .nm { max-width: 6em; font-size: 12px; }
-.center-slot .seat .info .count { font-size: 13px; justify-content: flex-start; }
-.center-slot .seat .count .cb { width: 11px; height: 15px; }
-/* 「过」的气泡挂在图标上面（朝着桌子的中间） */
-.center-slot .pass-mark { bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 3px; }
 /* 回放：南家的头像挪到桌面下方正中（挨着ta的牌），不再挂在页面左边 */
 .board.playback .seat.bottom { left: 50%; transform: translateX(-50%); }
 /* The 「过」 of a player: a small pill next to his picture — not in the middle of the table.
@@ -900,8 +885,6 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .seat .info .nm { max-width: 64px; font-size: 12px; }
   .me-slot .seat .avatar { width: 30px; height: 30px; font-size: 12px; }
   .me-slot .seat .info .nm { max-width: 4em; font-size: 11px; }
-  .center-slot .seat .avatar { width: 30px; height: 30px; font-size: 12px; }
-  .center-slot .seat .info .nm { max-width: 4em; font-size: 11px; }
   .plaque { min-width: 78px; padding: 4px 10px; }
   .plaque .big { font-size: 21px; }
   .teamlv b { font-size: 18px; }
@@ -940,8 +923,6 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .seat.right .count { justify-content: flex-end; }
   .seat.top { left: 50%; top: 6px; transform: translateX(calc(-100% - 10px)); flex-direction: row; flex-wrap: wrap; max-width: 220px; }
   .seat.bottom { display: none; }
-  /* 中央那个矩形里的图标（横屏用不上，但要是在，它不能被藏起来） */
-  .center-slot .seat.bottom { display: flex; }
   /* 横屏不用「中央矩形」那套：出牌区紧挨着自己那个头像（在顶上一排），
      所以左右上下都摆回原来的位置。 */
   .center-box { display: none !important; }

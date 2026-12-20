@@ -806,10 +806,8 @@ python -m maturin build --release --out dist
 
 - **中央的矩形**（`.center-box`，尺寸在 CSS 上：`--rect-w` / `--rect-h`）：
   - 回放：「回放中…」放在里面（**还能点**：点开进度条跳到想看的那一手）；
-  - 玩牌：**南家的图标**（头像 + 名字 + 剩牌数，`小图标那套`）和那行提示
-    （「等待 X 出牌…」/「观战中，轮到 X」）或**倒计时**（轮到你时）都放在里面；
-  - ⚠️ 矩形因此**高一点**（`--rect-h`：玩牌 74px、回放 54px）
-    ⇒ 南、北两家的出牌区离中心远一点（位置是按矩形的高度算的）；
+  - 玩牌：那行提示（「等待 X 出牌…」/「观战中，轮到 X」）和**倒计时**
+    （轮到你时）也放在里面；操作栏里是**自己的图标**（见下）；
   - ⚠️ **中央的消息**（进贡的提示、暂停的框子）和中央那个矩形会撞在一起 ⇒
     有消息的时候让消息占着中央（`.board.msg-on .center-box`），
     「等待玩家加入」的面板也一样（`renderWaiting()` 里加 `msg-on`）；
@@ -827,21 +825,20 @@ python -m maturin build --release --out dist
 - ⚠️ 原来「轮到你出牌时藏起南家的出牌」（`.board.myturn .zone.bottom`）——
   现在只在**横屏**藏（竖屏时南家的出牌区在桌子中间，操作栏够不着它）。
 
-### 南家的图标**固定在中间**（2026-12-20 改）
+### 南家的图标**固定在牌桌底部居中**（2026-12-20 改）
 
-- 竖屏**玩牌**时，南家（屏幕下面那家）的图标**固定在中央那个矩形里**
-  （`.center-slot` ⇒ `.center-box`），用的是「轮到你出牌、提示/过/出牌按钮出来时」
-  那套**小图标**（头像 34px + 名字 + 剩牌数）：
+- 竖屏**玩牌**时，南家（屏幕下面那家）的图标**一直待在操作栏那一行**
+  （`.me-slot` ⇒ `.actionbar`，牌桌底部正中），用的是「轮到你出牌、
+  提示/过/出牌按钮出来时」那套**小图标**（头像 34px + 名字 + 剩牌数）：
   - 以前它在**左下角**（大头像 52px），轮到你时才跳到按钮前面 ⇒ 看着跳来跳去；
-  - 现在它一直在中间 ⇒ 不跳、不浮在角上（用户 2026-12-20）；
+  - 现在它**一直在那一行**：不是你轮时它就自己在那儿，轮到你时按钮排在它右边
+    （用户 2026-12-20：「牌桌底部居中、操作栏那一行」）；
 - ⇒ 座位那个元素（左下角）在竖屏玩牌时**空着**；
-- ⚠️ **横屏不变**：那边没有中央那个矩形（`.seat.bottom` 整个藏着），
-  轮到你时图标照旧进手牌上头的工具栏（`me-slot`）；
+- ⚠️ **横屏不变**：那边没有操作栏（按钮在手牌上头的工具栏里）⇒ 轮到你时图标
+  照旧进那里，不是你轮时它藏在座位上（那边座位整个是藏着的）；
 - ⚠️ **回放不变**：回放时南家的头像在座位上（CSS 把它挪到桌面下方正中，
   挨着 ta 自己的牌）；
-- ⚠️ 「过」的气泡挂在图标**上面**（朝着桌子的中间）；
-- ⚠️ 矩形里的图标要**能点**（`.center-slot { pointer-events: auto }`）——
-  旁观者看着的那一格可能有「AI 决策记录」的按钮。
+- ⚠️ 「过」的气泡挂在图标**上面**（`.me-slot .pass-mark`，朝着桌子的中间）。
 
 ### 回放**放完了**：停在「完成」那一屏（2026-12-20 改）
 
@@ -892,8 +889,8 @@ python -m maturin build --release --out dist
 `test_the_table_uses_the_centre_rectangle_too`（玩牌界面那行提示也在中央那个矩形里、
 操作栏空着）、`test_the_countdown_stands_in_the_centre_rectangle_on_your_turn`
 （轮到你时倒计时在矩形里、按钮在操作栏里）、
-`test_the_chip_of_the_bottom_player_stands_in_the_centre_rectangle`
-（南家的图标固定在中央那个矩形里：不在左下角的座位上，也不在按钮前面）、
+`test_the_chip_of_the_bottom_player_stands_in_the_middle_of_the_bottom`
+（南家的图标固定在牌桌底部居中：不在左下角的座位上，也不在桌子中间）、
 `test_the_playback_notice_stands_in_the_top_bar`（提示在顶栏**中间**、
 **在级牌信息的后面**）、
 `test_the_play_areas_are_drawn_around_the_centre_rectangle` +
@@ -902,8 +899,9 @@ python -m maturin build --release --out dist
 `if (!n) return;`（桩解析不了 svg：头像上的那个倒计时环）。
 
 `tests/test_web_actions.py`（+3 例）：
-`test_the_hand_at_the_bottom_is_a_third_smaller`、`test_the_hint_of_the_table_stands_in_the_centre_rectangle`、
-`test_the_chip_of_the_bottom_player_is_fixed_in_the_centre_rectangle`。
+`test_the_hand_at_the_bottom_is_a_third_smaller`、
+`test_the_hint_of_the_table_stands_in_the_centre_rectangle`、
+`test_the_chip_of_the_bottom_player_is_fixed_at_the_bottom_of_the_table`。
 
 ### 防回归
 
