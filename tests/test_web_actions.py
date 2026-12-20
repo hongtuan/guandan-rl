@@ -76,6 +76,58 @@ def test_there_is_no_save_button_on_the_table():
     assert "opts.ended" not in hist, "the save dialog still has the ended round"
 
 
+def test_the_hand_at_the_bottom_is_a_third_smaller():
+    """底部那手牌（南家手里的牌）**缩小 30%**：少占纵向空间 ⇒ 桌面中央（出牌区围着
+    中央那个矩形摆）宽敞得多（用户 2026-12-20）。"""
+    src = source("table.js")
+    assert "const HAND_SHRINK = 0.7;" in src, "the hand at the bottom is not smaller"
+    layout = body(src, "function handLayout(cols)", "// ------------------------------------------------------------ the frozen arrangement")
+    # the cards themselves
+    assert re.search(r"const cap = .*\* HAND_SHRINK", layout), "the cards are not smaller"
+    # and the room the hand may take (what is left over goes to the table)
+    assert re.search(r"const maxH = .*HAND_SHRINK", layout), "the hand still takes the same room"
+    # the shrink is really about three tenths (0.7 of the old size)
+    assert abs(1 - 0.7 - 0.3) < 1e-9
+
+
+def test_the_hint_of_the_table_stands_in_the_centre_rectangle():
+    """玩牌界面：那行提示（和倒计时）摆在桌面中央那个矩形里，操作栏只留按钮 ——
+    四家的出牌区围着那个矩形摆（跟回放一个机制）。"""
+    src = source("table.js")
+    actions = body(src, "function renderActions()", "// tools: a bar under the hand")
+    assert "centerBox.replaceChildren(centerSlot, ...(myTurn() ? (timer ? [timer] : []) : playKids))" in actions, \
+        "the hint does not stand in the centre rectangle"
+    assert "actionbar.replaceChildren(...(myTurn() ? [meSlot, ...playKids] : []))" in actions, \
+        "the action bar still holds the hint"
+    # the countdown is a thing of its own (it stands in the rectangle in portrait,
+    # in the tool bar in landscape)
+    assert "const timer = (myTurn() && s.deadline && !s.tape)" in actions, \
+        "the countdown is not a thing of its own"
+    # and the rectangle is shown on the table itself, not only during the playback
+    css = source("../css/app.css")
+    assert re.search(r"\.board \.center-box\s*\{[^}]*display:\s*flex", css), \
+        "the centre rectangle is never shown"
+
+
+def test_the_chip_of_the_bottom_player_is_fixed_in_the_centre_rectangle():
+    """竖屏玩牌：南家（屏幕下面那家）的图标**固定在中央那个矩形里** ——
+    不浮到左下角，也不再在两个地方之间跳来跳去（用户 2026-12-20）。"""
+    src = source("table.js")
+    seats = body(src, "function renderSeats()", "// landscape phones: the left / right plays")
+    # the chip goes into the slot in the middle of the table ...
+    assert "centerSlot.replaceChildren(...kids); el.replaceChildren(); meSlot.replaceChildren();" in seats, \
+        "the chip of the bottom player is not fixed in the middle"
+    # ... and the seat at the bottom left is left empty
+    assert "el.replaceChildren(...kids); meSlot.replaceChildren(); centerSlot.replaceChildren();" in seats, \
+        "the chip is still drawn in the seat"
+    css = source("../css/app.css")
+    # the slot shows the chip in the small style (the one of the 提示/过/出牌 buttons)
+    assert re.search(r"\.center-slot \.seat \.avatar\s*\{[^}]*width:\s*34px", css), \
+        "the chip in the middle is not the small one"
+    assert re.search(r"\.center-slot \.seat\.bottom\s*\{[^}]*position:\s*static", css), \
+        "the chip in the middle is not laid out in place"
+
+
 def test_the_top_bar_has_only_the_buttons_that_are_still_needed():
     """顶栏只剩真正用得上的：重新发牌、重玩这局、暂停（回放时变成「暂停回放」）、全屏、帮助、音效。"""
     src = source("table.js")

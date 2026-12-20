@@ -631,7 +631,7 @@ function feed(s) { globalThis.__ws.onmessage({ data: JSON.stringify(s) }); }
 function byClass(cls) {
   let found = null;
   const walk = (n) => {
-    if (found) return;
+    if (found || !n) return;             // the stub cannot parse svg (the ring on the avatar)
     if (String(n.className || '').split(' ').includes(cls)) { found = n; return; }
     for (const c of n.children || []) walk(c);
   };
@@ -651,6 +651,7 @@ function seat(p) {
 function buttonsIn(el) {
   const out = [];
   const walk = (n) => {
+    if (!n) return;                       // the stub cannot parse svg (the ring on the avatar)
     if (n.tagName === 'BUTTON') out.push(n);
     for (const c of n.children || []) walk(c);
   };
@@ -721,6 +722,7 @@ globalThis.__ws.onmessage({ data: JSON.stringify({
 function textOfAll(el) {
   let out = '';
   const walk = (n) => {
+    if (!n) return;                       // the stub cannot parse svg (the ring on the avatar)
     if (n.text) out += n.text + '|';
     for (const c of n.children || []) walk(c);
   };
@@ -760,15 +762,24 @@ feed(state({ seq: 6, current: 1, trick: {
 const zoneOrder = app.querySelectorAll('.zone').map((z) => String(z.className || '').split(' ')[1]);
 console.log(JSON.stringify({ phase: 'order', zoneOrder }));
 
-// ---- 7. the playback notice stands in the top bar, not in the middle of the table
+// ---- 7. the playback notice stands in the top bar (in the middle, after the level
+// plaque), not in the middle of the table
 feed(state({ seq: 7, tape: true, current: 1, trick: {} }));
 const tag = byClass('tape-tag');
 const center = byClass('center-msg');
+const lvbox = byClass('lvbox');
+const tagParent = tag && tag.parentNode;
 console.log(JSON.stringify({
   phase: 'tag',
   tagShown: tag ? tag.style.display !== 'none' : false,
   tagText: tag ? textOfAll(tag) : '',
   centerText: center ? textOfAll(center) : '',
+  // the middle of the top bar — the card counter's panel sits on the left and covers it
+  tagParent: tagParent ? String(tagParent.className || '') : '',
+  // ... right after the level plaque
+  afterLevel: !!(tagParent && lvbox
+    && tagParent.children.indexOf(lvbox) >= 0
+    && tagParent.children.indexOf(lvbox) < tagParent.children.indexOf(tag)),
 }));
 
 // ---- 8. the passes come out one after another (the AIs answer a big play at once, and the
@@ -903,6 +914,7 @@ console.log(JSON.stringify({ phase: 'hint', waitText: waitEl ? textOfAll(waitEl)
 function findAll(root, cls) {
   const out = [];
   const walk = (n) => {
+    if (!n) return;                       // the stub cannot parse svg (the ring on the avatar)
     if (String(n.className || '').split(' ').includes(cls)) out.push(n);
     for (const c of n.children || []) walk(c);
   };
@@ -1137,6 +1149,46 @@ console.log(JSON.stringify({ phase: 'plays', rows: popRows.length, text: popText
                              cards: popCards, pos: popPos, afterOutside,
                              openedAgain, closedAgain }));
 
+// ---- 24. 玩牌（不是回放）：**同一个机制** —— 那行提示在桌面中央那个矩形里，
+// 操作栏空着；四家的出牌区围着那个矩形摆（位置在 CSS 上）
+feed(state({ seq: 110, you: 0, current: 1, trick: {}, tape: false, deadline: null }));
+const playBox = byClass('center-box');
+const playBar = byClass('actionbar');
+console.log(JSON.stringify({
+  phase: 'play',
+  boxText: playBox ? textOfAll(playBox) : '',
+  barEmpty: playBar ? playBar.children.length === 0 : true,
+  // the four play areas are still the four areas of the table
+  zones: app.querySelectorAll('.zone').length,
+}));
+
+// ---- 25. 轮到你出牌：按钮在操作栏里，倒计时在中央那个矩形里
+feed(state({ seq: 111, you: 0, current: 0, trick: {}, tape: false, deadline: Date.now() + 20000 }));
+const turnBox = byClass('center-box');
+const turnBar = byClass('actionbar');
+console.log(JSON.stringify({
+  phase: 'turn',
+  boxHasTimer: !!(turnBox && findAll(turnBox, 'timer-text').length),
+  barTexts: turnBar ? buttonsIn(turnBar).map((b) => textOfAll(b)) : [],
+}));
+
+// ---- 26. 竖屏玩牌：南家的图标**固定在中央那个矩形里**（不浮到左下角）
+feed(state({ seq: 112, you: 0, current: 1, trick: {}, tape: false }));
+const slot = byClass('center-slot');
+const southSeat = seat(0);
+const meSlotEl = findAll(app, 'me-slot')[0];
+console.log(JSON.stringify({
+  phase: 'chip',
+  // the chip is in the slot ...
+  inSlot: slot ? slot.children.length > 0 : false,
+  // ... which is in the rectangle in the middle of the table ...
+  inBox: !!(slot && slot.parentNode
+    && String(slot.parentNode.className || '').split(' ').includes('center-box')),
+  // ... and not in the seat at the bottom left, not in front of the buttons
+  seatEmpty: southSeat ? southSeat.children.length === 0 : false,
+  meSlotEmpty: meSlotEl ? meSlotEl.children.length === 0 : true,
+}));
+
 process.exit(0);
 """
 
@@ -1246,13 +1298,50 @@ def test_the_plays_are_drawn_in_the_order_they_came_in(tmp_path):
 
 
 def test_the_playback_notice_stands_in_the_top_bar(tmp_path):
-    """回放的时候「对战回放中」在顶栏（和离开按钮一行），不在桌子中间。"""
+    """回放的时候「对战回放中」在顶栏**中间**（级牌信息的后面），不在桌子中间。
+
+    顶栏左边是记牌器的面板 ⇒ 提示摆在那儿会被盖住（用户 2026-12-20）。"""
     got = run_table(tmp_path)
     by_phase = {g["phase"]: g for g in got}
     tag = by_phase["tag"]
     assert tag["tagShown"] is True, tag
     assert "对战回放中" in tag["tagText"], tag
     assert "对战回放中" not in tag["centerText"], tag
+    # the middle of the top bar (the .grow box), right after the level plaque
+    assert tag["tagParent"] == "grow", tag
+    assert tag["afterLevel"], tag
+
+
+def test_the_table_uses_the_centre_rectangle_too(tmp_path):
+    """玩牌界面（不是回放）：那行提示也摆在桌面中央那个矩形里，操作栏空着 ——
+    四家的出牌区围着那个矩形摆（跟回放**一个机制**，用户 2026-12-20）。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    p = by_phase["play"]
+    assert "等待" in p["boxText"], p
+    assert p["barEmpty"], p          # the action bar has nothing to do
+    assert p["zones"] == 4, p        # the four play areas are still there
+
+
+def test_the_countdown_stands_in_the_centre_rectangle_on_your_turn(tmp_path):
+    """轮到你出牌：倒计时在桌面中央那个矩形里（跟提示在一处），按钮在操作栏里。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    t = by_phase["turn"]
+    assert t["boxHasTimer"], t
+    assert "出牌" in "".join(t["barTexts"]), t
+
+
+def test_the_chip_of_the_bottom_player_stands_in_the_centre_rectangle(tmp_path):
+    """竖屏玩牌：南家（屏幕下面那家）的图标**固定在中央那个矩形里** ——
+    不浮到左下角，也不再在两个地方之间跳来跳去（用户 2026-12-20）。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    c = by_phase["chip"]
+    assert c["inSlot"], c              # the chip is in the slot
+    assert c["inBox"], c               # ... in the rectangle in the middle of the table
+    assert c["seatEmpty"], c          # and not in the seat at the bottom left
+    assert c["meSlotEmpty"], c         # nor in front of the buttons
 
 
 def test_the_hint_in_the_middle_says_the_round_is_played_back(tmp_path):
@@ -1449,7 +1538,7 @@ def test_the_playback_notice_stands_in_the_middle_of_the_table(tmp_path):
 
 
 def test_the_play_areas_are_drawn_around_the_centre_rectangle():
-    """回放时四家的出牌区围着中央那个矩形：
+    """四家的出牌区围着中央那个矩形（**玩牌界面和回放一个机制**）：
     南、北紧靠矩形的下、上边（横着居中）；东、西从矩形的右、左边开始
     （往各自手牌那边伸，竖着和矩形的中心对齐）。"""
     css = open(os.path.join(JS_DIR, "../css/app.css"), encoding="utf-8").read()
@@ -1462,23 +1551,25 @@ def test_the_play_areas_are_drawn_around_the_centre_rectangle():
     # the rectangle itself: the size comes from the CSS (the JS puts the zones around it)
     box = bodies(".center-box")[0]
     assert "var(--rect-w" in box and "var(--rect-h" in box, box
-    assert bodies(".board.playback .center-box"), "the rectangle is never shown"
+    # it is shown on the table itself — not only during the playback
+    assert bodies(".board .center-box"), "the rectangle is never shown"
     # the south and the north: against the top and the bottom edge of the rectangle
-    top = bodies(".board.playback .zone.top")[0]
-    bottom = bodies(".board.playback .zone.bottom")[0]
+    top = bodies(".zone.top")[0]
+    bottom = bodies(".zone.bottom")[0]
     assert "bottom: calc(50% + var(--rect-h) / 2" in top, top
     assert "top: calc(50% + var(--rect-h) / 2" in bottom, bottom
     assert "translateX(-50%)" in top and "translateX(-50%)" in bottom, (top, bottom)
     # the east and the west: from the right and the left edge of the rectangle, in the
     # middle of it vertically
-    east = bodies(".board.playback .zone.right")[0]
-    west = bodies(".board.playback .zone.left")[0]
+    east = bodies(".zone.right")[0]
+    west = bodies(".zone.left")[0]
     assert "left: calc(50% + var(--rect-w) / 2" in east, east
     assert "right: calc(50% + var(--rect-w) / 2" in west, west
     for body in (east, west):
         assert "top: 50%" in body, body
         assert "translateY(-50%)" in body, body
     # the south player's chip: at the bottom in the middle, next to their own cards
+    # (that one is the playback's: on the table the chip stays where it is)
     chip = bodies(".board.playback .seat.bottom")[0]
     assert "left: 50%" in chip and "translateX(-50%)" in chip, chip
 
@@ -1515,9 +1606,9 @@ def test_the_counter_and_the_play_statistics_are_open_during_the_playback(tmp_pa
     assert d["stats"], d
 
 
-def test_the_east_and_west_plays_stand_closer_to_the_middle():
-    """东、西两家的出牌区往中间挪了一截（约两三张牌的距离），
-    屏幕不够宽的时候自动少挪 —— 两家的牌不能在中间撞在一起。"""
+def test_the_east_and_west_plays_grow_towards_their_own_players():
+    """东、西两家的出牌区**从中央那个矩形的边开始**往各自那头伸 ——
+    西家的牌往左伸（牌子贴着矩形），东家的往右伸。"""
     css = open(os.path.join(JS_DIR, "../css/app.css"), encoding="utf-8").read()
     plain = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     rules = re.findall(r"([^{}]+)\{([^{}]*)\}", plain)
@@ -1526,16 +1617,17 @@ def test_the_east_and_west_plays_stand_closer_to_the_middle():
         return [body.strip() for sel, body in rules if sel.strip() == selector]
 
     left, right = bodies(".zone.left"), bodies(".zone.right")
-    assert len(left) >= 2 and len(right) >= 2, (left, right)
-    for body in (left[0], right[0]):        # the wide layout: moved toward the middle
-        assert "var(--pcw)" in body, "the east/west plays are not moved toward the middle"
-        assert "min(" in body, "on a narrow screen they would run into each other"
-    for body in (left[1], right[1]):        # the narrow layout: never moved outward
-        assert "max(" in body, "the narrow layout could move the plays outward"
+    # the west: its right edge is the left edge of the rectangle
+    assert "right: calc(50% + var(--rect-w) / 2" in left[0], left[0]
+    assert "align-items: flex-end" in left[0], left[0]
+    # the east: its left edge is the right edge of the rectangle
+    assert "left: calc(50% + var(--rect-w) / 2" in right[0], right[0]
+    assert "align-items: flex-start" in right[0], right[0]
 
 
-def test_the_east_and_west_plays_stand_in_the_middle_between_north_and_south():
-    """东、西两家的出牌区放在南、北两家出牌区**纵向的中间**（四家的牌围成一圈）。"""
+def test_the_east_and_west_plays_stand_in_the_middle_of_the_centre_rectangle():
+    """四家的出牌区围着中央那个矩形：北家在它的上面、南家在它的下面（各留一点空当），
+    东、西和它的中间对齐 —— 四家的牌围成一圈，不是散在四个角上。"""
     css = open(os.path.join(JS_DIR, "../css/app.css"), encoding="utf-8").read()
     plain = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     rules = re.findall(r"([^{}]+)\{([^{}]*)\}", plain)
@@ -1543,26 +1635,28 @@ def test_the_east_and_west_plays_stand_in_the_middle_between_north_and_south():
     def bodies(selector):
         return [body.strip() for sel, body in rules if sel.strip() == selector]
 
-    # how far the north and the south play areas stand from the edge of the table
-    root = bodies(":root")[0]
-    north = int(re.search(r"--zone-north:\s*([0-9]+)px", root).group(1))
-    south = int(re.search(r"--zone-south:\s*([0-9]+)px", root).group(1))
-    assert north > 0 and south > 0, (north, south)
-    # the north and the south use those distances
-    assert "top: var(--zone-north)" in bodies(".zone.top")[0], bodies(".zone.top")
-    assert "bottom: var(--zone-south)" in bodies(".zone.bottom")[0], bodies(".zone.bottom")
-    # the east and the west stand in the middle between them
+    # the rectangle: its height and the room left around it
+    board = bodies(".board")[0]
+    rect_h = int(re.search(r"--rect-h:\s*([0-9]+)px", board).group(1))
+    gap = int(re.search(r"--rect-gap:\s*([0-9]+)px", board).group(1))
+    assert rect_h > 0 and gap > 0, (rect_h, gap)
+    # the north stands right above the rectangle, the south right below it
+    assert "bottom: calc(50% + var(--rect-h) / 2 + var(--rect-gap))" in bodies(".zone.top")[0]
+    assert "top: calc(50% + var(--rect-h) / 2 + var(--rect-gap))" in bodies(".zone.bottom")[0]
+    # the east and the west stand in the middle of it (vertically)
     for sel in (".zone.left", ".zone.right"):
         body = bodies(sel)[0]
-        assert "calc(50% + (var(--zone-north) - var(--zone-south)) / 2)" in body, body
-    # and the middle really is the middle: the centre of the east/west play area is
-    # (north + south) / 2 — the same for every table height
-    h = 90                                  # the height of a play area (cards + the caption)
+        assert "top: 50%" in body, body
+    # and the numbers really are one gap away from the rectangle — for every table height
     for height in (500, 600, 700):
-        n = north + h / 2
-        s = height - south - h / 2
-        ew = height / 2 + (north - south) / 2
-        assert abs((n + s) / 2 - ew) < 0.01, (height, n, s, ew)
+        rect_top = height / 2 - rect_h / 2
+        rect_bottom = height / 2 + rect_h / 2
+        north_bottom = height - (height / 2 + rect_h / 2 + gap)
+        south_top = height / 2 + rect_h / 2 + gap
+        assert abs(north_bottom - (rect_top - gap)) < 0.01, (height, north_bottom, rect_top)
+        assert abs(south_top - (rect_bottom + gap)) < 0.01, (height, south_top, rect_bottom)
+        # the east and the west are level with the middle of the rectangle
+        assert abs(height / 2 - (rect_top + rect_bottom) / 2) < 0.01, height
 
 
 # ------------------------------------------------------------------ 回放：手牌开关 + 出过的牌

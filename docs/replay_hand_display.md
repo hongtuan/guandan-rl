@@ -133,8 +133,9 @@
 ### 2.7 回放的桌面布局：**中央一个矩形，四家的出牌区围着它**
 
 > 只改**几何位置**，出牌**内部的顺序**一点没动。
-> 只在**回放 + 竖屏**时生效（`.board.playback`）—— 平时打牌的布局一点没动，
-> **横屏也不动**（那边三家在顶上一排，出牌区紧挨着自己的头像，JS 算位置）。
+> ⚠️ 2026-12-20：这套「中央一个矩形，四家围着它」的机制**玩牌界面也用了**
+> （原来只有回放用）⇒ `.board` 的规则不再只挂在 `.board.playback` 上；
+> **横屏不动**（那边三家在顶上一排，出牌区紧挨着自己的头像，JS 算位置）。
 
 | 要什么 | 怎么做 |
 |---|---|
@@ -224,7 +225,7 @@
 |---|---|
 | `python/guandan/web/js/history.js` | 打开窗口时算一次理法；`drawSeat()` 用逆推的列；删掉 `arrangedCards()` |
 | `python/guandan/web/js/table.js` | `tapeLayout()` 逆推的列；`handRow()` 两行；`renderReplayHand()` 南家改成摊开的两行；`renderActions()` 回放时藏掉理法开关、提示搬到中央；`S.tapeSig` 换录像时作废缓存；回放完了的「完成」那一屏（`goHome()`）；记牌器/出牌统计回放时一直开着 |
-| `python/guandan/web/css/app.css` | `--mh-w`（座位宽度）；`.mini-hand.rows` / `.mini-row` / `--adv`；`.hand-wrap.replay`；`.center-box` 与 `.board.playback` 的出牌区定位 |
+| `python/guandan/web/css/app.css` | `--mh-w`（座位宽度）；`.mini-hand.rows` / `.mini-row` / `--adv`；`.hand-wrap.replay`；`.center-box` 与四家出牌区的定位（⚠️ 2026-12-20：这套定位**玩牌界面也用**了，不再只挂在 `.board.playback` 上） |
 | `python/guandan/server/room.py` | 回放时四家的手牌都发下去（含受限的游客）；`tape_steps()` 多发 `key`；磁带放完**不丢弃**、`tape_done` + `wait_tape_done()`（不自动发下一局）；回放时「复盘」看录像自己的记录 |
 | `python/guandan/CLAUDE.md` | 「剩下的牌：**理法从出牌历史逆推**」「回放的桌面布局」「回放**放完了**」 |
 

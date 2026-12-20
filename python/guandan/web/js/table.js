@@ -37,6 +37,10 @@ const pref = {
 // landscape phones: see renderActions (same breakpoint as the short-screen CSS)
 const compactMQ = window.matchMedia('(max-height: 520px)');
 
+// 底部那手牌（南家的牌）**缩小一档**：少占纵向空间 ⇒ 桌面中央（出牌区围着中央
+// 那个矩形摆）宽敞得多。0.7 = 小三成。
+const HAND_SHRINK = 0.7;
+
 // 明牌按钮：默认**隐藏**（工具栏里不再有「明牌/盖牌」）。
 // 改成 true 就把按钮放回去 —— 热键和手势这两条隐藏入口始终可用，
 // 三条路走的都是同一个 toggleReveal()。
@@ -121,11 +125,12 @@ export function mountTable(app, roomId, watch) {
     }).catch(() => {});
   }
   const counterEl = h('div', { class: 'counter', title: T('记牌器：其他三家手里还剩的牌（不含已出的牌和你的手牌）') });
-  // The playback notice stands in the top bar next to the 离开 button: in the middle of the
-  // table it covered the plays, and in landscape the table is short.
+  // The playback notice stands in the top bar, **after the level plaque** (in the middle of
+  // the top bar): on the left it was covered by the card counter's panel, and in the middle
+  // of the table it covered the plays.
   const tapeTag = h('span', { class: 'tape-tag', role: 'status', style: { display: 'none' } },
     h('span', { class: 'full' }, T('对战回放中')), h('span', { class: 'short' }, T('回放')));
-  const topbar = h('div', { class: 'topbar' }, backBtn, tapeTag, h('div', { class: 'grow' }, lvBox), meta, redealBtn, replayBtn, pauseBtn, tapeBtn, closeBtn, fullBtn, helpBtn, soundBtn, counterEl);
+  const topbar = h('div', { class: 'topbar' }, backBtn, h('div', { class: 'grow' }, lvBox, tapeTag), meta, redealBtn, replayBtn, pauseBtn, tapeBtn, closeBtn, fullBtn, helpBtn, soundBtn, counterEl);
   const board = h('div', { class: 'board' });
   const seatEls = DIR.map((d) => h('div', { class: `seat ${d}` }));
   const zoneEls = DIR.map((d) => h('div', { class: `zone ${d}` }));
@@ -141,7 +146,7 @@ export function mountTable(app, roomId, watch) {
     return { mark: h('div', { class: 'pass-mark' }, bubble), bubble };
   });
   const centerMsg = h('div', { class: 'center-msg' });
-  // 录像回放：桌面中央那个矩形（「回放中…」放在里面），四家的出牌区围着它摆
+  // 桌面中央那个矩形（提示、计时放在里面），四家的出牌区围着它摆
   const centerBox = h('div', { class: 'center-box' });
   // the player's own chip (the avatar and the name) moves in here while it is their turn, so
   // that it stands right in front of the action buttons
@@ -522,6 +527,8 @@ export function mountTable(app, roomId, watch) {
     // 受限的游客（没微信登录）：重新发牌和重玩这局不给用 —— 按钮直接不出现
     // 录像回放时也不给：这一局不是自己打的，发牌/重玩对它没有意义
     tapeTag.style.display = s.tape ? '' : 'none';
+    // 回放时顶栏挤 ⇒ 窄屏上那行「实战快速 第几局」让位给回放提示（级牌信息不动）
+    topbar.classList.toggle('tape-on', !!s.tape);
     const may = s.status === 'playing' && S.canManage && !s.limited && !s.tape;
     redealBtn.style.display = may ? '' : 'none';
     // 重玩（先分配手牌）：桌上的**任意**真人玩家都能发起，不只房主 ——
@@ -546,6 +553,10 @@ export function mountTable(app, roomId, watch) {
     S.passMark = {};             // the bubbles of the old round are gone with the seats
     actionbar.replaceChildren();
     toolsEl.replaceChildren();
+    centerBox.replaceChildren(centerSlot);
+    centerSlot.replaceChildren();
+    // 等待中：中央那个矩形让位给「等待玩家加入」的面板
+    board.classList.add('msg-on');
     hand.replaceChildren();
     hand.style.height = '0px';
     const list = h('div', { class: 'seat-list' });
@@ -895,13 +906,22 @@ export function mountTable(app, roomId, watch) {
         kids.push(mark.mark);
       }
       S.passMark[p] = passed;
-      // The player's own chip stands in front of the action buttons while it is their turn:
-      // it is then clear whose turn it is, and the gap between them is the gap between the
-      // buttons. Otherwise it stays in its place at the bottom of the table.
-      // 回放时不一样：没有操作按钮 ⇒ 南家的头像留在座位上（桌面下方，手牌的上面）。
+      // The player's own chip: in the playing table it **stands in the middle of the bottom
+      // of the table** — the row of the action bar, in the small style (the same one it has
+      // while the 提示/过/出牌 buttons are showing) ⇒ it never floats to the bottom-left
+      // corner any more.
+      // 横屏不一样：那边没有操作栏（按钮在手牌上头的工具栏里）⇒ 轮到你时它进那里，
+      // 不是你轮时它藏在座位上（那边座位整个是藏着的）。
+      // 回放时也不一样：南家的头像留在座位上（桌面下方正中，挨着 ta 自己的牌）。
       if (r === 0) {
-        if (myTurn() && !playback) { meSlot.replaceChildren(...kids); el.replaceChildren(); }
-        else { el.replaceChildren(...kids); meSlot.replaceChildren(); }
+        if (playback) {
+          el.replaceChildren(...kids); meSlot.replaceChildren();
+        } else if (compactMQ.matches) {
+          if (myTurn()) { meSlot.replaceChildren(...kids); el.replaceChildren(); }
+          else { el.replaceChildren(...kids); meSlot.replaceChildren(); }
+        } else {
+          meSlot.replaceChildren(...kids); el.replaceChildren();
+        }
       } else {
         el.replaceChildren(...kids);
       }
@@ -1225,7 +1245,6 @@ export function mountTable(app, roomId, watch) {
       // 回放中：磁带在放（录像里有他的手牌）⇒ 桌上的人不用出牌
       kids.push(waitLine(T('回放中…'), s));
     } else if (myTurn()) {
-      if (s.deadline) kids.push(h('span', { class: 'timer-text', id: 'timer' }, ''));
       if (s.phase === 0) {
         kids.push(h('span', { class: 'yourturn' }, T('还贡')),
           h('button', { class: 'btn primary', disabled: S.sel.size !== 1 || S.busy, onclick: doReturn }, T('还给他')));
@@ -1249,15 +1268,24 @@ export function mountTable(app, roomId, watch) {
     // 90 px high, so the play buttons go to the tool bar under the hand (middle) instead of
     // floating above the hand, where large plays of the other players would cover them
     const playKids = kids.filter(Boolean);
+    // 倒计时：竖屏摆在桌面中央那个矩形里（跟提示在一处），横屏摆在手牌上头的工具栏里
+    const timer = (myTurn() && s.deadline && !s.tape) ? h('span', { class: 'timer-text', id: 'timer' }, '') : null;
     const inBar = compactMQ.matches && !!myTurn() && playKids.length > 0;
     board.classList.toggle('bar-play', inBar);
     // the player's chip sits in front of the buttons (see renderSeats)
     actionbar.classList.toggle('with-chip', !inBar && !!myTurn());
     if (s.tape && !compactMQ.matches) {
       // 回放（竖屏）：提示放在桌面中央那个矩形里（点它还是能跳进度），
-      // 操作栏空着 —— 四家的出牌区围着中央那个矩形摆（见 app.css 的 .board.playback）
+      // 操作栏空着 —— 四家的出牌区围着中央那个矩形摆（见 app.css 的 .center-box）
       centerBox.replaceChildren(...playKids);
       actionbar.replaceChildren();
+    } else if (!compactMQ.matches) {
+      // 玩牌（竖屏）：**跟回放一个机制** —— 提示（和计时）放在桌面中央那个矩形里，
+      // 四家的出牌区围着它摆（见 app.css 的 .center-box）；
+      // 自己的图标**固定在牌桌底部居中**（操作栏那一行，用那套小图标）——
+      // 轮到你时按钮排在它右边，不是你轮时它就自己在那儿。
+      centerBox.replaceChildren(...(myTurn() ? (timer ? [timer] : []) : playKids));
+      actionbar.replaceChildren(meSlot, ...(myTurn() ? playKids : []));
     } else {
       centerBox.replaceChildren();
       actionbar.replaceChildren(...(inBar ? [] : [meSlot, ...playKids]));
@@ -1340,7 +1368,7 @@ export function mountTable(app, roomId, watch) {
     }
     // landscape phones: the buttons are in the tool bar under the hand, and the player's
     // chip goes with them
-    if (inBar) M.push(h('div', { class: 'play-group' }, ...(myTurn() ? [meSlot] : []), ...playKids));
+    if (inBar) M.push(h('div', { class: 'play-group' }, ...(myTurn() ? [meSlot] : []), ...(timer ? [timer] : []), ...playKids));
     toolsEl.replaceChildren(h('div', { class: 'g l' }, ...L), h('div', { class: 'g m' }, ...M), h('div', { class: 'g r' }, ...R));
     toolsEl.classList.toggle('blank', !(L.length || M.length || R.length));
   }
@@ -1412,8 +1440,10 @@ export function mountTable(app, roomId, watch) {
     const rowCols = Array.from({ length: rows }, (_, r) => cols.slice(r * per, (r + 1) * per));
     const stacks = rowCols.map((rc) => Math.max(1, ...rc.map((c) => c.length)));
     const W = Math.max(200, handWrap.clientWidth - 16);
-    const cap = short ? Math.min(62, vh * 0.16) : vw < 480 ? 66 : 92;
-    let cw = Math.max(short ? 40 : 42, Math.min(cap, W / (1 + Math.max(0, per - 1) * 0.78)));
+    // 底部这手牌**缩小一档**（约 30%）：少占纵向空间 ⇒ 桌面中央（出牌区围着中央
+    // 那个矩形摆）宽敞得多。牌还是够点得着的（下限在这儿兜着）。
+    const cap = (short ? Math.min(62, vh * 0.16) : vw < 480 ? 66 : 92) * HAND_SHRINK;
+    let cw = Math.max(short ? 34 : 30, Math.min(cap, W / (1 + Math.max(0, per - 1) * 0.78)));
     let ch = cw * 1.4;
     let sy = ch * 0.34;
     // leave the table enough room to show everyone's plays (two bands of played cards on phones)
@@ -1427,7 +1457,8 @@ export function mountTable(app, roomId, watch) {
       boardMin = Math.max(boardMin, openEl.offsetTop + openEl.offsetHeight + pch + 8);
     }
     const avail = vh - topbar.offsetHeight - (toolsEl.offsetHeight || 34) - 8 - boardMin;
-    const maxH = Math.max(short ? 120 : 160, Math.min(vh * (vh < 420 ? 0.44 : 0.48), avail));
+    // the hand may not take more than this ⇒ what is left over goes to the table
+    const maxH = Math.max((short ? 120 : 160) * HAND_SHRINK, Math.min(vh * (vh < 420 ? 0.44 : 0.48) * HAND_SHRINK, avail));
     // the second row may cover the lower part (big suit pip) of the first row's bottom cards
     let over = 0;
     const total = (c, y) => stacks.reduce((a, m) => a + c + (m - 1) * y, 0) - (rows - 1) * over * c;

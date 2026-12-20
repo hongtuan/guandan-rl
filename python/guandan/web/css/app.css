@@ -27,9 +27,6 @@
   --pch: 76px;
   --mcw: 24px;
   --mch: 34px;
-  /* 出牌区离桌沿多远：北家在上、南家在下，东西两家用它们算出中间的位置 */
-  --zone-north: 76px;
-  --zone-south: 40px;
   --radius: 10px;
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
   color-scheme: dark;
@@ -277,9 +274,11 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 /* ---------- game table ---------- */
 .gt { position: fixed; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; grid-template-columns: minmax(0, 1fr); overflow: hidden; }
 .topbar { display: flex; align-items: center; gap: 10px; padding: 8px max(12px, env(safe-area-inset-left)) 6px; background: linear-gradient(180deg, rgba(0, 0, 0, 0.35), transparent); z-index: 5; }
-.topbar .grow { flex: 1; display: flex; justify-content: center; min-width: 0; }
-/* the playback notice: it stands next to the 离开 button in the top bar (in the middle of
-   the table it covered the plays) */
+/* the level plaque stands in the middle of the top bar; the playback notice follows it */
+.topbar .grow { flex: 1; display: flex; justify-content: center; align-items: center; gap: 10px; min-width: 0; }
+/* the playback notice: it stands in the middle of the top bar, **after the level plaque**
+   (on the left it was covered by the card counter's panel, in the middle of the table it
+   covered the plays) */
 .tape-tag { display: inline-flex; align-items: center; flex: none; padding: 0.15em 0.6em; border-radius: 999px; border: 1px solid var(--line-2); background: rgba(200, 162, 90, 0.16); color: var(--brass-hi); font-size: 12px; white-space: nowrap; }
 .tape-tag .short { display: none; }
 .topbar > .btn { flex: none; }
@@ -313,7 +312,11 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 
 /* touch-action:none so the two-finger hold (the hidden reveal gesture) is ours to read;
    user-select:none so that long press does not bring up the text callout menu */
-.board { position: relative; min-height: 0; touch-action: none; user-select: none; -webkit-user-select: none; }
+/* the centre rectangle (its size — the JS puts the four play areas around it):
+   玩牌时里面是南家的图标 + 那行提示（高一点），回放时只有提示（矮一点） */
+.board { position: relative; min-height: 0; touch-action: none; user-select: none; -webkit-user-select: none;
+  --rect-w: clamp(112px, 26vw, 190px); --rect-h: 74px; --rect-gap: 4px; }
+.board.playback { --rect-h: 54px; }
 .seat { position: absolute; display: flex; align-items: center; gap: 8px; z-index: 3; }
 .seat.top { left: 50%; top: var(--band); transform: translateX(-50%); flex-direction: row; }
 .seat.left { left: max(10px, env(safe-area-inset-left)); top: 38%; transform: translateY(-50%); flex-direction: column; }
@@ -322,11 +325,6 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .avatar { position: relative; width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; font-family: var(--serif); font-weight: 900; font-size: 20px;
   background: radial-gradient(circle at 35% 30%, #2b7a60, #0e3d30); border: 2px solid var(--line-2); color: var(--ivory); flex: none; }
 .avatar.ai { font-size: 18px; }
-/* 明牌的时候出牌区还要再往外让出别人的手牌（跟上面挪的那一段一起让） */
-.board.revealed .zone.left { left: 296px; }
-.board.revealed .zone.right { right: 296px; }
-/* 明牌：北家的出牌区往下让（给北家的手牌腾地方）⇒ 东西两家也跟着下来 */
-.board.revealed { --zone-north: 112px; }
 .seat.team-ours .avatar { border-color: var(--brass); }
 .seat.team-theirs .avatar { border-color: rgba(226, 90, 76, 0.75); }
 .avatar .ring { position: absolute; inset: -7px; width: calc(100% + 14px); height: calc(100% + 14px); transform: rotate(-90deg); pointer-events: none; }
@@ -413,46 +411,48 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .zone .cards .card { margin-right: calc(var(--pcw) * -0.52); }
 .zone .cards .card:last-child { margin-right: 0; }
 .zone .desc { font-size: 12px; color: var(--brass-hi); background: rgba(0, 0, 0, 0.35); padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
-/* 北家的出牌区在上，南家的在下；东、西两家的出牌区放在南北两家**纵向的中间**，
-   四家的牌看着围成一圈，不像散在四个角上。
-   （中间的位置 = 桌子的一半 +（北家离上沿多远 - 南家离下沿多远）的一半，
-     北家往下让的时候（明牌），东西两家也跟着让。） */
-.zone.top { left: 50%; top: var(--zone-north); transform: translateX(-50%); }
-/* 东、西两家的出牌区往中间挪一挪（约三张半牌的距离），四家的牌聚在一起，看着更整。
-   挪多远按牌的大小算（牌叠着放，一张只露 48%，1.6 张牌宽 ≈ 三张半牌的可见宽度）。
-   屏幕不够宽的时候自动少挪 —— 两家的牌不能在中间撞在一起（`50% - 一排牌`）。 */
-.zone.left { left: min(calc(120px + var(--pcw) * 1.6), calc(50% - 160px)); top: calc(50% + (var(--zone-north) - var(--zone-south)) / 2); transform: translateY(-50%); align-items: flex-start; }
-.zone.right { right: min(calc(120px + var(--pcw) * 1.6), calc(50% - 160px)); top: calc(50% + (var(--zone-north) - var(--zone-south)) / 2); transform: translateY(-50%); align-items: flex-end; }
-.zone.bottom { left: 50%; bottom: var(--zone-south); transform: translateX(-50%); }
+/* ---------------------------------------------------------------- 中央的矩形 + 四家的出牌区
+   （竖屏：玩牌界面和桌面回放用**同一套**机制）
+   桌面中央摆一个矩形（提示、计时放在里面）；四家的出牌区**围着这个矩形**摆：
+     · 南、北：竖着紧靠矩形的下、上边，横着居中；
+     · 东、西：从矩形的右、左边开始，往各自手牌那边伸，竖着和矩形的中心对齐。
+   ⇒ 四家的牌聚在桌子中间，一眼看得见谁出了什么。
+   ⚠️ 横屏不动（那边三家在顶上一排，出牌区紧挨着自己的头像，位置由 JS 算）。 */
+.zone.top { left: 50%; top: auto; bottom: calc(50% + var(--rect-h) / 2 + var(--rect-gap)); transform: translateX(-50%); }
+.zone.bottom { left: 50%; top: calc(50% + var(--rect-h) / 2 + var(--rect-gap)); bottom: auto; transform: translateX(-50%); }
+.zone.left { left: auto; right: calc(50% + var(--rect-w) / 2 + var(--rect-gap)); top: 50%; transform: translateY(-50%); align-items: flex-end; }
+.zone.right { left: calc(50% + var(--rect-w) / 2 + var(--rect-gap)); right: auto; top: 50%; transform: translateY(-50%); align-items: flex-start; }
 .zone.lead .desc { background: rgba(200, 162, 90, 0.25); color: var(--ivory); }
 .zone.fade { transition: opacity 0.5s; opacity: 0.35; }
 
-/* ---------------------------------------------------------------- 录像回放：中央的矩形
-   回放时（竖屏）桌面中央摆一个矩形，「回放中…」放在里面；
-   四家的出牌区**围着这个矩形**摆：
-     · 南、北：竖着紧靠在矩形的下、上边，横着居中；
-     · 东、西：从矩形的右、左边开始，往各自手牌那边伸（横着留出六张牌的地方，
-       出的牌少就往中心靠），竖着和矩形的中心对齐。
-   ⇒ 平时（不是回放）桌面的布局一点没动。 */
-.board.playback { --rect-w: clamp(112px, 26vw, 190px); --rect-h: 54px; --rect-gap: 4px; }
 .center-box { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
   width: var(--rect-w, 180px); height: var(--rect-h, 54px); display: none;
   flex-direction: column; align-items: center; justify-content: center; gap: 4px;
   z-index: 3; pointer-events: none;
   border: 1px solid rgba(200, 162, 90, 0.26); border-radius: 12px;
   background: rgba(4, 24, 18, 0.32); }
-.board.playback .center-box { display: flex; }
+.board .center-box { display: flex; }
 /* 中央的消息（进贡的提示、暂停的框子）和中央那个矩形撞在一起 ⇒ 有消息的时候
    让消息占着中央 */
-.board.playback.msg-on .center-box { display: none; }
+.board.msg-on .center-box { display: none; }
 .center-box .wait { pointer-events: auto; }
-/* 南家的头像挪到桌面下方正中（挨着ta的牌），不再挂在页面左边 */
+/* 中央那个矩形里的计时（轮到你时） */
+.center-box .timer-text { font-size: 20px; min-width: 0; }
+/* 南家（屏幕下面那家）的图标**固定在中央那个矩形里**（竖屏玩牌）：
+   用的是「轮到你出牌」时那套小图标（头像 + 名字 + 剩牌数）——
+   不再浮到左下角，也不再在两个地方之间跳来跳去。 */
+.center-slot { display: flex; align-items: center; justify-content: center; pointer-events: auto; }
+.center-slot:empty { display: none; }
+.center-slot .seat.bottom { position: static; left: auto; bottom: auto; transform: none; flex-direction: row; gap: 8px; }
+.center-slot .seat .avatar { width: 34px; height: 34px; font-size: 14px; }
+.center-slot .seat .info { text-align: left; min-width: 0; }
+.center-slot .seat .info .nm { max-width: 6em; font-size: 12px; }
+.center-slot .seat .info .count { font-size: 13px; justify-content: flex-start; }
+.center-slot .seat .count .cb { width: 11px; height: 15px; }
+/* 「过」的气泡挂在图标上面（朝着桌子的中间） */
+.center-slot .pass-mark { bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 3px; }
+/* 回放：南家的头像挪到桌面下方正中（挨着ta的牌），不再挂在页面左边 */
 .board.playback .seat.bottom { left: 50%; transform: translateX(-50%); }
-/* 四家的出牌区：围着中央那个矩形 */
-.board.playback .zone.top { left: 50%; top: auto; bottom: calc(50% + var(--rect-h) / 2 + var(--rect-gap)); transform: translateX(-50%); }
-.board.playback .zone.bottom { left: 50%; top: calc(50% + var(--rect-h) / 2 + var(--rect-gap)); bottom: auto; transform: translateX(-50%); }
-.board.playback .zone.left { left: auto; right: calc(50% + var(--rect-w) / 2 + var(--rect-gap)); top: 50%; transform: translateY(-50%); align-items: flex-end; }
-.board.playback .zone.right { left: calc(50% + var(--rect-w) / 2 + var(--rect-gap)); right: auto; top: 50%; transform: translateY(-50%); align-items: flex-start; }
 /* The 「过」 of a player: a small pill next to his picture — not in the middle of the table.
    The picture and the pill sit in a wrapper of their own, so the pill can hang on the
    picture no matter how the seat is laid out. */
@@ -525,9 +525,9 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .sfpick .sfb .sv { width: 15px; height: 15px; fill: currentColor; display: block; }
 .sfpick .sfb.red { color: var(--cinnabar); }
 .sfpick .sfb:disabled { opacity: 0.28; cursor: default; }
-.board.myturn .zone.bottom { visibility: hidden; }
-.actionbar .timer-text { font-family: var(--num); font-size: 22px; min-width: 2.2em; text-align: center; color: var(--brass-hi); }
-.actionbar .timer-text.warn { color: var(--cinnabar-hi); animation: blink 0.5s steps(2) infinite; }
+/* the countdown: in the centre rectangle in portrait, in the tool bar in landscape */
+.timer-text { font-family: var(--num); font-size: 22px; min-width: 2.2em; text-align: center; color: var(--brass-hi); }
+.timer-text.warn { color: var(--cinnabar-hi); animation: blink 0.5s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0.45; } }
 .actionbar .tools { display: flex; gap: 8px; align-items: center; }
 .yourturn { font-family: var(--serif); color: var(--brass-hi); font-size: 15px; letter-spacing: 0.08em; }
@@ -889,25 +889,28 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .meta div:first-child { display: none; }
 }
 @media (max-width: 640px) {
-  :root { --pcw: 40px; --pch: 56px; --mcw: 18px; --mch: 26px; --zone-north: 54px; }
+  :root { --pcw: 40px; --pch: 56px; --mcw: 18px; --mch: 26px; }
   .counter { left: max(8px, env(safe-area-inset-left)); top: calc(100% + 2px); transform: none; }
   .counter th, .counter td { min-width: 16px; padding: 0 2px; font-size: 10px; }
   .seat.bottom { bottom: 58px; }
 
   .seat.left, .seat.right { top: 47%; }
   .avatar { width: 40px; height: 40px; font-size: 16px; }
-  .zone.left { left: max(64px, min(calc(64px + var(--pcw) * 1.6), calc(50% - 120px))); }
-  .zone.right { right: max(64px, min(calc(64px + var(--pcw) * 1.6), calc(50% - 120px))); }
   .seat .info { min-width: 48px; font-size: 11px; }
   .seat .info .nm { max-width: 64px; font-size: 12px; }
   .me-slot .seat .avatar { width: 30px; height: 30px; font-size: 12px; }
   .me-slot .seat .info .nm { max-width: 4em; font-size: 11px; }
+  .center-slot .seat .avatar { width: 30px; height: 30px; font-size: 12px; }
+  .center-slot .seat .info .nm { max-width: 4em; font-size: 11px; }
   .plaque { min-width: 78px; padding: 4px 10px; }
   .plaque .big { font-size: 21px; }
   .teamlv b { font-size: 18px; }
   .meta { font-size: 10.5px; }
   .plaque .sub { font-size: 9px; letter-spacing: 0; }
   .topbar { gap: 6px; }
+  .topbar .grow { gap: 6px; }
+  /* 回放时顶栏挤 ⇒ 那行「实战快速 第几局」让位给回放提示（级牌信息不动） */
+  .topbar.tape-on .meta { display: none; }
   .tape-tag { padding: 0.1em 0.45em; font-size: 11px; }
   .tape-tag .full { display: none; }
   .tape-tag .short { display: inline; }
@@ -915,9 +918,6 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .seat-chip { width: 120px; padding: 6px; }
   .seat { --mh-w: 160px; }
   .seat.left, .seat.right { --mh-w: 150px; }
-  .board.revealed .zone.left { left: 174px; }
-  .board.revealed .zone.right { right: 174px; }
-  .board.revealed { --zone-north: 96px; }
   .btn { font-size: 14px; }
 }
 @media (max-height: 520px) {
@@ -940,16 +940,23 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .seat.right .count { justify-content: flex-end; }
   .seat.top { left: 50%; top: 6px; transform: translateX(calc(-100% - 10px)); flex-direction: row; flex-wrap: wrap; max-width: 220px; }
   .seat.bottom { display: none; }
-  .zone.left { left: 88px; top: calc(var(--band) - 2px); transform: none; align-items: flex-start; }
-  .zone.right { right: 88px; top: calc(var(--band) - 2px); transform: none; align-items: flex-end; }
+  /* 中央那个矩形里的图标（横屏用不上，但要是在，它不能被藏起来） */
+  .center-slot .seat.bottom { display: flex; }
+  /* 横屏不用「中央矩形」那套：出牌区紧挨着自己那个头像（在顶上一排），
+     所以左右上下都摆回原来的位置。 */
+  .center-box { display: none !important; }
+  .zone.left { left: 88px; right: auto; top: calc(var(--band) - 2px); transform: none; align-items: flex-start; }
+  .zone.right { right: 88px; left: auto; top: calc(var(--band) - 2px); transform: none; align-items: flex-end; }
   /* AI seats are identified by their avatar (西 / 北 / 东): no name line, a slimmer chip */
   .seat.is-ai .info .nm { display: none; }
   .board:has(.seat.left:not(.is-ai)) .zone.left { left: 124px; }
   .board:has(.seat.right:not(.is-ai)) .zone.right { right: 124px; }
   /* no combination names under the plays on phones: the cards speak for themselves */
   .zone .desc { display: none !important; }
-  .zone.top { left: calc(50% + 2px); top: calc(var(--band) - 2px); transform: none; align-items: flex-start; }
-  .zone.bottom { left: 50%; bottom: 2px; transform: translateX(-50%); }
+  .zone.top { left: calc(50% + 2px); bottom: auto; top: calc(var(--band) - 2px); transform: none; align-items: flex-start; }
+  .zone.bottom { left: 50%; top: auto; bottom: 2px; transform: translateX(-50%); }
+  /* 轮到你出牌时，你自己的出牌藏在操作栏底下（按钮就摆在那儿） */
+  .board.myturn .zone.bottom { visibility: hidden; }
   /* the combination name sits on the lower part of the played cards, so a play takes one card's height */
   .zone .desc { position: absolute; left: 50%; bottom: 3px; transform: translateX(-50%); font-size: 11px; padding: 0 7px; background: rgba(8, 40, 31, 0.88); z-index: 1; }
   .zone .cards { position: relative; }
