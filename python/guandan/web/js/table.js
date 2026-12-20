@@ -122,6 +122,8 @@ export function mountTable(app, roomId, watch) {
     return { mark: h('div', { class: 'pass-mark' }, bubble), bubble };
   });
   const centerMsg = h('div', { class: 'center-msg' });
+  // 录像回放：桌面中央那个矩形（「回放中…」放在里面），四家的出牌区围着它摆
+  const centerBox = h('div', { class: 'center-box' });
   // the player's own chip (the avatar and the name) moves in here while it is their turn, so
   // that it stands right in front of the action buttons
   const meSlot = h('div', { class: 'me-slot' });
@@ -131,7 +133,7 @@ export function mountTable(app, roomId, watch) {
   // the players and their plays, instead of piling up under each seat
   const openSlots = [h('div', { class: 'oh-w' }), h('div', { class: 'oh-n' }), h('div', { class: 'oh-e' })];
   const openEl = h('div', { class: 'open-hands' }, ...openSlots);
-  board.append(...zoneEls, ...seatEls, openEl, centerMsg, actionbar);
+  board.append(...zoneEls, ...seatEls, openEl, centerMsg, centerBox, actionbar);
   const hand = h('div', { class: 'hand' });
   // 录像回放时底部这手牌**另起一个盒子**：和其它三家一样摊成两行，
   // 不是玩牌界面那套（竖着叠的牌列、拖拽选牌、换理法）
@@ -638,6 +640,11 @@ export function mountTable(app, roomId, watch) {
     const mate = mateSeat();
     board.classList.toggle('revealed', Object.keys(s.hands || {}).some((k) => +k !== base() && +k !== mate) && (s.mode !== 'teach' || S.reveal || you() < 0));
     const band = compactMQ.matches;
+    // 回放（竖屏）：桌面中央摆一个矩形，四家的出牌区围着它摆；南家的头像
+    // 挪到手牌边上（跟北家一样），不再挂在页面左边。
+    // 横屏不动：那边三家在顶上一排，出牌区紧挨着自己的头像。
+    const playback = !!(s && s.tape) && !band;
+    board.classList.toggle('playback', playback);
     openSlots.forEach((e) => e.replaceChildren());
     for (let r = 0; r < 4; r++) {
       const p = (base() + r) % 4;
@@ -712,8 +719,9 @@ export function mountTable(app, roomId, watch) {
       // The player's own chip stands in front of the action buttons while it is their turn:
       // it is then clear whose turn it is, and the gap between them is the gap between the
       // buttons. Otherwise it stays in its place at the bottom of the table.
+      // 回放时不一样：没有操作按钮 ⇒ 南家的头像留在座位上（桌面下方，手牌的上面）。
       if (r === 0) {
-        if (myTurn()) { meSlot.replaceChildren(...kids); el.replaceChildren(); }
+        if (myTurn() && !playback) { meSlot.replaceChildren(...kids); el.replaceChildren(); }
         else { el.replaceChildren(...kids); meSlot.replaceChildren(); }
       } else {
         el.replaceChildren(...kids);
@@ -862,6 +870,9 @@ export function mountTable(app, roomId, watch) {
       }
     }
     centerMsg.replaceChildren(...(box.childNodes.length ? [box] : []));
+    // 中央那个矩形（「回放中…」）和中央的消息（进贡的提示、暂停的框子）会撞在
+    // 一起 ⇒ 有消息的时候让消息占着中央（暂停的框子更要紧）。
+    board.classList.toggle('msg-on', centerMsg.childNodes.length > 0);
   }
 
   function renderPause() {
@@ -876,6 +887,7 @@ export function mountTable(app, roomId, watch) {
       s.pause_by && (you() >= 0 || S.canManage) ? h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => send({ action: 'resume' }) }, T('继续'))) : null);
     centerMsg.replaceChildren(box);
     centerMsg.style.pointerEvents = 'auto';
+    board.classList.add('msg-on');   // the pause panel takes the middle of the table
   }
 
   // ------------------------------------------------------------ 明牌（隐藏入口）
@@ -1020,7 +1032,10 @@ export function mountTable(app, roomId, watch) {
     if (!s) return;
     const kids = [];
     board.classList.toggle('myturn', !!myTurn());
-    if (s.status !== 'playing') { actionbar.replaceChildren(); toolsEl.replaceChildren(); return; }
+    if (s.status !== 'playing') {
+      actionbar.replaceChildren(); toolsEl.replaceChildren(); centerBox.replaceChildren();
+      return;
+    }
     if (isPaused()) {
       actionbar.replaceChildren();
     } else if (myTurn() && s.tape) {
@@ -1041,8 +1056,11 @@ export function mountTable(app, roomId, watch) {
       }
     } else if (s.phase < 2) {
       const cur = s.current;
-      kids.push(waitLine(you() < 0 ? T(s.tape ? '回放中，轮到 {name}' : '观战中，轮到 {name}', { name: nameOf(cur) })
-        : s.phase === 0 ? T('等待 {name} 还贡…', { name: nameOf(cur) }) : T('等待 {name} 出牌…', { name: nameOf(cur) }), s));
+      // 回放时统一说「回放中，轮到谁」—— 桌上的人不参与这一局 ⇒ 不说「等待…出牌」
+      kids.push(waitLine(s.tape
+        ? T('回放中，轮到 {name}', { name: nameOf(cur) })
+        : (you() < 0 ? T('观战中，轮到 {name}', { name: nameOf(cur) })
+          : s.phase === 0 ? T('等待 {name} 还贡…', { name: nameOf(cur) }) : T('等待 {name} 出牌…', { name: nameOf(cur) })), s));
     }
     // landscape phones (short screens): the table between the top bar and the hand is only about
     // 90 px high, so the play buttons go to the tool bar under the hand (middle) instead of
@@ -1052,7 +1070,15 @@ export function mountTable(app, roomId, watch) {
     board.classList.toggle('bar-play', inBar);
     // the player's chip sits in front of the buttons (see renderSeats)
     actionbar.classList.toggle('with-chip', !inBar && !!myTurn());
-    actionbar.replaceChildren(...(inBar ? [] : [meSlot, ...playKids]));
+    if (s.tape && !compactMQ.matches) {
+      // 回放（竖屏）：提示放在桌面中央那个矩形里（点它还是能跳进度），
+      // 操作栏空着 —— 四家的出牌区围着中央那个矩形摆（见 app.css 的 .board.playback）
+      centerBox.replaceChildren(...playKids);
+      actionbar.replaceChildren();
+    } else {
+      centerBox.replaceChildren();
+      actionbar.replaceChildren(...(inBar ? [] : [meSlot, ...playKids]));
+    }
     // tools: a bar under the hand (left: arrange, middle: straight flushes or the play buttons,
     // right: selection tools and switches)
     const L = [], M = [], R = [];

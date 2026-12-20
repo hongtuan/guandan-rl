@@ -396,6 +396,33 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .zone.bottom { left: 50%; bottom: var(--zone-south); transform: translateX(-50%); }
 .zone.lead .desc { background: rgba(200, 162, 90, 0.25); color: var(--ivory); }
 .zone.fade { transition: opacity 0.5s; opacity: 0.35; }
+
+/* ---------------------------------------------------------------- 录像回放：中央的矩形
+   回放时（竖屏）桌面中央摆一个矩形，「回放中…」放在里面；
+   四家的出牌区**围着这个矩形**摆：
+     · 南、北：竖着紧靠在矩形的下、上边，横着居中；
+     · 东、西：从矩形的右、左边开始，往各自手牌那边伸（横着留出六张牌的地方，
+       出的牌少就往中心靠），竖着和矩形的中心对齐。
+   ⇒ 平时（不是回放）桌面的布局一点没动。 */
+.board.playback { --rect-w: clamp(112px, 26vw, 190px); --rect-h: 54px; --rect-gap: 4px; }
+.center-box { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: var(--rect-w, 180px); height: var(--rect-h, 54px); display: none;
+  flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  z-index: 3; pointer-events: none;
+  border: 1px solid rgba(200, 162, 90, 0.26); border-radius: 12px;
+  background: rgba(4, 24, 18, 0.32); }
+.board.playback .center-box { display: flex; }
+/* 中央的消息（进贡的提示、暂停的框子）和中央那个矩形撞在一起 ⇒ 有消息的时候
+   让消息占着中央 */
+.board.playback.msg-on .center-box { display: none; }
+.center-box .wait { pointer-events: auto; }
+/* 南家的头像挪到桌面下方正中（挨着ta的牌），不再挂在页面左边 */
+.board.playback .seat.bottom { left: 50%; transform: translateX(-50%); }
+/* 四家的出牌区：围着中央那个矩形 */
+.board.playback .zone.top { left: 50%; top: auto; bottom: calc(50% + var(--rect-h) / 2 + var(--rect-gap)); transform: translateX(-50%); }
+.board.playback .zone.bottom { left: 50%; top: calc(50% + var(--rect-h) / 2 + var(--rect-gap)); bottom: auto; transform: translateX(-50%); }
+.board.playback .zone.left { left: auto; right: calc(50% + var(--rect-w) / 2 + var(--rect-gap)); top: 50%; transform: translateY(-50%); align-items: flex-end; }
+.board.playback .zone.right { left: calc(50% + var(--rect-w) / 2 + var(--rect-gap)); right: auto; top: 50%; transform: translateY(-50%); align-items: flex-start; }
 /* The 「过」 of a player: a small pill next to his picture — not in the middle of the table.
    The picture and the pill sit in a wrapper of their own, so the pill can hang on the
    picture no matter how the seat is laid out. */
@@ -434,10 +461,10 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .me-slot .seat .info .nm { max-width: 5em; font-size: 12px; }
 /* with the chip in front of them, the buttons get a little narrower (a phone is narrow too) */
 .actionbar.with-chip .btn { min-width: 4.6em; padding: 0.5em 0.9em; }
-.actionbar .wait { font-size: 13px; color: var(--text-2); background: rgba(0, 0, 0, 0.3); padding: 3px 12px; border-radius: 999px; }
+.actionbar .wait, .center-box .wait { font-size: 13px; color: var(--text-2); background: rgba(0, 0, 0, 0.3); padding: 3px 12px; border-radius: 999px; }
 /* 回放的时候这一行能点：点开进度条，跳到想看的那一手 */
-.actionbar .wait.seek { cursor: pointer; border: 1px solid var(--line-2); color: var(--brass-hi); }
-.actionbar .wait.seek:hover { background: rgba(200, 162, 90, 0.18); }
+.actionbar .wait.seek, .center-box .wait.seek { cursor: pointer; border: 1px solid var(--line-2); color: var(--brass-hi); }
+.actionbar .wait.seek:hover, .center-box .wait.seek:hover { background: rgba(200, 162, 90, 0.18); }
 /* tool bar: its own row under the hand (it never covers a card) */
 .hand-bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 6px; min-height: 34px; padding: 2px max(8px, env(safe-area-inset-left)) max(4px, env(safe-area-inset-bottom)); z-index: 5; background: linear-gradient(0deg, rgba(4, 24, 18, 0.55), rgba(4, 24, 18, 0)); }
 .hand-bar:empty, .hand-bar.blank { display: none; }

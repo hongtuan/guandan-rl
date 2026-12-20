@@ -971,6 +971,22 @@ const inferred = cardsIn(seat(2)).map((c) => c.t);
 // the straight first (the play), the pair after it (the cards that were kept)
 console.log(JSON.stringify({ phase: 'inferred', cards: inferred }));
 
+// ---- 19. the playback: the notice stands in the middle of the table (in a rectangle of
+// its own), and the plays are drawn around that rectangle
+feed(state({ seq: 95, you: -1, tape: true, tape_paused: false, current: 2, trick: {} }));
+const box = byClass('center-box');
+const boardEl = byClass('board');
+const bar = byClass('actionbar');
+console.log(JSON.stringify({
+  phase: 'center',
+  boxText: box ? textOfAll(box) : '',
+  boardClass: boardEl ? String(boardEl.className || '') : '',
+  barEmpty: bar ? bar.children.length === 0 : true,
+  // the south player's chip stays at its seat (not in front of the buttons)
+  southInSlot: findAll(document.body, 'me-slot')[0]
+    ? findAll(document.body, 'me-slot')[0].children.length > 0 : false,
+}));
+
 process.exit(0);
 """
 
@@ -1268,6 +1284,53 @@ def test_the_layout_comes_from_the_play_history(tmp_path):
     cards = by_phase["inferred"]["cards"]
     # 顺子（打过的那一手）在前面，对子（没打出去的）在后面
     assert cards == [12, 16, 20, 24, 28, 32, 33], cards
+
+
+def test_the_playback_notice_stands_in_the_middle_of_the_table(tmp_path):
+    """回放时「回放中…」在桌面中央那个矩形里（操作栏空着），四家的出牌区围着
+    那个矩形摆；南家的头像留在座位上（手牌的上面），不挪到操作栏前面。"""
+    got = run_table(tmp_path)
+    by_phase = {g["phase"]: g for g in got}
+    c = by_phase["center"]
+    assert "回放中" in c["boxText"], c
+    assert "playback" in c["boardClass"], c
+    assert c["barEmpty"], c            # the action bar has nothing to do
+    assert not c["southInSlot"], c    # the south player's chip stays at its seat
+
+
+def test_the_play_areas_are_drawn_around_the_centre_rectangle():
+    """回放时四家的出牌区围着中央那个矩形：
+    南、北紧靠矩形的下、上边（横着居中）；东、西从矩形的右、左边开始
+    （往各自手牌那边伸，竖着和矩形的中心对齐）。"""
+    css = open(os.path.join(JS_DIR, "../css/app.css"), encoding="utf-8").read()
+    plain = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    rules = re.findall(r"([^{}]+)\{([^{}]*)\}", plain)
+
+    def bodies(selector):
+        return [body.strip() for sel, body in rules if sel.strip() == selector]
+
+    # the rectangle itself: the size comes from the CSS (the JS puts the zones around it)
+    box = bodies(".center-box")[0]
+    assert "var(--rect-w" in box and "var(--rect-h" in box, box
+    assert bodies(".board.playback .center-box"), "the rectangle is never shown"
+    # the south and the north: against the top and the bottom edge of the rectangle
+    top = bodies(".board.playback .zone.top")[0]
+    bottom = bodies(".board.playback .zone.bottom")[0]
+    assert "bottom: calc(50% + var(--rect-h) / 2" in top, top
+    assert "top: calc(50% + var(--rect-h) / 2" in bottom, bottom
+    assert "translateX(-50%)" in top and "translateX(-50%)" in bottom, (top, bottom)
+    # the east and the west: from the right and the left edge of the rectangle, in the
+    # middle of it vertically
+    east = bodies(".board.playback .zone.right")[0]
+    west = bodies(".board.playback .zone.left")[0]
+    assert "left: calc(50% + var(--rect-w) / 2" in east, east
+    assert "right: calc(50% + var(--rect-w) / 2" in west, west
+    for body in (east, west):
+        assert "top: 50%" in body, body
+        assert "translateY(-50%)" in body, body
+    # the south player's chip: at the bottom in the middle, next to their own cards
+    chip = bodies(".board.playback .seat.bottom")[0]
+    assert "left: 50%" in chip and "translateX(-50%)" in chip, chip
 
 
 def test_the_east_and_west_plays_stand_closer_to_the_middle():
