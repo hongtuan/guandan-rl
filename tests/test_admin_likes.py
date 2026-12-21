@@ -363,7 +363,7 @@ def _modules(tmp_path):
     """The javascript modules the panel needs, as .mjs."""
     # history.js imports replay.js (the columns of a hand come from the play history)
     names = ("util", "cards", "why", "comment", "i18n", "lang_main", "lang_table", "lang_train",
-             "replay", "history")
+             "replay", "history", "viewport")
     for name in names:
         src = open(os.path.join(JS_DIR, name + ".js"), encoding="utf-8").read()
         for other in names:

@@ -1,5 +1,6 @@
 import { cardEl, columns, withIds, sortCards, playCards, cardName, RANKS, SUITS, rankOf, arrangeCandidates, arrangeHand, cardCounter, straightFlushes, suitSvg, PLAY_COLUMNS, playedKinds, handPower, powerSummary, shrinkGroups, frozenArrange } from './cards.js';
 import { inferLayout, playsOfSeat, columnCards, splitRows, rowWidth, cardWidth, handAt } from './replay.js';
+import { vp, fitFan } from './viewport.js';
 import { tributeBox } from './tribute.js';
 import { openSwap, askSwap } from './swap.js';
 import { openReview } from './history.js';
@@ -39,8 +40,10 @@ const pref = {
   set(k, v) { try { localStorage.setItem('gd_' + k, JSON.stringify(v)); } catch {} },
 };
 
-// landscape phones: see renderActions (same breakpoint as the short-screen CSS)
-const compactMQ = window.matchMedia('(max-height: 520px)');
+// landscape phones: see renderActions (same breakpoint as the short-screen CSS).
+// The device profile (web/js/viewport.js) knows it too — one number for both sides:
+// "矮屏" = 高不到 520px（横着拿的手机）。
+const compact = () => vp.short;
 
 // 底部那手牌（南家的牌）**缩小一档**：少占纵向空间 ⇒ 桌面中央（出牌区围着中央
 // 那个矩形摆）宽敞得多。0.7 = 小三成。
@@ -477,8 +480,8 @@ export function mountTable(app, roomId, watch) {
     if (s.status === 'waiting') return renderWaiting();
     renderSeats();
     if (S.playPop) placePop();   // 座位重画了 ⇒ 小窗口跟着挪（图标动过了）
-    renderZones();
-    placeZones();
+    placeZones();     // 横屏：出牌区挨着自己那个头像（先挪位置，再按新位置缩牌）
+    renderZones();    // （它最后会调 fitZones()：按出牌区实际占的地方缩牌）
     renderCenter();
     renderPause();
     renderActions();
@@ -814,8 +817,8 @@ export function mountTable(app, roomId, watch) {
     const a = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
     const w = el.offsetWidth || 240;
     const hgt = el.offsetHeight || 160;
-    const vw = window.innerWidth || 800;
-    const vh = window.innerHeight || 600;
+    const vw = vp.w || 800;
+    const vh = vp.h || 600;
     let x = 0, y = 0;
     if (a) {
       // 座位在桌子的哪一边（DIR：下、右、上、左）
@@ -835,7 +838,7 @@ export function mountTable(app, roomId, watch) {
     const s = S.s;
     const mate = mateSeat();
     board.classList.toggle('revealed', Object.keys(s.hands || {}).some((k) => +k !== base() && +k !== mate) && (s.mode !== 'teach' || S.reveal || you() < 0));
-    const band = compactMQ.matches;
+    const band = compact();
     // 回放（竖屏）：桌面中央摆一个矩形，四家的出牌区围着它摆；南家的头像
     // 挪到手牌边上（跟北家一样），不再挂在页面左边。
     // 横屏不动：那边三家在顶上一排，出牌区紧挨着自己的头像。
@@ -947,7 +950,7 @@ export function mountTable(app, roomId, watch) {
       if (r === 0) {
         if (playback) {
           el.replaceChildren(...kids); meSlot.replaceChildren();
-        } else if (compactMQ.matches) {
+        } else if (compact()) {
           if (myTurn()) { meSlot.replaceChildren(...kids); el.replaceChildren(); }
           else { el.replaceChildren(...kids); meSlot.replaceChildren(); }
         } else {
@@ -963,7 +966,7 @@ export function mountTable(app, roomId, watch) {
   // (names, card counts and the camera cut-out / safe area in full screen move the chips)
   function placeZones() {
     const zl = zoneEls[3], zr = zoneEls[1];
-    if (!compactMQ.matches) { zl.style.left = ''; zr.style.right = ''; return; }
+    if (!compact()) { zl.style.left = ''; zr.style.right = ''; return; }
     const br = board.getBoundingClientRect();
     // the seat's box plus whatever sticks out of it (card counter, place badge)
     const span = (el) => {
@@ -986,9 +989,9 @@ export function mountTable(app, roomId, watch) {
   // Nothing else is drawn there: the other players' plays are in the band at the top and the
   // hand starts below the table.
   function placeToasts() {
-    if (!compactMQ.matches) { document.body.style.removeProperty('--toast-bottom'); return; }
+    if (!compact()) { document.body.style.removeProperty('--toast-bottom'); return; }
     const br = board.getBoundingClientRect();
-    document.body.style.setProperty('--toast-bottom', `${Math.max(0, Math.round(window.innerHeight - br.bottom + 2))}px`);
+    document.body.style.setProperty('--toast-bottom', `${Math.max(0, Math.round(vp.h - br.bottom + 2))}px`);
   }
 
   // The passes of a trick come out one after another: the AIs answer a big play at the same
@@ -1074,6 +1077,75 @@ export function mountTable(app, roomId, watch) {
         const z = zoneEls[relOf(p)];
         if (z) board.appendChild(z);   // moving it puts it on top of the ones before it
       }
+    }
+    fitZones();
+  }
+
+  // The played cards are **as big as the room they are in**.
+  //
+  // The four play areas stand around the centre rectangle: the north and the south one have
+  // the whole width of the table, the east and the west one have what is between the
+  // rectangle and the player whose picture stands there (that room used to be guessed from
+  // the width of the screen ⇒ on a narrow phone the east player's play ran into their
+  // picture).
+  //
+  // Every pile is measured: if it does not fit, the cards of **that pile** are scaled down
+  // (the pile overlaps: the next card covers half of the one before ⇒ a play of n cards is
+  // pcw × (0.48n + 0.52) wide). If even the smallest cards do not fit, the pile is wrapped
+  // onto two rows instead of running off the screen.
+  function fitZones() {
+    const br = board.getBoundingClientRect();
+    const bw = br.width || board.clientWidth || 0;
+    if (!bw) return;                 // no layout (unit tests) ⇒ nothing to fit
+    const gap = 8;
+    const fans = [];
+    // 1. every pile back to its natural size (so we measure the natural width)
+    for (const z of zoneEls) {
+      const fan = z.querySelector('.cards');
+      if (!fan) continue;
+      fans.push(fan);
+      if (fan.style && typeof fan.style.removeProperty === 'function') {
+        fan.style.removeProperty('--pcw');
+        fan.style.removeProperty('--pch');
+        fan.style.removeProperty('--fan-max');
+      }
+    }
+    if (!fans.length) return;
+    // 2. the centre rectangle: the east and the west pile start at its edges
+    const rect = centerBox.getBoundingClientRect();
+    const mid = br.left + bw / 2;
+    const rectR = rect.width ? rect.right : mid + vp.rectW / 2;
+    const rectL = rect.width ? rect.left : mid - vp.rectW / 2;
+    // 3. the players: their pictures are in the way of the east and the west pile
+    const seatR = seatEls[1].getBoundingClientRect();
+    const seatL = seatEls[3].getBoundingClientRect();
+    const eastR = seatR.width ? seatR.left : br.right;
+    const westL = seatL.width ? seatL.right : br.left;
+    // 横屏：三家在顶上一排 —— 出牌区紧挨着自己的头像（位置由 placeZones 量出来）。
+    // 竖屏：四家围着中央那个矩形。
+    const band = compact();
+    for (let r = 0; r < 4; r++) {
+      const z = zoneEls[r];
+      const fan = z.querySelector('.cards');
+      if (!fan) continue;
+      const zr = z.getBoundingClientRect();
+      if (!zr.width) continue;
+      let avail = bw - 12;           // north and south: the whole width of the table
+      if (band) {
+        if (r === 1) avail = eastR - mid - gap;              // east: from the middle to the picture
+        else if (r === 3) avail = mid - westL - gap;          // west: from the picture to the middle
+        else if (r === 2) {
+          // north: it grows to the right from the middle — it must not reach the east pile
+          const zrE = zoneEls[1].getBoundingClientRect();
+          const stop = zrE.width ? Math.min(zrE.left, eastR) : eastR;
+          avail = stop - mid - gap;
+        }
+      } else if (r === 1) {
+        avail = eastR - rectR - gap;                          // east: from the rectangle to the picture
+      } else if (r === 3) {
+        avail = rectL - westL - gap;                          // west: from the picture to the rectangle
+      }
+      if (avail > 0) fitFan(fan, avail, vp.pcw);
     }
   }
 
@@ -1301,16 +1373,16 @@ export function mountTable(app, roomId, watch) {
     const playKids = kids.filter(Boolean);
     // 倒计时：竖屏摆在桌面中央那个矩形里（跟提示在一处），横屏摆在手牌上头的工具栏里
     const timer = (myTurn() && s.deadline && !s.tape) ? h('span', { class: 'timer-text', id: 'timer' }, '') : null;
-    const inBar = compactMQ.matches && !!myTurn() && playKids.length > 0;
+    const inBar = compact() && !!myTurn() && playKids.length > 0;
     board.classList.toggle('bar-play', inBar);
     // the player's chip sits in front of the buttons (see renderSeats)
     actionbar.classList.toggle('with-chip', !inBar && !!myTurn());
-    if (s.tape && !compactMQ.matches) {
+    if (s.tape && !compact()) {
       // 回放（竖屏）：提示放在桌面中央那个矩形里（点它还是能跳进度），
       // 操作栏空着 —— 四家的出牌区围着中央那个矩形摆（见 app.css 的 .center-box）
       centerBox.replaceChildren(...playKids);
       actionbar.replaceChildren();
-    } else if (!compactMQ.matches) {
+    } else if (!compact()) {
       // 玩牌（竖屏）：**跟回放一个机制** —— 提示（和计时）放在桌面中央那个矩形里，
       // 四家的出牌区围着它摆（见 app.css 的 .center-box）；
       // 自己的图标**固定在牌桌底部居中**（操作栏那一行，用那套小图标）——
@@ -1462,28 +1534,40 @@ export function mountTable(app, roomId, watch) {
   // with its rank and suit, so each card is a comfortable tap target. On a tall narrow screen
   // the columns wrap into two rows.
   function handLayout(cols) {
-    const vh = window.innerHeight;
-    const vw = window.innerWidth;
+    // The size comes from the **room**, not from the screen: the device profile tells us
+    // what kind of screen this is (phone / tablet / desktop, portrait / landscape), and the
+    // room under the table tells us how much of it the hand may take.
+    const vh = vp.h;
+    const vw = vp.w;
     const short = vh < 560;
     const n = cols.length;
-    const rows = vh > vw * 1.1 && n > 8 ? 2 : 1;
+    // The room the hand has: the strip under the table.
+    const W = Math.max(120, handWrap.clientWidth - 16);
+    // The smallest card that is still comfortable to tap.
+    const cwMin = short ? 30 : 32;
+    // How many columns fit into one row (at that smallest size)?
+    const perByWidth = Math.max(1, Math.floor((W - cwMin) / (cwMin * 0.78 + 4)));
+    // Two rows only when the screen is tall (portrait) and one row would not fit —
+    // the number of rows is **worked out**, not guessed.
+    const rows = (vp.orient === 'portrait' && n > perByWidth) ? 2 : 1;
     const per = Math.ceil(n / rows);
     const rowCols = Array.from({ length: rows }, (_, r) => cols.slice(r * per, (r + 1) * per));
     const stacks = rowCols.map((rc) => Math.max(1, ...rc.map((c) => c.length)));
-    const W = Math.max(200, handWrap.clientWidth - 16);
     // 底部这手牌**缩小一档**（约 30%）：少占纵向空间 ⇒ 桌面中央（出牌区围着中央
     // 那个矩形摆）宽敞得多。牌还是够点得着的（下限在这儿兜着）。
-    const cap = (short ? Math.min(62, vh * 0.16) : vw < 480 ? 66 : 92) * HAND_SHRINK;
+    // 大屏上再放大一点（手机不动：那边桌面更需要地方）—— vp.grow 就是这个倍数。
+    const cap = (short ? Math.min(62, vh * 0.16) : vp.form === 'phone' ? 66 : 92) * HAND_SHRINK * (short ? 1 : vp.grow);
     let cw = Math.max(short ? 34 : 30, Math.min(cap, W / (1 + Math.max(0, per - 1) * 0.78)));
     let ch = cw * 1.4;
     let sy = ch * 0.34;
-    // leave the table enough room to show everyone's plays (two bands of played cards on phones)
-    let boardMin = short ? 112 : 220;
+    // leave the table enough room to show everyone's plays (two bands of played cards on phones).
+    // The table needs the centre rectangle and a band of played cards above and below it.
+    let boardMin = short ? 112 : Math.max(220, Math.round(vp.rectH + 2 * (vp.pch + 24)));
     // landscape phones: the band of players may sit a little below the top bar (see --band)
-    if (compactMQ.matches) boardMin += Math.max(0, seatEls[2].offsetTop - 6);
+    if (compact()) boardMin += Math.max(0, seatEls[2].offsetTop - 6);
     // landscape phones with open hands: the table also holds the band of open hands, and your own
     // play goes below it (the hand gets a little smaller instead of the band covering it)
-    if (compactMQ.matches && board.classList.contains('revealed') && openEl.offsetHeight) {
+    if (compact() && board.classList.contains('revealed') && openEl.offsetHeight) {
       const pch = parseFloat(getComputedStyle(board).getPropertyValue('--pch')) || 50;
       boardMin = Math.max(boardMin, openEl.offsetTop + openEl.offsetHeight + pch + 8);
     }
@@ -1779,7 +1863,7 @@ export function mountTable(app, roomId, watch) {
       const below = handWrap.offsetHeight + toolsEl.offsetHeight + 8;
       // never taller than the space between the top bar and the hand (short phone screens: a
       // compact list that scrolls)
-      box.style.maxHeight = `${Math.max(72, Math.min(board.offsetHeight + 40, window.innerHeight - below - topbar.offsetHeight - 4))}px`;
+      box.style.maxHeight = `${Math.max(72, Math.min(board.offsetHeight + 40, vp.h - below - topbar.offsetHeight - 4))}px`;
       box.style.overflow = 'auto';
       hints = box;
     }
@@ -1789,7 +1873,7 @@ export function mountTable(app, roomId, watch) {
     side.replaceChildren(...(tbl ? [tbl] : []), ...(hints ? [hints] : []));
     // the table takes its room from the hints, not the other way round
     if (tbl && hints) {
-      const room = Math.max(72, Math.min(board.offsetHeight + 40, window.innerHeight - below - topbar.offsetHeight - 4));
+      const room = Math.max(72, Math.min(board.offsetHeight + 40, vp.h - below - topbar.offsetHeight - 4));
       hints.style.maxHeight = `${Math.max(72, room - tbl.offsetHeight)}px`;
     }
   }
@@ -2076,8 +2160,8 @@ export function mountTable(app, roomId, watch) {
   function animateDeal() {
     sound.deal();
     const hr = hand.getBoundingClientRect();
-    const cx = window.innerWidth / 2;
-    const cy = window.innerHeight * 0.4;
+    const cx = vp.w / 2;
+    const cy = vp.h * 0.4;
     [...hand.querySelectorAll('.card')].forEach((el, i) => {
       const r = el.getBoundingClientRect();
       el.style.setProperty('--dx', `${cx - r.left - r.width / 2}px`);
@@ -2353,8 +2437,22 @@ export function mountTable(app, roomId, watch) {
     }, 2500);
   };
   reportSize();
-  const onResize = () => { reportSize(); if (S.s && S.s.status === 'playing') { renderSeats(); renderActions(); renderHand(); placeZones(); } };
+  const onResize = () => { reportSize(); };
   window.addEventListener('resize', onResize);
+  // The layout follows the device: the screen is turned or the window is resized ⇒ the
+  // table is drawn again — **whatever state it is in** (waiting for players, paused,
+  // finished: the layout is just as wrong there).
+  // The device profile (web/js/viewport.js) decides when that is the case: the browser's
+  // address bar sliding in and out is **not** a change of the layout ⇒ no redraw.
+  const stopViewport = vp.onChange(() => {
+    reportSize();
+    if (!S.s) return;
+    renderSeats();
+    placeZones();
+    renderZones();
+    renderActions();
+    renderHand();
+  });
   // the key went into a field (the player is typing): the table must not react
   const typing = (e) => !!(e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA'));
   const onKey = (e) => {
@@ -2406,6 +2504,7 @@ export function mountTable(app, roomId, watch) {
     clearTimeout(S.heldTimer);
     stopGesture();
     window.removeEventListener('resize', onResize);
+    if (stopViewport) stopViewport();
     window.removeEventListener('keydown', onKey);
     document.removeEventListener('visibilitychange', onVis);
     window.removeEventListener('pagehide', onHide);

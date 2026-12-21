@@ -1213,7 +1213,7 @@ process.exit(0);
 """
 
 MODULES = ["cards", "tribute", "history", "sound", "util", "reveal", "comment", "why", "swap",
-           "i18n", "lang_main", "lang_table", "lang_train", "replay"]
+           "i18n", "lang_main", "lang_table", "lang_train", "replay", "viewport"]
 
 
 def _modules(tmp_path):
@@ -1539,7 +1539,9 @@ def test_the_cards_of_the_others_fit_in_two_rows():
     # the room for the east and west players: the seat gives the width (--mh-w) — the
     # frontend reads it to work out how many rows the cards take
     seat = " ".join(bodies(".seat.left, .seat.right")[0].split())
-    assert "--mh-w: 190px" in seat, seat
+    # the width follows the screen (a big screen ⇒ a wider hand), but it is never
+    # narrower than the 190px it always had
+    assert "--mh-w: min(240px, max(190px, 19vw))" in seat, seat
     # the rows themselves: a line of cards per row, at most two rows
     assert ".mini-hand.rows" in plain, "the rows of the mini hand are not there"
     assert ".mini-row" in plain, "a line of cards is not there"
@@ -1685,8 +1687,11 @@ def test_the_east_and_west_plays_stand_in_the_middle_of_the_centre_rectangle():
         return [body.strip() for sel, body in rules if sel.strip() == selector]
 
     # the rectangle: its height and the room left around it
+    # (the size of the rectangle comes from :root — the device profile writes it there,
+    #  the CSS keeps a fallback for the moment before the javascript runs)
+    root = bodies(":root")[0]
+    rect_h = int(re.search(r"--rect-h:\s*([0-9]+)px", root).group(1))
     board = bodies(".board")[0]
-    rect_h = int(re.search(r"--rect-h:\s*([0-9]+)px", board).group(1))
     gap = int(re.search(r"--rect-gap:\s*([0-9]+)px", board).group(1))
     assert rect_h > 0 and gap > 0, (rect_h, gap)
     # the north stands right above the rectangle, the south right below it

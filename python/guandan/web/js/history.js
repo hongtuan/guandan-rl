@@ -3,6 +3,7 @@
 import { api, toast, h, modal } from './util.js';
 import { T, tr } from './i18n.js';
 import { cardEl, sortCards, playCards } from './cards.js';
+import { vp, fitFan } from './viewport.js';
 import { inferLayout, playsOfSeat, columnCards, handAt } from './replay.js';
 import { whyLines } from './why.js';
 import { createNoteBox } from './comment.js';
@@ -445,6 +446,39 @@ function reviewBoard(rec, steps, moves, layouts) {
     center.replaceChildren(
       h('div', {}, T('打 {r}', { r: rec.level_name || '' })),
       h('div', { class: 'dim' }, T('第 {n} 轮', { n: st.trick + 1 })));
+    fitZones();
+  }
+
+  // The played cards are **as big as the room they are in** (the same as on the table):
+  // the east and the west place have what is between the middle of the board and their
+  // own edge; a long play (a ten-card straight) is scaled down instead of running over
+  // the edge of the window.
+  function fitZones() {
+    const br = board.getBoundingClientRect();
+    const bw = br.width || board.clientWidth || 0;
+    if (!bw) return;                 // no layout (unit tests) ⇒ nothing to fit
+    const gap = 6;
+    // 1. every pile back to its natural size (so we measure the natural width)
+    for (const p of [0, 1, 2, 3]) {
+      const fan = zones[p].querySelector('.cards');
+      if (fan && fan.style && typeof fan.style.removeProperty === 'function') {
+        fan.style.removeProperty('--pcw');
+        fan.style.removeProperty('--pch');
+        fan.style.removeProperty('--fan-max');
+      }
+    }
+    const mid = br.left + bw / 2;
+    for (const p of [0, 1, 2, 3]) {
+      const el = zones[p];
+      const fan = el.querySelector('.cards');
+      if (!fan) continue;
+      const zr = el.getBoundingClientRect();
+      if (!zr.width) continue;
+      let avail = bw - 24;                   // north and south: the whole width
+      if (p === 1) avail = zr.right - mid - gap;    // east: it grows to the left
+      else if (p === 3) avail = mid - zr.left - gap; // west: it grows to the right
+      if (avail > 0) fitFan(fan, avail, vp.rvPcw);
+    }
   }
 
   return { el: board, draw };

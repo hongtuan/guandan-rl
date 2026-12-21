@@ -23,10 +23,15 @@
   --num: Georgia, "Times New Roman", "Songti SC", serif;
   --cw: 62px;
   --ch: 88px;
+  /* 下面这几个是**兜底**：JS（web/js/viewport.js）算出来以后会写进 :root 的内联样式，
+     内联的优先级比任何 @media 都高 ⇒ 运行时以 JS 那份为准。
+     这里留一份，是给 JS 还没跑起来的那一瞬间用的。 */
   --pcw: 54px;
   --pch: 76px;
   --mcw: 24px;
   --mch: 34px;
+  --rect-w: clamp(112px, 26vw, 190px);
+  --rect-h: 54px;
   --radius: 10px;
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
   color-scheme: dark;
@@ -117,13 +122,13 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .tag.off { color: var(--text-3); }
 
 /* ---------- page shell ---------- */
-.page { min-height: 100vh; padding: 20px max(16px, env(safe-area-inset-left)) 40px; max-width: 1180px; margin: 0 auto; }
+.page { min-height: 100vh; min-height: 100dvh; padding: 20px max(16px, env(safe-area-inset-left)) 40px; max-width: 1180px; margin: 0 auto; }
 .nav { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
 .nav .title { font-family: var(--serif); font-size: 22px; font-weight: 700; letter-spacing: 0.1em; }
 .nav .spacer { flex: 1; }
 
 /* ---------- home ---------- */
-.home { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; position: relative; }
+.home { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; position: relative; }
 /* English: badges drawn by CSS */
 :lang(en) .teamlv.banker::after { content: "Banker"; font-family: var(--sans, inherit); font-size: 9px; }
 :lang(en) .hand .card.wild .idx::after { content: "W"; }
@@ -312,9 +317,10 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 
 /* touch-action:none so the two-finger hold (the hidden reveal gesture) is ours to read;
    user-select:none so that long press does not bring up the text callout menu */
-/* the centre rectangle (its size — the JS puts the four play areas around it) */
+/* the centre rectangle (its size — the JS puts the four play areas around it).
+   --rect-w / --rect-h come from :root (the device profile writes them there). */
 .board { position: relative; min-height: 0; touch-action: none; user-select: none; -webkit-user-select: none;
-  --rect-w: clamp(112px, 26vw, 190px); --rect-h: 54px; --rect-gap: 4px; }
+  --rect-gap: 4px; }
 .seat { position: absolute; display: flex; align-items: center; gap: 8px; z-index: 3; }
 .seat.top { left: 50%; top: var(--band); transform: translateX(-50%); flex-direction: row; }
 .seat.left { left: max(10px, env(safe-area-inset-left)); top: 38%; transform: translateY(-50%); flex-direction: column; }
@@ -387,8 +393,8 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
    ⇒ 几行就摆得下（牌多的时候两行）。 */
 /* 座位上那手牌有多宽（--mh-w）：这是**唯一的出处** —— 前端按它算一行放不放得下
    （web/js/replay.js::splitRows），所以改宽度的时候只改这里。 */
-.seat { --mh-w: 300px; }
-.seat.left, .seat.right { --mh-w: 190px; }
+.seat { --mh-w: min(320px, max(300px, 26vw)); }
+.seat.left, .seat.right { --mh-w: min(240px, max(190px, 19vw)); }
 .mini-hand { display: flex; flex-wrap: wrap; max-width: var(--mh-w, 300px); gap: 0; justify-content: center; align-items: center; }
 .mini-hand .card { margin-right: calc(var(--mcw) * -0.5); margin-bottom: 2px; }
 /* 新的一列的第一张：离前一张远一点，看得出这里换了一列 */
@@ -405,10 +411,20 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .open-hands { display: none; }
 
 .zone { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 4px; z-index: 2; pointer-events: none; }
-.zone .cards { display: flex; }
+/* The played cards: they overlap (the next card covers half of the one before), and they
+   are **as big as the room they are in** — the JS measures that room and shrinks this
+   pile (--pcw on this box) or lets it wrap onto two rows (--fan-max).
+   ⇒ a long play (a ten-card straight) no longer runs off the screen. */
+.zone .cards { display: flex; flex-wrap: wrap; max-width: var(--fan-max, none); }
 .zone .cards .card { margin-right: calc(var(--pcw) * -0.52); }
 .zone .cards .card:last-child { margin-right: 0; }
-.zone .desc { font-size: 12px; color: var(--brass-hi); background: rgba(0, 0, 0, 0.35); padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+/* The name of the combination: it sits on the lower part of the played cards, so a play
+   takes only one card's height (the name would otherwise push the plays apart).
+   ⚠️ 手机上也显示：不然看不出别人出的什么牌型。 */
+.zone .desc { position: absolute; left: 50%; bottom: 3px; transform: translateX(-50%); z-index: 1;
+  font-size: 11px; color: var(--brass-hi); background: rgba(8, 40, 31, 0.88); padding: 0 7px;
+  border-radius: 999px; white-space: nowrap; }
+.zone .cards { position: relative; }
 /* ---------------------------------------------------------------- 中央的矩形 + 四家的出牌区
    （竖屏：玩牌界面和桌面回放用**同一套**机制）
    桌面中央摆一个矩形（提示、计时放在里面）；四家的出牌区**围着这个矩形**摆：
@@ -617,7 +633,7 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 
 .modal-back { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); display: grid; place-items: center; z-index: 50; animation: fadein 0.25s both; padding: 16px; }
 @keyframes fadein { from { opacity: 0; } }
-.modal { position: relative; width: min(460px, 100%); background: linear-gradient(180deg, #17503f, #0d3529); border: 1px solid var(--line-2); border-radius: 16px; padding: 22px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6); animation: rise 0.35s cubic-bezier(.2, 1.1, .3, 1) both; max-height: 90vh; overflow: auto; }
+.modal { position: relative; width: min(460px, 100%); background: linear-gradient(180deg, #17503f, #0d3529); border: 1px solid var(--line-2); border-radius: 16px; padding: 22px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6); animation: rise 0.35s cubic-bezier(.2, 1.1, .3, 1) both; max-height: 90vh; max-height: 90dvh; overflow: auto; }
 /* the close button in the corner of a dialog (the review window: a modal, closed by this
    button or by the ESC key). It belongs to the frame, so it stays in the corner when the
    content is scrolled (on a phone there is no ESC key). */
@@ -630,7 +646,7 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .modal-act:hover { color: var(--text); background: rgba(255, 255, 255, 0.12); }
 .modal-act svg { width: 16px; height: 16px; display: block; }
 /* the review window scrolls inside its own frame, so that the close button stays put */
-.review { max-height: calc(90vh - 46px); overflow: auto; }
+.review { max-height: calc(90vh - 46px); max-height: calc(90dvh - 46px); overflow: auto; }
 @keyframes rise { from { transform: translateY(24px) scale(0.96); opacity: 0; } }
 .modal h2 { margin: 0 0 6px; font-family: var(--serif); font-size: 26px; letter-spacing: 0.08em; text-align: center; }
 .modal .sub { text-align: center; color: var(--text-2); margin-bottom: 16px; }
@@ -755,7 +771,8 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
    The board takes the height it needs, but not more: the window has to fit without
    scrolling (the table is the tallest part of it). The lower bound keeps the cards the
    players played from running into each other in the middle. */
-.rv-board { position: relative; width: 100%; aspect-ratio: 1.3; min-height: 330px; max-height: min(42vh, 370px); margin: 6px 0 4px; --pcw: 44px; --pch: 62px; }
+.rv-board { position: relative; width: 100%; aspect-ratio: 1.3; min-height: 330px; max-height: min(42vh, 370px); margin: 6px 0 4px;
+  --pcw: var(--vp-rv-pcw, 44px); --pch: var(--vp-rv-pch, 62px); }
 .rv-seat { position: absolute; display: flex; align-items: center; gap: 6px; z-index: 3; }
 .rv-seat.bottom { left: 50%; bottom: 0; transform: translateX(-50%); flex-direction: column; gap: 4px; }
 .rv-seat.right { right: 22px; top: 50%; transform: translateY(-50%); flex-direction: row; gap: 6px; }
@@ -813,7 +830,7 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .rv-zone.top { left: 50%; top: 88px; transform: translateX(-50%); }
 /* 跟牌桌一样：东、西两家的出牌区往中间挪一挪（屏幕窄的时候自动少挪） */
 .rv-zone.left { left: min(calc(122px + var(--pcw) * 1.6), calc(50% - 130px)); top: 53%; transform: translateY(-50%); align-items: flex-start; }
-.rv-zone .cards { display: flex; }
+.rv-zone .cards { display: flex; flex-wrap: wrap; max-width: var(--fan-max, none); }
 .rv-zone .cards .card { margin-right: calc(var(--pcw) * -0.52); }
 .rv-zone .cards .card:last-child { margin-right: 0; }
 .rv-zone .desc { font-size: 11px; color: var(--brass-hi); background: rgba(0, 0, 0, 0.35); padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
@@ -822,7 +839,7 @@ input[type=range] { width: 100%; accent-color: var(--brass); }
 .rv-pages { display: flex; gap: 8px; align-items: center; justify-content: center; margin-top: 10px; font-size: 12.5px; }
 .rv-pages .dim { white-space: nowrap; }
 @media (max-width: 520px) {
-  .rv-board { aspect-ratio: 1.05; --pcw: 30px; --pch: 42px; }
+  .rv-board { aspect-ratio: 1.05; }
   .rv-seat.left { left: 8px; }
   .rv-seat.right { right: 8px; }
   .rv-zone.left { left: max(74px, min(calc(74px + var(--pcw) * 1.6), calc(50% - 90px))); }
@@ -901,7 +918,6 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .meta div:first-child b { display: block; }
 }
 @media (max-width: 560px) {
-  .zone .desc { display: none !important; }
   /* upright phones: the tool bar wraps, straight flush picker on its own line */
   .hand-bar { display: flex; flex-wrap: wrap; justify-content: space-between; row-gap: 4px; }
   .hand-bar .g.m { order: 3; flex-basis: 100%; justify-content: center; }
@@ -974,15 +990,14 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .seat.is-ai .info .nm { display: none; }
   .board:has(.seat.left:not(.is-ai)) .zone.left { left: 124px; }
   .board:has(.seat.right:not(.is-ai)) .zone.right { right: 124px; }
-  /* no combination names under the plays on phones: the cards speak for themselves */
-  .zone .desc { display: none !important; }
+  /* the name of the combination sits on the lower part of the played cards (the same
+     everywhere now) — so a play takes only one card's height */
   .zone.top { left: calc(50% + 2px); bottom: auto; top: calc(var(--band) - 2px); transform: none; align-items: flex-start; }
   .zone.bottom { left: 50%; top: auto; bottom: 2px; transform: translateX(-50%); }
   /* 轮到你出牌时，你自己的出牌藏在操作栏底下（按钮就摆在那儿） */
   .board.myturn .zone.bottom { visibility: hidden; }
-  /* the combination name sits on the lower part of the played cards, so a play takes one card's height */
-  .zone .desc { position: absolute; left: 50%; bottom: 3px; transform: translateX(-50%); font-size: 11px; padding: 0 7px; background: rgba(8, 40, 31, 0.88); z-index: 1; }
-  .zone .cards { position: relative; }
+  /* the combination name sits on the lower part of the played cards (the same rule as
+     everywhere now) — so a play takes only one card's height */
   .zone.bottom { bottom: 2px; }
   .pass-bubble { font-size: 14px; padding: 2px 10px; }
   /* the seats are one row each in the top band: the pill hangs under the picture */
@@ -1027,7 +1042,7 @@ table.evals td:first-child, table.evals th:first-child { text-align: left; }
   .counter.folded .counter-head { margin: 0; }
   /* dialogs fit the short screen: the result rows in two columns, buttons always in view */
   .modal-back { padding: 8px; }
-  .modal { padding: 12px 18px; width: min(580px, 100%); max-height: calc(100vh - 16px); }
+  .modal { padding: 12px 18px; width: min(580px, 100%); max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); }
   .modal h2 { font-size: 20px; margin-bottom: 2px; }
   .modal .sub { margin-bottom: 8px; font-size: 13px; }
   .modal .actions { margin-top: 10px; }
